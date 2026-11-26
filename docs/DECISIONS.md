@@ -652,6 +652,8 @@ Built 2026-11-25 (SPEC "Reports").
 |---|---|---|
 | The main session plans and reviews; implementation is delegated to Opus agents working from `docs/SPEC.md` | The owner asked for this split | owner |
 | Tests use synthetic data only; checks against the owner's real Spendee exports during the build ran against an in-memory database, and nothing from them was copied into the repo, tests or fixtures | It is personal financial data | planner |
+| *(2026-11-26)* `PRODUCT.md` at the repository root is the short product record that design work reads first: who uses the app, what they do in it, and what it will not become. The users are the owner and their household, each with their own account, all doing the same job (import, review, look back); the main screen is a desktop; entering one entry by hand is the exception. Strangers who self-host are not an audience that design serves today | The owner's answers to the `/impeccable init` interview. It changes what gets design attention: reviewing many imported rows comes before adding one, and desktop layouts come before phone ones (which must still work) | owner |
+| *(2026-11-26)* Not decided: whether four interface rules are binding (no UI or chart libraries, a path without JavaScript, English with en-GB dates only, WCAG AA with full keyboard use). `PRODUCT.md` lists them as current practice | The owner was asked and left the question unanswered; most of them were chosen by the planner | open |
 
 ---
 

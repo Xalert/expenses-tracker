@@ -14,6 +14,9 @@ shipped as a Docker image (run with a Postgres container by the Compose files).
 - `docs/DECISIONS.md` — why things are the way they are, the known gaps, and the "Next steps" to-do list. **When
   you make a product or design decision, or leave something unfinished or unverified, add it there**; tick or
   remove a next step when it is done.
+- `PRODUCT.md` — the short product record (written by `/impeccable init`): who uses the app, the two jobs they do
+  in it (import then review; looking back), desktop first, and what it will not become. Read it before design work;
+  the look itself is in SPEC's "UI direction".
 - `AGENTS.md` — written by `next dev`. This is Next.js 16: APIs differ from older versions (`params` and
   `searchParams` are Promises, etc.). Check `node_modules/next/dist/docs/` before relying on memory.
 - `README.md` — a landing page, kept short: what the app is, the Compose quick start, a pointer to
