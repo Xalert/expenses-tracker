@@ -496,6 +496,26 @@ first two rows of "Interface" above (sidebar + bottom tab bar, the five-entry ba
 | The wallet page's actions moved into a "⋯" menu (`role="menu"`, arrow keys) with "Edit wallet", Archive / Unarchive and Delete; Archive / Unarchive close the menu when they succeed | The header has room for the three add pills; the rarer actions sit one step away, as the design shows | built (step 5) |
 | `WalletCard` / `WalletRow` (`components/wallets/wallet-card.tsx`) were removed | Nothing used them after the Overview (step 3) and the new wallet list | built (step 5) |
 
+### Polish pass (2026-11-26, `/impeccable polish` over the whole app on the demo data)
+
+Checked by eye at 1440px, 1180px and 375px, light and dark, with the rows, dialogs, filters, selection mode, reconcile
+and import preview open. The look is unchanged; these are the fixes.
+
+| Decision | Why | Decided by |
+|---|---|---|
+| The Add dialog's footer (Keep open, Cancel, Add) is pinned to the bottom of the dialog from `sm`; on a phone it still scrolls with the form | Repeat and Tags made the form taller than a laptop screen: at 900px the Add button was below the fold. On a phone the footer is three stacked rows, too tall to pin over a sheet | built |
+| /recurring has a "Transactions / Repeating entries" breadcrumb instead of a "← Transactions" link beside "New", and the header shares the list's `max-w-3xl` column | The header spanned the page while the card stopped at 768px, so "New" sat 400px from the list it adds to. The wallet page already uses a breadcrumb for a page below a menu entry | built |
+| The "New group" form reads name, Colour, Add | Add sat beside the name with Colour under it, so the colour looked like a separate setting and came after the submit button in Tab order | built |
+| Every export row puts its button(s) under the description | Two rows had the button beside the text (squeezing it to a 30-character column) and the third had it underneath | built |
+| Drawn chevrons (`ChevronIcon`) replace the "‹" / "›" characters in the month links, the Month chip's footer, the two `<details>` markers and "Show its N entries"; a drawn slashed circle replaces "∅" for No colour. The link text and accessible name are now the label alone ("October 2026") | The month switcher and the pickers already drew their chevrons; the characters were a second, thinner style and were read out by screen readers | built |
+| Text selection, the caret and native checkboxes / radios use the accent tokens | They were the browser's defaults (a blue or green highlight on the Sand palette) | built |
+| A page description wraps at 75ch | On /data and /rates it ran as one 140-character line at desktop width | built |
+| Fixed: the wallet pills in the entry and repeating forms read "BT Lei· Personal" | The pill is a flex box, which dropped the space before the separator; the label is now one inline span | built |
+| Fixed: the /recurring list used `--border` between rows | Lists inside cards use `--surface-muted` (SPEC "Shapes and spacing") | built |
+| **Not changed, for the owner to decide:** the capped day's pill on the Overview chart reads "Rent €1,199.00" when the day holds Rent (€1,150) and another expense (€49): the largest entry's name beside the whole day's total | It is the specified behaviour (`largestDay.label` + the day's amount) but reads as the price of that one entry. Options: the entry's own amount, "Rent + 1 more", or the day's total alone when there is more than one entry. It needs a service change either way | open |
+| **Not changed:** a transaction row of a coloured category shows two round dots (kind, then colour), three markers in selection mode; a /categories row shows the ramp square and the colour dot | Specified on 2026-11-25 (see "Budgets and category colours" and "Filters and bulk edit"); noted because by eye the two dots read as a doubled marker when the category colour is amber or red | open |
+| **Not changed:** the floating Add button covers the right-hand amounts of whatever row is behind it (from about 1300px down to `sm` the page column runs under it) | The chosen layout; `pb-32` lets the last rows scroll clear. Noted because the review screens are read at the right edge | open |
+
 ### Filters and bulk edit
 
 Decided and built 2026-11-25 (SPEC /transactions: chip row, Selection mode; /transactions/new `?from=`).

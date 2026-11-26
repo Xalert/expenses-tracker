@@ -123,25 +123,30 @@ export default async function RecurringPage() {
   const rules = await listRecurring(user.id);
 
   return (
-    <>
+    <div className="max-w-3xl">
+      {/* The way back, as on a wallet's page: this page is reached from /transactions and is not in the menu. */}
+      <nav aria-label="Breadcrumb" className="mb-3 text-sm">
+        <ol className="flex min-w-0 items-center gap-1.5">
+          <li>
+            <Link href="/transactions" className="font-semibold text-muted-foreground hover:text-foreground hover:underline">
+              Transactions
+            </Link>
+          </li>
+          <li aria-hidden="true" className="text-muted-foreground">
+            /
+          </li>
+          <li aria-current="page" className="min-w-0 truncate font-semibold text-foreground">
+            Repeating entries
+          </li>
+        </ol>
+      </nav>
       <PageHeader
         title="Repeating entries"
         description="Rent, salary, subscriptions: each rule adds an ordinary entry on its dates, the next time you open the app."
-        actions={
-          <>
-            <Link href="/transactions" className="text-sm font-semibold text-accent-hover hover:underline">
-              ← Transactions
-            </Link>
-            {rules.length > 0 && (
-              <LinkButton href={NEW_RECURRING_HREF}>
-                New
-              </LinkButton>
-            )}
-          </>
-        }
+        actions={rules.length > 0 && <LinkButton href={NEW_RECURRING_HREF}>New</LinkButton>}
       />
       <AddButton href={NEW_RECURRING_HREF} />
-      <div className="max-w-3xl">
+      <div>
         {rules.length === 0 ? (
           <Card>
             <EmptyState
@@ -153,7 +158,7 @@ export default async function RecurringPage() {
           </Card>
         ) : (
           <Card>
-            <ul className="divide-y divide-border">
+            <ul className="divide-y divide-surface-muted">
               {rules.map((r) => (
                 <RuleRow key={r.id} rule={r} />
               ))}
@@ -161,6 +166,6 @@ export default async function RecurringPage() {
           </Card>
         )}
       </div>
-    </>
+    </div>
   );
 }

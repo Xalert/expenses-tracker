@@ -1425,7 +1425,9 @@ at a time it has a currency switch (`?currency=XXX`, see `pickDefaultCurrency`).
   - Expense / Income being created: a "Repeat" row (Never by default; see "Recurring entries" → Screens).
   - Expense / Income (create and edit, every variant): a Tags field after the note (see "Tags" → Screens).
   - Footer: "Keep open for another" checkbox (on success the form clears amount and note and stays open), Cancel,
-    and the submit button ("Add expense", "Add transfer"; Enter submits). `?wallet=` / `?kind=` preselect.
+    and the submit button ("Add expense", "Add transfer"; Enter submits). `?wallet=` / `?kind=` preselect. In the
+    dialog, from `sm` the footer is pinned to the bottom of the scrolling body (`sticky`), so the submit button is in
+    view however long the form is; on a phone it scrolls with the form.
   - `?from=<transaction id>` ("Duplicate", dialog and full page; wins over `kind` / `wallet`): the form starts from that
     entry of the user's — kind, wallet, category, amount, note and tags; for a transfer leg its transfer's From, To, Sent
     and Received — with **today's** date (`duplicateInitial` in `transactions/form-options.ts`). An archived wallet or
@@ -2010,7 +2012,7 @@ Date,Wallet,Type,Category name,Amount,Currency,Note,Labels,Author
 ### Screen
 
 - **/data** ("Import & export") — (new wallets go into the selected wallet group; from two groups the panel says which
-  and the preview names the group of each new wallet and lists groups to create) an Export card (backup JSON, transactions CSV, wallets & categories JSON with a
+  and the preview names the group of each new wallet and lists groups to create) an Export card (each row: format tile, title and description, with its button(s) on their own line underneath; backup JSON, transactions CSV, wallets & categories JSON with a
   Copy button, one sentence each on what it is for) and an Import card (file picker, the duplicate checkbox, preview summary, confirm). After a successful
   import: a summary of what was added and links to the dashboard and transactions. Reachable from the top menu
   ("Import & export", the fifth item). Redesign layout: "Export" and "Import" side by side from `lg` up; each export
@@ -2381,8 +2383,10 @@ transaction with the caller's today (a Server Action's redirect renders in the s
   after its category, with "(repeats)" for screen readers. Its open row's footer has a "Repeating entry" link to
   `/recurring#rule-<id>`.
 - **/transactions header:** a secondary "Repeating" button (loop icon) linking to `/recurring`.
-- **/recurring** ("Repeating entries"; not in `NAV_ITEMS`; null page at `@modal/recurring/page.tsx`): header with "←
-  Transactions" and "New" (→ `/transactions/new?repeat=monthly`; the page's `AddButton` goes there too). One card
+- **/recurring** ("Repeating entries"; not in `NAV_ITEMS`; null page at `@modal/recurring/page.tsx`): a "Transactions /
+  Repeating entries" breadcrumb (as on a wallet's page), then the header with "New" (→
+  `/transactions/new?repeat=monthly`; the page's `AddButton` goes there too); breadcrumb, header and list share one
+  `max-w-3xl` column. One card
   listing the rules (`id="rule-<id>"`): dot by kind, category (`<h2>`), signed amount, "schedule in words · wallet ·
   note" (`describeSchedule`: "Every month on the 31st", "Every 2 weeks on Monday", "Every year on 29 February"), a
   badge Active / Paused / Ended with "Next 1 Dec 2026 · until … · 3 entries so far", the blocking reason when paused
@@ -2591,7 +2595,7 @@ As built (step 2, interface):
   without JavaScript; disabled at the ends). The panel renames in place and picks the colour (`ColorChoice`: radios
   named `color`, "None" plus the palette), offers "Archive <name>" (a `confirm()`) unless it is the last unarchived
   group, and "Delete <name>" (a `confirm()`) only for an empty group that is not the last unarchived one, otherwise
-  it says why not. The "New group" form has the same colour radios. Actions: `createGroupAction(prev, formData)`, `renameGroupAction(groupId, prev, formData)`,
+  it says why not. The "New group" form has the same colour radios: name, then Colour, then Add (on screen and in Tab order). Actions: `createGroupAction(prev, formData)`, `renameGroupAction(groupId, prev, formData)`,
   `deleteGroupAction(groupId)`, all `revalidatePath("/", "layout")`, success messages "Added the group “X”." /
   "Renamed to “X”." / "Deleted the group “X”.". No new route, so no new `@modal` page.
 - Import: `previewImportAction` / `runImportAction` set `opts.groupId` from the scope. `ImportPanel` takes `groupCount`
@@ -2926,6 +2930,13 @@ titles 13px/600 muted; body 14px; small 12–13px.
 secondary = transparent with a `--border` outline, destructive = `--danger` text on no fill. Inputs: radius 10–12px,
 44–48px tall, `--field` background, accent border when focused or in an open edit form. Dialogs: radius 24px, large
 soft shadow. Floating Add: accent pill with shadow. Touch targets ≥ 44px on phones.
+
+**Icons and browser surfaces.** Chevrons are drawn (`ChevronIcon` in `components/ui/picker-icons.tsx`,
+`aria-hidden`), never the "‹" / "›" characters: where this spec writes ‹ or › next to a label ("‹ October 2026",
+"Dec ›", "Show its N entries ›", a `<details>` marker), the control shows the icon and its text and accessible name
+are the label alone. "No colour" in `ColorChoice` is a drawn slashed circle. Selected text uses `--accent-soft` /
+`--accent-soft-foreground` (6.0:1 on Sand, 8.5:1 on Graphite); native checkboxes, radios and the text caret take
+`--accent` (`accent-color`, `caret-color` on `body`). A page description (`PageHeader`) wraps at 75ch.
 
 **Amounts.** Always formatted with their currency (`formatMoney`), right-aligned in lists, `tabular-nums`. Income
 `+€…` in `--income`; expenses `−€…` in the text colour (the dot carries the kind); transfers muted. Negative balances

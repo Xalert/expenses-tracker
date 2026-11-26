@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useActionState, useEffect, useRef, useState } from "react";
 import { deleteTagAction, renameTagAction, type TagRenameState } from "@/app/(app)/categories/actions";
 import { Button, FieldError, FormError, Input, Label, SubmitButton } from "@/components/ui";
+import { ChevronIcon } from "@/components/ui/picker-icons";
 import { ExpandableList, ExpandableRow, useExpandableRow } from "@/components/ui/expandable-row";
 import { initialFormState } from "@/lib/form";
 import { MAX_TAG_NAME_LENGTH } from "@/lib/tags";
@@ -121,7 +122,7 @@ function TagPanel({
             className="inline-flex min-h-11 items-center text-sm font-semibold text-accent-hover hover:underline"
           >
             Show its {entries(tag.transactionCount)}
-            <span aria-hidden="true">&nbsp;›</span>
+            <ChevronIcon dir="right" className="ml-0.5 size-4" />
           </Link>
         ) : (
           <p className="text-sm text-muted-foreground">No entry carries it.</p>

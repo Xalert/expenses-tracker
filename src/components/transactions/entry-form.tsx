@@ -574,10 +574,10 @@ export function EntryForm({
               options={wallets.map((w) => ({
                 value: String(w.id),
                 label: (
-                  <>
+                  <span>
                     {w.archived ? `${w.name} (archived)` : w.name}
                     {w.groupName && <span className="font-normal text-muted-foreground"> · {w.groupName}</span>}
-                  </>
+                  </span>
                 ),
               }))}
               defaultValue={walletId}
@@ -714,7 +714,11 @@ export function EntryForm({
   return (
     <div className="space-y-5">
       {form}
-      <div className="space-y-3 border-t border-border pt-4">
+      {/* From `sm` the footer stays at the bottom of the dialog's scrolling body, so Add is in view however long the
+          form is. The negative margins and the negative `bottom` cancel that body's padding (a sticky box is held
+          inside the padding, not at the edge). On a phone the footer is three stacked rows, too tall to pin over a
+          sheet. */}
+      <div className="space-y-3 border-t border-border pt-4 sm:sticky sm:-bottom-7 sm:z-10 sm:-mx-7 sm:-mb-7 sm:bg-surface sm:px-7 sm:pb-7">
         <p role="status" className={cn("text-sm font-medium text-income", !state.ok && "sr-only")}>
           {state.ok ? state.message : ""}
         </p>

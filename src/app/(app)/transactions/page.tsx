@@ -30,6 +30,7 @@ import {
   type ListView,
 } from "@/components/transactions/list-params";
 import { Card, CurrencySwitch, EmptyState, LinkButton, PageHeader, buttonClasses } from "@/components/ui";
+import { ChevronIcon } from "@/components/ui/picker-icons";
 import { requireUser } from "@/lib/auth";
 import { decodeOutcome, describeOutcome } from "@/lib/bulk-result";
 import { exchangeRatesEnabled } from "@/lib/config";
@@ -259,13 +260,15 @@ export default async function TransactionsPage({
           action={
             <div className="flex flex-wrap justify-center gap-2">
               <LinkButton href={monthHref(params, previous, thisMonth)} variant="secondary">
-                ‹ {formatMonth(previous)}
+                <ChevronIcon dir="left" className="-ml-1 size-4" />
+                {formatMonth(previous)}
               </LinkButton>
               <LinkButton href={monthHref(params, "all", thisMonth)} variant="secondary">
                 All time
               </LinkButton>
               <LinkButton href={monthHref(params, following, thisMonth)} variant="secondary">
-                {formatMonth(following)} ›
+                {formatMonth(following)}
+                <ChevronIcon dir="right" className="-mr-1 size-4" />
               </LinkButton>
             </div>
           }

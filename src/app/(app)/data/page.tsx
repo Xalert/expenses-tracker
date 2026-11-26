@@ -88,13 +88,13 @@ function ExportRow({
       >
         {format}
       </span>
-      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-4 gap-y-3">
-        <div className="min-w-0 flex-1 basis-60">
+      <div className="flex min-w-0 flex-1 flex-col items-start gap-3">
+        <div className="min-w-0">
           <h3 className="text-[15px] font-bold text-foreground">
             {title}
             <span className="sr-only"> ({format})</span>
           </h3>
-          <p className="mt-0.5 text-[13px] text-muted-foreground">{description}</p>
+          <p className="mt-0.5 max-w-[68ch] text-[13px] text-pretty text-muted-foreground">{description}</p>
         </div>
         {action}
       </div>

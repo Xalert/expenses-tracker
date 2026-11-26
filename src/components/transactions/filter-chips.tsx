@@ -251,7 +251,7 @@ function MonthPanel({
   const base = shown ?? (view.type === "range" ? (view.from ?? view.to)!.slice(0, 7) : thisMonth);
   const prev = shiftMonth(base, -1);
   const next = shiftMonth(base, 1);
-  const link = "inline-flex min-h-10 items-center rounded-full px-3 text-sm font-semibold transition-colors " + focusRing;
+  const link = "inline-flex min-h-10 items-center gap-1 rounded-full px-3 text-sm font-semibold transition-colors " + focusRing;
   return (
     <div className="flex flex-col gap-2">
       <MonthGrid
@@ -272,7 +272,8 @@ function MonthPanel({
           className={cn(link, "text-muted-foreground hover:bg-surface-muted hover:text-foreground")}
           aria-label={`Previous month, ${formatMonth(prev)}`}
         >
-          ‹ {formatMonth(prev).split(" ")[0].slice(0, 3)}
+          <ChevronIcon dir="left" className="size-4" />
+          {formatMonth(prev).split(" ")[0].slice(0, 3)}
         </Link>
         <Link
           href={monthHref(params, "all", thisMonth)}
@@ -293,7 +294,8 @@ function MonthPanel({
           className={cn(link, "text-muted-foreground hover:bg-surface-muted hover:text-foreground")}
           aria-label={`Next month, ${formatMonth(next)}`}
         >
-          {formatMonth(next).split(" ")[0].slice(0, 3)} ›
+          {formatMonth(next).split(" ")[0].slice(0, 3)}
+          <ChevronIcon dir="right" className="size-4" />
         </Link>
       </div>
     </div>

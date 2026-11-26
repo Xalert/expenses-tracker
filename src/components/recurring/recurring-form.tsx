@@ -128,10 +128,10 @@ export function RecurringForm({
               options={wallets.map((w) => ({
                 value: String(w.id),
                 label: (
-                  <>
+                  <span>
                     {w.archived ? `${w.name} (archived)` : w.name}
                     {w.groupName && <span className="font-normal text-muted-foreground"> · {w.groupName}</span>}
-                  </>
+                  </span>
                 ),
               }))}
               defaultValue={pick("walletId")}

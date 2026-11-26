@@ -321,27 +321,28 @@ function AddGroupForm({ onAdded }: { onAdded: (message: string) => void }) {
         <label htmlFor="new-group" className="sr-only">
           New group
         </label>
-        <div className="flex gap-2">
-          <Input
-            ref={inputRef}
-            id="new-group"
-            name="name"
-            required
-            maxLength={MAX_GROUP_NAME}
-            autoComplete="off"
-            placeholder="+ New group"
-            defaultValue={state.values?.name}
-            error={error}
-            className="min-w-0 flex-1 border-dashed"
-          />
-          <SubmitButton variant="secondary" pendingLabel="Adding…" className="shrink-0">
-            Add
-          </SubmitButton>
-        </div>
+        <Input
+          ref={inputRef}
+          id="new-group"
+          name="name"
+          required
+          maxLength={MAX_GROUP_NAME}
+          autoComplete="off"
+          placeholder="+ New group"
+          defaultValue={state.values?.name}
+          error={error}
+          className="border-dashed"
+        />
         <FieldError id="new-group">{error}</FieldError>
       </div>
-      {/* The colour of the new group; after a success the form resets to None. */}
-      <ColorChoice idPrefix="new-group-color" defaultValue={state.ok ? "" : state.values?.color} />
+      {/* The colour of the new group, then Add: the button comes after both choices, on screen and in Tab order.
+          After a success the form resets to None. */}
+      <div className="flex flex-wrap items-end justify-between gap-x-4 gap-y-3">
+        <ColorChoice idPrefix="new-group-color" defaultValue={state.ok ? "" : state.values?.color} />
+        <SubmitButton variant="secondary" pendingLabel="Adding…" className="shrink-0">
+          Add
+        </SubmitButton>
+      </div>
       <FieldError id="new-group-color">{state.fieldErrors?.color}</FieldError>
       {state.message && !state.ok && (
         <p role="alert" className="text-sm text-danger">

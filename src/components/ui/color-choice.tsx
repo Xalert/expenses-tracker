@@ -33,9 +33,18 @@ export function ColorChoice({
       <div className={cn("flex flex-wrap", large ? "gap-1" : "gap-2")}>
         <label className={swatch} title="No colour">
           <input type="radio" name="color" value="" defaultChecked={checked === ""} className="sr-only" id={`${idPrefix}-none`} />
-          <span aria-hidden="true" className="text-xs font-bold text-muted-foreground">
-            ∅
-          </span>
+          <svg
+            viewBox="0 0 20 20"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth={1.6}
+            strokeLinecap="round"
+            aria-hidden="true"
+            className={cn("text-muted-foreground", dot)}
+          >
+            <circle cx="10" cy="10" r="7.2" />
+            <path d="M5 15 15 5" />
+          </svg>
           <span className="sr-only">No colour</span>
         </label>
         {GROUP_COLORS.map((c) => (

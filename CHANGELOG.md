@@ -33,6 +33,9 @@ the last tag are used instead) and starts a new one. See [`docs/DEVELOPMENT.md`]
 - The JSON backup carries budgets, repeating rules, tags and category colours. Older backups import as before.
 - The app can be added to a phone's home screen (web app manifest and icons). It still needs the server: there is
   no offline mode.
+- Polish: the Add dialog keeps its Add button in view on a laptop screen; the Repeating page has a breadcrumb back
+  to Transactions; the export buttons sit under their descriptions; a new group's colour is chosen before Add;
+  drawn chevrons and themed text selection throughout.
 - Fixed in Safari: the date picker inside the Add dialog closed when changing the month. Fixed in Firefox and
   Safari: the new pill was not focused after "+ New category".
 - For self-hosters building the image themselves: the Dockerfile's `NODE_IMAGE` build argument is gone (the base

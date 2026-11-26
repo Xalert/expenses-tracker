@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState, useTransition, type DragEvent } from "react";
 import { previewImportAction, runImportAction, type ImportActionState } from "@/app/(app)/data/actions";
 import { Button, Card, FormError } from "@/components/ui";
+import { ChevronIcon } from "@/components/ui/picker-icons";
 import { IMPORT_MAX_BYTES, IMPORT_MAX_FILES, IMPORT_MAX_ROWS, IMPORT_TOO_LARGE_MESSAGE } from "@/lib/constants";
 import type { ImportPreview } from "@/server/import";
 import { cn } from "@/lib/cn";
@@ -205,7 +206,7 @@ export function ImportPanel({
             Drop files here or{" "}
             <span className="text-accent-hover underline-offset-2 hover:underline">choose files</span>
           </span>
-          <span id="import-file-hint" className="text-xs text-muted-foreground">
+          <span id="import-file-hint" className="text-xs text-balance text-muted-foreground">
             A backup JSON, transactions CSVs, or all of Spendee&rsquo;s per-wallet CSVs at once (or a .zip of them)
           </span>
         </label>
@@ -237,9 +238,7 @@ export function ImportPanel({
 
         <details className="group text-xs text-muted-foreground">
           <summary className="inline-flex min-h-11 list-none [&::-webkit-details-marker]:hidden cursor-pointer items-center gap-1 rounded-full font-semibold text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
-            <span aria-hidden="true" className="inline-block transition-transform group-open:rotate-90">
-              ›
-            </span>
+            <ChevronIcon dir="right" className="size-4 text-muted-foreground transition-transform group-open:rotate-90" />
             What can be imported
           </summary>
           <div className="space-y-2 pb-1 pl-3">
