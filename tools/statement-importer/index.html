@@ -220,32 +220,37 @@ details.dropped ul { margin: 6px 0 0; padding-left: 18px; font-size: 0.8rem; col
 .suggest-bar { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 10px 14px; }
 .suggest-bar p { flex: 1 1 260px; min-width: 0; font-size: 0.9rem; display: flex; gap: 8px; align-items: center; }
 .table-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }
-table.review { border-collapse: collapse; width: 100%; min-width: 1060px; font-size: 0.88rem; }
+/* Fixed column widths (the <colgroup>): the description takes what is left, so a long wallet name, hint or note
+   can never push the status column out of the frame. */
+table.review { border-collapse: collapse; width: 100%; min-width: 960px; table-layout: fixed; font-size: 0.88rem; }
+.review col.c-inc { width: 34px; }
+.review col.c-date { width: 98px; }
+.review col.c-amt { width: 120px; }
+.review col.c-kind { width: 124px; }
+.review col.c-cat { width: 190px; }
+.review col.c-note { width: 120px; }
+.review col.c-status { width: 146px; }
 .review th, .review td { padding: 7px 8px; text-align: left; vertical-align: top; border-bottom: 1px solid var(--line); }
 .review thead th { position: sticky; top: 0; background: var(--surface-2); font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); font-weight: 600; z-index: 1; }
 .review tr.group th { background: var(--bg); font-size: 0.85rem; text-transform: none; letter-spacing: 0; color: var(--fg); font-weight: 600; padding-top: 12px; }
 .review tr.group .muted { font-weight: 400; }
 .review tr.is-off td { opacity: 0.55; }
 .review tr.is-off td.c-inc, .review tr.is-off td.c-status { opacity: 1; }
-.c-inc { width: 34px; }
-.c-date { width: 98px; white-space: nowrap; }
-.c-desc { min-width: 180px; max-width: 320px; }
-.c-amt { width: 120px; text-align: right !important; white-space: nowrap; }
+.c-date { white-space: nowrap; }
+.c-desc { overflow: hidden; }
+.c-amt { text-align: right !important; white-space: nowrap; }
 .c-kind select { width: 108px; }
-.c-cat { width: 210px; }
-.c-cat select { width: 100%; }
-.c-note { min-width: 180px; }
-.c-note input { width: 100%; }
-.c-status { width: 170px; }
+.c-cat select { width: 100%; min-width: 0; }
+.c-note input { width: 100%; min-width: 0; }
 .merchant { font-weight: 600; overflow-wrap: anywhere; }
-.desc { display: block; border: none; background: none; padding: 0; min-height: 0; text-align: left; font-weight: 400; color: var(--muted); font-size: 0.8rem; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 300px; }
+.desc { display: block; border: none; background: none; padding: 0; min-height: 0; text-align: left; font-weight: 400; color: var(--muted); font-size: 0.8rem; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; width: 100%; max-width: 100%; }
 .desc.open { white-space: normal; overflow-wrap: anywhere; }
 .foreign { font-size: 0.78rem; color: var(--muted); font-family: var(--font-num); }
 .amt-out { color: var(--expense); }
 .amt-in { color: var(--income); }
 .amt-transfer { color: var(--transfer); }
 .amt .cur { color: var(--muted); font-size: 0.78rem; }
-.hint { font-size: 0.76rem; color: var(--muted); margin-top: 3px; }
+.hint { font-size: 0.76rem; color: var(--muted); margin-top: 3px; overflow-wrap: anywhere; }
 .status-cell { display: flex; flex-direction: column; gap: 4px; align-items: flex-start; }
 .other-amount { display: flex; gap: 6px; align-items: center; margin-top: 6px; font-size: 0.8rem; }
 .other-amount input { width: 110px; font-family: var(--font-num); }
@@ -1284,6 +1289,22 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
   // Wise — "statement_<balance id>_<CUR>_<from>_<to>.csv": one balance (or jar) per file, signed amounts, fees
   // already in the amount. "Converted A X to B Y" rows are exchanges (the other side is in the other balance's file),
   // "Moved … to/from <jar>" rows move money between a balance and a jar.
+  /**
+   * Wise's own rows, by their description: "Converted A X to B Y" is an exchange (the row gets `fx`, the other
+   * side's amount) and "Moved A X to/from <jar>" a move between a balance and a jar. Both get a fixed merchant, so
+   * the CSV the page reads and the PDF Claude reads name them alike. Changes `row`; → whether it was one of them.
+   */
+  function tagWiseRow(row) {
+    var desc = String(row.description || "");
+    var conv = /^Converted ([\d,]+\.\d+) ([A-Z]{3}) to ([\d,]+\.\d+) ([A-Z]{3})/.exec(desc);
+    if (conv) {
+      row.merchant = "Wise conversion";
+      row.fx = row.direction === "out" ? { currency: conv[4], amount: plainAmount(conv[3], false) } : { currency: conv[2], amount: plainAmount(conv[1], false) };
+      return true;
+    }
+    if (/^Moved [\d,.]+ [A-Z]{3} (to|from) /.test(desc)) { row.merchant = "Wise jar move"; return true; }
+    return false;
+  }
   function isWise(text) { return /^﻿?"?TransferWise ID"?,Date,"?Date Time"?,Amount,Currency,Description/.test(String(text).slice(0, 300)); }
   function parseWise(text, fileName) {
     var rows = parseCsv(text, ","), head = rows[0].map(function (h) { return h.trim(); });
@@ -1303,13 +1324,7 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
       var row = { date: date, merchant: party || desc, description: [desc, ref, holder ? "card: " + holder : ""].filter(Boolean).join(" · "),
         amount: amount, direction: /^-/.test(amt) ? "out" : "in", counterparty: (r[col("Payee Account Number")] || "").trim() || null,
         balance: (r[col("Running Balance")] || "").trim() || null, card: (r[col("Transaction Details Type")] || "").trim() === "CARD" || /^Card transaction/.test(desc || "") };
-      var conv = /^Converted ([\d,]+\.\d+) ([A-Z]{3}) to ([\d,]+\.\d+) ([A-Z]{3})/.exec(desc || "");
-      if (conv) {
-        row.merchant = "Wise conversion";
-        row.fx = row.direction === "out" ? { currency: conv[4], amount: plainAmount(conv[3], false) } : { currency: conv[2], amount: plainAmount(conv[1], false) };
-      } else if (/^Moved [\d,.]+ [A-Z]{3} (to|from) /.test(desc || "")) {
-        row.merchant = "Wise jar move";
-      } else {
+      if (!tagWiseRow(row)) {
         var exFrom = normCurrency(r[col("Exchange From")]), exTo = normCurrency(r[col("Exchange To")]), exAmt = plainAmount(r[col("Exchange To Amount")], false);
         if (exTo && exFrom && exTo !== exFrom && exAmt && exTo !== rowCur) { row.currency = exTo; row.accountAmount = amount; row.amount = exAmt; }
       }
@@ -1513,7 +1528,7 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
     walletKey: walletKey, readWallet: readWallet, readCategory: readCategory, readConfig: readConfig,
     readTrackerExport: readTrackerExport, compareConfig: compareConfig, readLoaded: readLoaded,
     readRule: readRule, plainRule: plainRule, packDocId: packDocId, buildPacks: buildPacks, readPack: readPack, readAccount: readAccount, buildMemoryFile: buildMemoryFile, readMemoryFile: readMemoryFile,
-    parseCsv: parseCsv, accountFromFileName: accountFromFileName, parseKnownText: parseKnownText, parseIngRo: parseIngRo, parseIngBusiness: parseIngBusiness, parseWise: parseWise,
+    parseCsv: parseCsv, accountFromFileName: accountFromFileName, tagWiseRow: tagWiseRow, parseKnownText: parseKnownText, parseIngRo: parseIngRo, parseIngBusiness: parseIngBusiness, parseWise: parseWise,
     pdfLines: pdfLines, isRevolutPdf: isRevolutPdf, parseRevolut: parseRevolut, overlapKey: overlapKey,
   };
 })(globalThis);
@@ -2040,7 +2055,10 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
     }
     // A Wise export read by Claude (the PDF) is the same account as its CSV: the file name's balance id decides.
     var named = Core.accountFromFileName(f.name);
-    if (named) { account.identifier = named.identifier; account.bank = named.bank; if (!account.currency) account.currency = named.currency; }
+    if (named) {
+      account.identifier = named.identifier; account.bank = named.bank; if (!account.currency) account.currency = named.currency;
+      rows.forEach(Core.tagWiseRow);   // conversions and jar moves, named as in the CSV so they pair or are left out
+    }
     var settled = Core.settleStatement(account, rows);
     if (settled.error) { fail(f, settled.error, "Add the currency to the file name or try a different export of this statement.", true); return; }
     await Promise.race([memoryReady, sleep(10000)]);
@@ -2851,7 +2869,7 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
       $("review-summary").innerHTML = ""; $("accept-all").hidden = true;
       return;
     }
-    var html = '<div class="table-wrap" id="review-scroll"><table class="review"><thead><tr><th class="c-inc"><span class="visually-hidden">Include</span></th><th>Date</th><th>Description</th><th class="c-amt">Amount</th><th>Type</th><th>Category / other wallet</th><th>Note</th><th>Status</th></tr></thead>';
+    var html = '<div class="table-wrap" id="review-scroll"><table class="review"><colgroup><col class="c-inc"><col class="c-date"><col class="c-desc"><col class="c-amt"><col class="c-kind"><col class="c-cat"><col class="c-note"><col class="c-status"></colgroup><thead><tr><th class="c-inc"><span class="visually-hidden">Include</span></th><th>Date</th><th>Description</th><th class="c-amt">Amount</th><th>Type</th><th>Category / other wallet</th><th>Note</th><th>Status</th></tr></thead>';
     var shown = 0;
     done.forEach(function (f) {
       var all = rowsOf(f), early = all.filter(function (r) { return r.offByDate; }).length;

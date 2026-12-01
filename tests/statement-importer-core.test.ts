@@ -65,6 +65,7 @@ type Core = {
   parseKnownText(text: string, fileName: string): Known | null;
   accountSignature(account: Record<string, string | null>): string;
   accountFromFileName(fileName: string): { identifier: string; currency: string; bank: string } | null;
+  tagWiseRow(row: { description: string; merchant: string; direction: "in" | "out"; fx?: { currency: string; amount: string } | null }): boolean;
   holderKey(name: string | null): string;
   sameWalletMoves(cands: Move[], holders: Set<string>, blocked: Set<string>): { outId: number; inId: number }[];
 };
@@ -308,6 +309,19 @@ describe("statement importer reads known statement formats without Claude", () =
     expect(core.accountFromFileName("Extras de cont noiembrie_2026_RO00INGB0000000000000001_RON.pdf")).toBeNull();
     expect(core.accountFromFileName("statement_123456_XXX_2026-11-01_2026-11-30.pdf")).toBeNull();
     expect(core.accountFromFileName("statement.pdf")).toBeNull();
+  });
+
+  it("names Wise's conversions and jar moves alike, whoever read the statement", () => {
+    // as Claude gives them from the PDF: the jar's name as merchant
+    const move = { description: "Moved 1,000.00 EUR from Rainy Day", merchant: "Rainy Day", direction: "in" as const };
+    expect(core.tagWiseRow(move)).toBe(true);
+    expect(move.merchant).toBe("Wise jar move");
+    const conv = { description: "Converted 100.00 EUR to 497.00 RON", merchant: "Wise", direction: "in" as const, fx: null as { currency: string; amount: string } | null };
+    expect(core.tagWiseRow(conv)).toBe(true);
+    expect(plain(conv)).toMatchObject({ merchant: "Wise conversion", fx: { currency: "EUR", amount: "100.00" } });
+    const card = { description: "Card transaction of 12.50 EUR issued by Cafe Central", merchant: "Cafe Central", direction: "out" as const };
+    expect(core.tagWiseRow(card)).toBe(false);
+    expect(card.merchant).toBe("Cafe Central");
   });
 
   it("leaves any other text to Claude", () => {

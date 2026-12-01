@@ -165,7 +165,9 @@ change updates the memory. Other statements in the batch with the same signature
 A statement without a signature says the choice applies only now. A Wise export that Claude reads (the PDF,
 `statement_<balance id>_<CUR>_<from>_<to>.pdf`) takes its identifier, bank and missing currency from the file name
 (`accountFromFileName`), exactly like the CSV the page reads itself: a jar's PDF prints the same holder and IBAN as its
-balance, so what Claude extracts cannot tell them apart, and the two exports of one balance must be one account.
+balance, so what Claude extracts cannot tell them apart, and the two exports of one balance must be one account. Its
+"Converted …" and "Moved … to/from <jar>" rows get the same merchants as in the CSV ("Wise conversion" with `fx`, "Wise
+jar move"; `tagWiseRow`), so they pair across wallets or are left out inside one.
 
 **5. Categories — ask, then remember.**
 - **Merchant key** (`merchantKey`, one pure function): accents folded (NFKD, marks removed), lower-cased,
@@ -230,7 +232,8 @@ transfer the user sets to a wallet in another currency asks for the amount recei
 currency.
 
 **7. Review table.** One table, a group per statement (name, wallet, row count), 250 rows of each at first with
-"Show more"; it scrolls inside its own frame.
+"Show more"; it scrolls inside its own frame below 960 px. The columns have fixed widths (`table-layout: fixed` and a
+`<colgroup>`) and the description takes what is left, so no content can push the status column out of view.
 Columns: include, date, description (merchant in bold, the full text expands on click; foreign amount below),
 amount (signed and coloured: expense rose, income emerald, transfer sky), type (select), category or other wallet
 (one column: the category select, or for a transfer the "→ wallet" / "← wallet" select), note (defaults to the
