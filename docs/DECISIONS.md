@@ -286,6 +286,9 @@ Added 2026-11-18 (closing the category gaps):
 | *(2026-12-01)* When Claude names a category the list does not have for a row's direction, the row gets the list's "Other" of that kind as a best guess | Haiku answered an expense category for a refund coming in; the answer was unusable and the row held the download back | planner (found on the owner's run) |
 | *(2026-12-01)* The examples in the categorisation prompt are the most confirmed merchants of each category in turn, up to 150 | The owner's "Drinks" means bars; Claude put a coffee place there because the 100 most recent rules said nothing about that category | owner (report), planner |
 | *(2026-12-01)* The owner's memory was seeded from the ledger history: every line of the old statements, read by the page's own readers, matched to the ledger entry it became (same wallet, amount, within 3 days), and each merchant + direction given its commonest category. The owner's own entries and the ones the earlier reconciliation categorised from them count together (silent at ≥ 75 % agreement, ≥ 2 entries and at least one of the owner's own; else "remembered once"; under 50 % no rule; on a time split the silent ones were right 91 % of the time); entries the reconciliation filed under a fallback "Other" / "Refund" are ignored, and so are one-letter keys. The scripts were one-off and are not in the repository | The owner asked for categories from history instead of choosing them; no real data may enter the repository | owner (ask), planner |
+| *(2026-12-01)* Money the owner's company (Rocket Jump) pays into a personal wallet is income, not a transfer, in a category of its own, "Rocket Jump". It was added to the importer's list (the tracker creates it at the first import that carries it), and the owner's memory was changed to match: `ROCKET JUMP SRL` and `S.C. Rocket Jump S.R.L.` coming in are remembered in it; `WISE EUROPE` coming in is "remembered once" in it (60 of its 83 history rows are such payments, the rest are the company moving money between its own accounts); the transfer rule for `WISE PAYMENTS LTD` coming in is gone (2 payments against 3 company moves), so Claude is asked | The owner's decisions: income, and not "Dividend", which also holds cashback and asset payouts, because they want to filter on what the business paid them ("Business" holds payments from people). Their Spendee history has these as transfers from a Rocket Jump wallet (92 of them), which is what the seeded rules had copied | owner |
+| *(2026-12-01)* The category is "Eating Out", the name in the tracker; "Food & Drink" was its name in Spendee. The owner's history files (the `transactions_*.csv` of both ledger exports) were renamed in the category column, so the history and the importer's CSV land in one category | The owner's decision; the seeded rules already assumed the rename | owner |
+| *(2026-12-01)* The 92 transfers from a Rocket Jump wallet into a personal wallet in the owner's history (`export-2`) were converted in the files: the personal side is income in "Rocket Jump", the company side an expense in "Owner payout" (a name the planner chose), each with "(was a transfer from / to …)" at the end of its note. Re-imported with the app's importer into a fresh `expenses_scratch_import` together with November: every wallet ends on the same balance as before, with 92 fewer transfers and 184 more entries | The owner asked for it, so that a filter on the category shows what the business paid them from 2021 on and not only what is imported from now | owner (ask), planner |
 | Splitting a pair blocks it from re-forming until the user picks the transfer wallet on one of its rows | "Not a transfer" must stick when pairing re-runs, but a deliberate transfer should still find its mirror | built |
 | A manual transfer to a wallet in another currency asks for the other side's amount | The app requires both amounts for cross-currency transfers | built |
 | pdf.js 3.11.174 (cdnjs) runs with its "fake worker" on the main thread; scanned pages are rendered with `intent: "print"` | Artifact frames cannot start a Worker from a CDN script; display rendering waits on `requestAnimationFrame`, which never fires in a hidden tab | built |
@@ -710,26 +713,36 @@ each gap are under "Known gaps" below.
 **Statement Importer and the owner's own data** (state on 2026-12-01: the page is published as version 8 from
 `tools/statement-importer/index.html`; the owner's importer memory holds 16 account → wallet mappings and about 1 570
 merchant rules built from their ledger history; a throwaway database `expenses_scratch_import` on the development
-Postgres holds that history plus November 2026 from the 10th, imported through the importer's CSV)
+Postgres holds that history plus November 2026 from the 10th, imported through the importer's CSV; it was rebuilt on
+2026-12-01 from the converted history files, and the copy from before is `expenses_scratch_import_before`)
 
 - [ ] The owner drops the November statements on the live page once more ("Only from" 10 Nov) and confirms it matches
   the local run: every wallet remembered except CHF, nothing needing a choice, 103 rows. Versions 7 and 8 (the Wise PDF
   reader, "Only from" for statements Claude reads, the catch-all fallback) have only run in the dev harness.
 - [ ] Decide what goes into the real `expenses` database (`make personal`), and import it there by hand at /data: the
   history (`export-2` has no ING Savings wallet although its README describes one; the older `export` folder has it),
-  then the importer's November CSV. Check first whether the real app calls the category "Eating Out" or "Food &
-  Drink": the importer's list says "Eating Out", the history "Food & Drink", and the rules assume a rename.
+  then the importer's November CSV. The history files say "Eating Out" since 2026-12-01, like the importer's CSV.
 - [ ] After that import, three known differences against the banks: the two Bolt rides (2.21 EUR) and the Digi and PPC
   payments (105.78 lei) are counted twice, and 3.74 lei of Revolut savings interest is missing.
 - [ ] Read the ING statement PDF ("Extras de cont") in the page: it is the last of the owner's statements that goes
   to Claude, and Claude gives booking dates where the CSV reader gives the day the card was used.
 - [ ] Offer Revolut's savings ("Deposit") interest rows, and give the Revolut reader a test.
-- [ ] Payments from Rocket Jump into a personal wallet are suggested as income (Dividend); in the history they are
-  transfers from a Rocket Jump wallet. Decide which, then either a transfer rule or the business statements in the
-  same drop.
+- [ ] Four of the 92 converted company payments are not pay and may want another category than "Rocket Jump": a
+  travel advance (25 Aug 2021), a card top-up into Revolut (4 Aug 2023) and two loan repayments (21 Nov 2022, 5 Nov
+  2026). The importer's rule for `S.C. Rocket Jump S.R.L.` will file the next loan repayment under "Rocket Jump" too.
+- [ ] The company side of those payments is an expense in "Owner payout": rename it in the files or in the tracker
+  if another name is wanted. The older `export` folder was not converted (its transfers are not paired in the
+  files), so the conversion is lost if that folder is the one imported.
+- [ ] Add the income category "Rocket Jump" in the tracker too (or let the first import create it): loading
+  "Wallets & categories" from the tracker into the importer replaces its list, and a list without the category makes
+  those rows ask for one.
+- [ ] A company statement dropped together with a personal one pairs such a payment as a transfer whatever the rule
+  says (pairing only steps aside for a choice made on the page during that visit). If the owner starts dropping the
+  Rocket Jump statements too, pairing needs to leave a remembered income rule alone, or skip named wallet pairs.
 - [ ] Move the local loop into the repository as a dev tool (the page in the harness on a folder of real statements,
   Haiku through `claude -p`, memory from an exported memory file), without any data.
-- [ ] Drop `expenses_scratch_import` and its `scratch` account when the owner is done looking at it.
+- [ ] Drop `expenses_scratch_import` and its `scratch` account when the owner is done looking at it, and
+  `expenses_scratch_import_before` (the scratch database from before the conversion, same balances) right away.
 
 **Left from the v0.1.0 release**
 
@@ -915,7 +928,12 @@ for now, so none of this is queued)
 - **Account signatures can collide** when the only identifier is a card's last four digits (two cards ending in the
   same digits at different banks share a remembered wallet).
 - **Merchant keys are coarse**: a generic merchant such as "Transfer intern" shares one rule for every internal
-  transfer, so its remembered wallet can be wrong for some rows.
+  transfer, so its remembered wallet can be wrong for some rows. A rule also does not know the wallet it is applied
+  to: `WISE EUROPE` coming in is "Rocket Jump" income on the owner's personal account and would be pre-selected as
+  that on the Rocket Jump ING statement too, where it is the company's own Wise account topping up (2026-12-01).
+- **Claude's suggestions change between runs** (2026-12-01): on the owner's November statements, a second run whose
+  prompt differed in three example lines gave another category on 14 of the 40 rows Claude categorises (9 best
+  guesses instead of 17). The rows, wallets, amounts and every remembered category were the same.
 - **Cross-currency transfers are paired only when a statement prints the other side's amount** (Wise conversions,
   Revolut exchanges); otherwise mark one side as a transfer (entering the other amount) and untick the other.
 - **The CSV is only as good as the extraction.** Haiku can misread amounts or dates; the page validates the shape,
