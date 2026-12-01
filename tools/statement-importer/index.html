@@ -920,6 +920,47 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
     return pairs;
   }
 
+  /** A person's or company's name as a merchant key, without a leading title ("DL Ion Popescu" → "ion popescu"). */
+  function holderKey(name) { return merchantKey(String(name == null ? "" : name).replace(/^\s*(dl|dna|d-na|dra|mr|mrs|ms|miss|dr)\.?\s+/i, "")); }
+  /**
+   * Money moved between two accounts that are kept as one wallet (Wise and Revolut in the same currency, say):
+   * nothing left the wallet, so both rows are to be left out. cands: [{ id, order, wallet, account, minor, direction,
+   * date, key, ruled }] (`ruled`: a remembered rule already gave the row a category); holders: Set of holderKey()s
+   * of the statements' account holders. Two rows pair when they are in the same wallet but different accounts, have
+   * the same amount and opposite directions at most 3 days apart, and at least one of them names an account holder;
+   * a row with a remembered category only pairs when it names a holder itself. Closest dates first, then statement
+   * order. blocked: Set of "outId|inId". → [{ outId, inId }]
+   */
+  function sameWalletMoves(cands, holders, blocked) {
+    var named = function (c) { return !!c.key && holders.has(c.key); };
+    var buckets = new Map();
+    cands.forEach(function (c) {
+      if (c.ruled && !named(c)) return;
+      var k = c.wallet + "|" + c.minor;
+      if (!buckets.has(k)) buckets.set(k, { out: [], in: [] });
+      buckets.get(k)[c.direction === "out" ? "out" : "in"].push(c);
+    });
+    var options = [];
+    buckets.forEach(function (b) {
+      b.out.forEach(function (o) {
+        b.in.forEach(function (i) {
+          if (o.account === i.account || (!named(o) && !named(i))) return;
+          if (blocked && blocked.has(o.id + "|" + i.id)) return;
+          var d = daysBetween(o.date, i.date);
+          if (d <= 3) options.push({ o: o, i: i, d: d });
+        });
+      });
+    });
+    options.sort(function (a, b) { return a.d - b.d || a.o.order - b.o.order || a.i.order - b.i.order; });
+    var used = new Set(), pairs = [];
+    options.forEach(function (p) {
+      if (used.has(p.o.id) || used.has(p.i.id)) return;
+      used.add(p.o.id); used.add(p.i.id);
+      pairs.push({ outId: p.o.id, inId: p.i.id });
+    });
+    return pairs;
+  }
+
   // --- CSV ---------------------------------------------------------------------------------------------------
 
   // Mirrors src/lib/csv.ts (escapeFormula + quoteCell + toCsv). tests/statement-importer-csv.test.ts keeps them aligned.
@@ -1278,6 +1319,17 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
       currency: currency, bank: "Wise", periodFrom: null, periodTo: null }, rows: out, skipped: skipped }] };
   }
 
+  /**
+   * What a statement's file name says about its account. Wise names every export
+   * "statement_<balance id>_<CUR>_<from>_<to>" (CSV and PDF alike), and the balance id is the only thing that tells
+   * a jar from the balance it belongs to: the PDF prints the same holder and IBAN on both. → { identifier, currency,
+   * bank } or null.
+   */
+  function accountFromFileName(fileName) {
+    var m = /^statement_(\d{4,})_([A-Z]{3})_\d{4}-\d{2}-\d{2}_\d{4}-\d{2}-\d{2}(?:\b|_)/.exec(String(fileName || ""));
+    var currency = m ? normCurrency(m[2]) : null;
+    return m && currency ? { identifier: "wise" + m[1], currency: currency, bank: "Wise" } : null;
+  }
   /** Read a text statement in a known format; null when the format isn't one of them. */
   function parseKnownText(text, fileName) {
     if (isIngRo(text)) return parseIngRo(text);
@@ -1457,11 +1509,11 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
     emptyAccount: emptyAccount, readExtraction: readExtraction, mergeAccount: mergeAccount, settleStatement: settleStatement,
     chunkText: chunkText, headLines: headLines, linesFromTextItems: linesFromTextItems,
     extractionPrompt: extractionPrompt, categorisePrompt: categorisePrompt, pickExamples: pickExamples, readSuggestions: readSuggestions,
-    pairTransfers: pairTransfers, escapeFormula: escapeFormula, toCsv: toCsv, exportRecords: exportRecords,
+    pairTransfers: pairTransfers, holderKey: holderKey, sameWalletMoves: sameWalletMoves, escapeFormula: escapeFormula, toCsv: toCsv, exportRecords: exportRecords,
     walletKey: walletKey, readWallet: readWallet, readCategory: readCategory, readConfig: readConfig,
     readTrackerExport: readTrackerExport, compareConfig: compareConfig, readLoaded: readLoaded,
     readRule: readRule, plainRule: plainRule, packDocId: packDocId, buildPacks: buildPacks, readPack: readPack, readAccount: readAccount, buildMemoryFile: buildMemoryFile, readMemoryFile: readMemoryFile,
-    parseCsv: parseCsv, parseKnownText: parseKnownText, parseIngRo: parseIngRo, parseIngBusiness: parseIngBusiness, parseWise: parseWise,
+    parseCsv: parseCsv, accountFromFileName: accountFromFileName, parseKnownText: parseKnownText, parseIngRo: parseIngRo, parseIngBusiness: parseIngBusiness, parseWise: parseWise,
     pdfLines: pdfLines, isRevolutPdf: isRevolutPdf, parseRevolut: parseRevolut, overlapKey: overlapKey,
   };
 })(globalThis);
@@ -1986,6 +2038,9 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
       Core.mergeAccount(account, read.account);
       rows = rows.concat(read.rows); dropped = dropped.concat(read.dropped);
     }
+    // A Wise export read by Claude (the PDF) is the same account as its CSV: the file name's balance id decides.
+    var named = Core.accountFromFileName(f.name);
+    if (named) { account.identifier = named.identifier; account.bank = named.bank; if (!account.currency) account.currency = named.currency; }
     var settled = Core.settleStatement(account, rows);
     if (settled.error) { fail(f, settled.error, "Add the currency to the file name or try a different export of this statement.", true); return; }
     await Promise.race([memoryReady, sleep(10000)]);
@@ -2162,7 +2217,7 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
 
   function snapRow(r) { return { kind: r.kind, category: r.category, other: r.other, otherMinor: r.otherMinor, otherText: r.otherText, status: r.status, include: r.include }; }
   function restoreRow(r, s) { Object.assign(r, s); r.pair = null; }
-  /** Moves between a Wise balance and its jar when both statements are in the same wallet: nothing left the wallet. */
+  /** Moves between two accounts that are the same wallet (a Wise balance and its jar, Wise and Revolut kept as one): nothing left the wallet. */
   function leaveOutSameWalletMoves() {
     var open = new Map();
     S.files.forEach(function (f) {
@@ -2174,6 +2229,30 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
         if (mate) {
           [mate, r].forEach(function (x) { x.include = false; x.offReason = "a move between two balances of the same wallet"; });
         } else { if (!open.has(k)) open.set(k, []); open.get(k).push(r); }
+      });
+    });
+    // Any other move between two accounts of one wallet, recognised by the account holder's name on a row.
+    var holders = new Set();
+    S.files.forEach(function (f) {
+      var name = f.status === "done" && f.account ? f.account.name : null;   // not the readers' own labels ("EUR account", "EUR balance", "Business")
+      if (name && !/( account| balance)$|^business$/i.test(name)) { var hk = Core.holderKey(name); if (hk) holders.add(hk); }
+    });
+    if (!holders.size) return;
+    var cands = [];
+    S.files.forEach(function (f) {
+      if (f.status !== "done" || !f.wallet) return;
+      rowsOf(f).forEach(function (r) {
+        if (r.pair || !r.include || r.userInclude || r.userSet || r.card || r.kind === "transfer") return;
+        cands.push({ id: r.id, order: r.order, wallet: f.wallet, account: f.sigId || "file-" + (f.parentId || f.id), minor: r.minor, direction: r.direction,
+          date: r.date, key: r.key, ruled: !!r.ruleId });
+      });
+    });
+    Core.sameWalletMoves(cands, holders, S.unpaired).forEach(function (p) {
+      var o = S.rows.get(p.outId), i = S.rows.get(p.inId);
+      [[o, i], [i, o]].forEach(function (x) {
+        var g = fileOf(x[1]);
+        x[0].include = false;
+        x[0].offReason = "a move between two of your accounts in the same wallet (the other side is in " + (g.displayName || g.name) + ", " + x[1].date + ")";
       });
     });
   }
@@ -2590,7 +2669,7 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
     if (f.status === "extracting") return ["f-busy", "extracting"];
     if (f.status === "error") return ["f-error", "failed"];
     if (f.status === "stopped") return ["", "stopped"];
-    if (f.status === "done") return f.wallet ? ["f-done", plural(f.rowIds.length, "transaction")] : ["f-wallet", "needs wallet"];
+    if (f.status === "done") return !f.rowIds.length ? ["", "no transactions"] : f.wallet ? ["f-done", plural(f.rowIds.length, "transaction")] : ["f-wallet", "needs wallet"];
     return ["", f.status];
   }
   function progressText(f) {

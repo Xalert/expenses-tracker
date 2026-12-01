@@ -162,7 +162,10 @@ document keeps a label (bank + "···· " + last four characters) and the walle
 statement?" listing only wallets in the statement's currency, plus "New wallet…" (name; the currency is the
 statement's; the CSV then creates it on import). Remembered → pre-filled with a "remembered" chip, changeable, and a
 change updates the memory. Other statements in the batch with the same signature follow the choice ("same account").
-A statement without a signature says the choice applies only now.
+A statement without a signature says the choice applies only now. A Wise export that Claude reads (the PDF,
+`statement_<balance id>_<CUR>_<from>_<to>.pdf`) takes its identifier, bank and missing currency from the file name
+(`accountFromFileName`), exactly like the CSV the page reads itself: a jar's PDF prints the same holder and IBAN as its
+balance, so what Claude extracts cannot tell them apart, and the two exports of one balance must be one account.
 
 **5. Categories — ask, then remember.**
 - **Merchant key** (`merchantKey`, one pure function): accents folded (NFKD, marks removed), lower-cased,
@@ -213,8 +216,12 @@ wallets) and amount, opposite directions, different wallets and dates at most 3 
 statement order; a row whose kind is already transfer only pairs with a row in its chosen wallet. Across currencies,
 two rows pair when one prints the other side's amount (`fx`, from a Wise conversion or a Revolut exchange) and that
 is the other row's amount, at most 1 day apart; the transfer then carries the received amount. Card payments are
-never paired by themselves, and a Wise jar move whose two sides are both in the same wallet is left out on both
-(nothing left the wallet). The out row becomes
+never paired by themselves. **A move between two accounts that are the same wallet** (the owner keeps Wise and
+Revolut EUR as one wallet) is left out on both sides, since nothing left the wallet: a Wise jar move with its mirror
+on the same day, and (`sameWalletMoves`) any two rows in different accounts of one wallet with the same amount and
+opposite directions at most 3 days apart when at least one of them names an account holder (the holder names come
+from the statements themselves, without a title such as "DL"; a row with a remembered category only counts when it
+names the holder itself). Ticking either row again keeps it. The out row of a transfer between wallets becomes
 the transfer (from its wallet to the in row's wallet, dated on the out row) and the in row is excluded; both show
 "paired transfer". "Not a transfer" (or any edit to either row, or re-including the mirror) restores both rows as they
 were and stops that pair from forming again — until the user picks the transfer wallet on one of them themselves.

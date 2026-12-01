@@ -64,7 +64,11 @@ type Core = {
   pairTransfers(cands: Cand[], blocked: Set<string>): { outId: number; inId: number; otherMinor?: number }[];
   parseKnownText(text: string, fileName: string): Known | null;
   accountSignature(account: Record<string, string | null>): string;
+  accountFromFileName(fileName: string): { identifier: string; currency: string; bank: string } | null;
+  holderKey(name: string | null): string;
+  sameWalletMoves(cands: Move[], holders: Set<string>, blocked: Set<string>): { outId: number; inId: number }[];
 };
+type Move = { id: number; order: number; wallet: string; account: string; minor: number; direction: "in" | "out"; date: string; key: string; ruled: boolean };
 
 function loadCore(): Core {
   const html = fs.readFileSync(path.resolve(import.meta.dirname, "../tools/statement-importer/index.html"), "utf8");
@@ -195,6 +199,48 @@ describe("statement importer pairs an exchange between two currencies", () => {
   });
 });
 
+describe("statement importer leaves out a move between two accounts of one wallet", () => {
+  const holders = new Set([core.holderKey("DL Ion Popescu")]);
+  const row = (id: number, account: string, direction: "in" | "out", key: string, extra: Partial<Move> = {}): Move => ({
+    id, order: id, wallet: "personal €|EUR", account, minor: 78000, direction, date: "2026-11-25", key, ruled: false, ...extra,
+  });
+
+  it("reads the holder's name without the title", () => {
+    expect([...holders]).toEqual(["ion popescu"]);
+    expect(core.holderKey("Mr. John Smith")).toBe("john smith");
+    expect(core.holderKey(null)).toBe("");
+  });
+
+  it("pairs the two sides when one names the account holder, and leaves the rent alone", () => {
+    const moves = [
+      row(1, "wise", "out", "ion popescu"),                       // Wise → Revolut
+      row(2, "revolut", "in", "ion popescu"),                     // … arriving
+      row(3, "revolut", "out", "landlord", { ruled: true }),      // the rent, same amount, same day
+    ];
+    expect(plain(core.sameWalletMoves(moves, holders, new Set()))).toEqual([{ outId: 1, inId: 2 }]);
+  });
+
+  it("needs a holder's name, two accounts, one wallet, the same amount and at most 3 days", () => {
+    const out = row(1, "wise", "out", "ion popescu");
+    expect(core.sameWalletMoves([row(1, "wise", "out", "a friend"), row(2, "revolut", "in", "another friend")], holders, new Set())).toHaveLength(0);
+    expect(core.sameWalletMoves([out, row(2, "wise", "in", "ion popescu")], holders, new Set())).toHaveLength(0);
+    expect(core.sameWalletMoves([out, row(2, "revolut", "in", "ion popescu", { wallet: "joint|EUR" })], holders, new Set())).toHaveLength(0);
+    expect(core.sameWalletMoves([out, row(2, "revolut", "in", "ion popescu", { minor: 78001 })], holders, new Set())).toHaveLength(0);
+    expect(core.sameWalletMoves([out, row(2, "revolut", "in", "ion popescu", { date: "2026-11-29" })], holders, new Set())).toHaveLength(0);
+    expect(core.sameWalletMoves([out, row(2, "revolut", "in", "ion popescu", { date: "2026-11-28" })], holders, new Set())).toHaveLength(1);
+    expect(core.sameWalletMoves([out, row(2, "revolut", "in", "ion popescu")], holders, new Set(["1|2"]))).toHaveLength(0);
+    expect(core.sameWalletMoves([out, row(2, "revolut", "in", "ion popescu")], new Set(), new Set())).toHaveLength(0);
+  });
+
+  it("a row with a remembered category only pairs when it names the holder itself", () => {
+    // a top-up that arrives under another name pairs with the holder-named side …
+    expect(core.sameWalletMoves([row(1, "ing", "out", "ion popescu"), row(2, "revolut", "in", "top up by")], holders, new Set())).toHaveLength(1);
+    // … unless a rule already says what it is
+    expect(core.sameWalletMoves([row(1, "ing", "out", "ion popescu"), row(2, "revolut", "in", "employer", { ruled: true })], holders, new Set())).toHaveLength(0);
+    expect(core.sameWalletMoves([row(1, "ing", "out", "ion popescu", { ruled: true }), row(2, "revolut", "in", "top up by")], holders, new Set())).toHaveLength(1);
+  });
+});
+
 describe("statement importer reads known statement formats without Claude", () => {
   it("ING Romania (Home'Bank CSV): the day the card was used, the merchant, decimal commas", () => {
     const text = [
@@ -250,6 +296,18 @@ describe("statement importer reads known statement formats without Claude", () =
     expect(st.rows[0]).toMatchObject({ date: "2026-11-02", merchant: "Wise conversion", amount: "100.00", direction: "out", fx: { currency: "RON", amount: "497.00" }, card: false });
     expect(st.rows[1]).toMatchObject({ date: "2026-11-03", merchant: "Cafe Central", amount: "12.50", direction: "out", card: true });
     expect(st.rows[1].description).toContain("card: Ion Popescu");
+  });
+
+  it("recognises a Wise export by its file name, so the PDF Claude reads is the same account as the CSV", () => {
+    const pdf = core.accountFromFileName("statement_123456_EUR_2026-11-01_2026-11-30.pdf");
+    expect(plain(pdf)).toEqual({ identifier: "wise123456", currency: "EUR", bank: "Wise" });
+    const csv = plain(core.parseKnownText("TransferWise ID,Date,Date Time,Amount,Currency,Description\nA-1,02-11-2026,x,-1.00,EUR,Fee", "statement_123456_EUR_2026-11-01_2026-11-30.csv"));
+    expect(core.accountSignature(pdf!)).toBe(core.accountSignature(csv!.statements[0].account));
+    // a jar has its own balance id, though its PDF prints the same holder and IBAN
+    expect(core.accountSignature(core.accountFromFileName("statement_654321_EUR_2026-11-01_2026-11-30.pdf")!)).not.toBe(core.accountSignature(pdf!));
+    expect(core.accountFromFileName("Extras de cont noiembrie_2026_RO00INGB0000000000000001_RON.pdf")).toBeNull();
+    expect(core.accountFromFileName("statement_123456_XXX_2026-11-01_2026-11-30.pdf")).toBeNull();
+    expect(core.accountFromFileName("statement.pdf")).toBeNull();
   });
 
   it("leaves any other text to Claude", () => {
