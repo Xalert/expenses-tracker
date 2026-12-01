@@ -273,6 +273,13 @@ Added 2026-11-18 (closing the category gaps):
 | Rows can only be expense or transfer (out) and income or transfer (in) | The app has no negative expenses; a refund is income | built |
 | Category and transfer wallet share one table column | Keeps the table narrower; a row needs one or the other | built |
 | Categorisation waits until every statement is read, then asks once per merchant + direction | One call for the whole batch, and the same merchant is never asked twice | built |
+| *(2026-12-01)* The published page and the repository file were merged (the page had gained the ING / Wise / Revolut readers, "Only from" and cross-currency pairing in another conversation; the file had the archived-categories change), and the repository file is the source again | Republishing either copy would have lost the other's work | owner (ask), planner |
+| *(2026-12-01)* A merchant has one rule **per direction** (ids `m-<key>_out` / `_in`; older `m-<key>` documents are still read) | On the owner's history a person who both pays and is paid kept only the commoner side; per direction covered about 8 points more of new rows. Supersedes "one rule, applied only to its direction" | owner (ask), planner |
+| *(2026-12-01)* Claude always proposes a category: below 0.5 confidence it is a **"best guess"**, pre-selected and exported but flagged; only a row with no category at all holds the download back | The owner wants to drop statements in and get a file without choosing categories by hand; a flagged guess is easier to fix later than a blocked export | owner (ask), planner |
+| *(2026-12-01)* Exporting a suggestion Claude gave ≥ 0.8 confidence remembers it (one confirmation); lower ones and best guesses are remembered only when accepted. Supersedes "suggested rows only become memory when accepted" | Same wish; the rule still shows as "remembered once" on its first repeat, so a wrong one gets a glance before it goes silent | owner (ask), planner |
+| *(2026-12-01)* Rules imported from a memory file are stored 300 to a document (`memory/packs/p-<nnn>`), overlaid by the page's own one-document rules | The owner's history gives ~1 800 rules: one write each is minutes of queued writes that the store may refuse for rate, and the page listens to the whole rules collection | planner |
+| *(2026-12-01)* The examples in the categorisation prompt are the most confirmed merchants of each category in turn, up to 150 | The owner's "Drinks" means bars; Claude put a coffee place there because the 100 most recent rules said nothing about that category | owner (report), planner |
+| *(2026-12-01)* The owner's memory was seeded from the ledger history: every line of the old statements, read by the page's own readers, matched to the ledger entry it became (same wallet, amount, within 3 days), and each merchant + direction given its commonest category. Only the owner's own entries count as evidence (silent at ≥ 75 % agreement and ≥ 2 entries, else "remembered once"; under 50 % no rule); entries the earlier reconciliation filed under a fallback "Other" / "Refund" are ignored. The scripts were one-off and are not in the repository | The owner asked for categories from history instead of choosing them; no real data may enter the repository | owner (ask), planner |
 | Splitting a pair blocks it from re-forming until the user picks the transfer wallet on one of its rows | "Not a transfer" must stick when pairing re-runs, but a deliberate transfer should still find its mirror | built |
 | A manual transfer to a wallet in another currency asks for the other side's amount | The app requires both amounts for cross-currency transfers | built |
 | pdf.js 3.11.174 (cdnjs) runs with its "fake worker" on the main thread; scanned pages are rendered with `intent: "print"` | Artifact frames cannot start a Worker from a CDN script; display rendering waits on `requestAnimationFrame`, which never fires in a hidden tab | built |
@@ -854,21 +861,21 @@ for now, so none of this is queued)
 
 ### Statement importer gaps
 
-- **The published page and `tools/statement-importer/index.html` have diverged** (found 2026-12-01). The published
-  version (updated 2026-11-09 outside this repository) reads ING Romania / ING Business CSV, Wise CSV and Revolut PDFs
-  locally, has an "Only from" date and pairs cross-currency exchanges; the repository copy has none of that but
-  leaves out archived categories (c1d11ea, 2026-11-18), which the published page does not. Republishing either one
-  loses the other's changes: bring the published page into the repository, merge, then republish.
+- **The Revolut PDF reader has no test** (it works on pdf.js text items, and a synthetic Revolut statement PDF has
+  not been made); the ING Romania, ING Business and Wise readers are tested on invented statements only.
+- **The page's own behaviour is checked by hand**: a scripted browser run of the dev harness (rules per direction,
+  packs, best guesses, export, reload) passed on 2026-12-01, but it is not part of `npm test` or the e2e suite.
+- **Why the page once looked stuck on a full history is not known** (2026-12-01, ~24 000 rows without "Only from").
+  Pairing across currencies was quadratic and is now linear; the other suspect is the categorisation of thousands of
+  merchants (150 per Claude call, one call at a time), which only shows a counter.
+- **A queued memory write that is refused for rate (`resource_exhausted`) is dropped**, with a note; a long run of
+  confirmations at one export can therefore lose some. Imports no longer do this (packs).
 - **Account signatures can collide** when the only identifier is a card's last four digits (two cards ending in the
   same digits at different banks share a remembered wallet).
-- **A merchant has one rule, whatever the direction** (found 2026-12-01 while seeding the owner's memory from the
-  ledger history): a person who both pays and is paid ("Refund" in, "Eating Out" out) keeps only the commoner
-  of the two, and rows in the other direction go to Claude's suggestion. Keying rules on merchant + direction
-  would cover about 8 points more of new rows on that history.
 - **Merchant keys are coarse**: a generic merchant such as "Transfer intern" shares one rule for every internal
   transfer, so its remembered wallet can be wrong for some rows.
-- **Cross-currency transfers between two statements are not paired**; mark one side as a transfer (entering the
-  other amount) and untick the other.
+- **Cross-currency transfers are paired only when a statement prints the other side's amount** (Wise conversions,
+  Revolut exchanges); otherwise mark one side as a transfer (entering the other amount) and untick the other.
 - **The CSV is only as good as the extraction.** Haiku can misread amounts or dates; the page validates the shape,
   not the truth. Totals per wallet are shown for a check against the statement.
 - A PDF page with little text is treated as a scan, so a mostly-blank text page is sent as an image.

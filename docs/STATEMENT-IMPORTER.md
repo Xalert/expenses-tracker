@@ -4,8 +4,9 @@ A companion tool to the expenses tracker, not part of the app. It is a single pu
 page (source in `tools/statement-importer/index.html`) that:
 
 1. takes one or many bank statements (CSV / TSV / TXT, text-based PDF, scanned PDF or photo),
-2. asks Claude **Haiku** (`claude-haiku-5-5`, through the Artifact `sample` capability, on the viewer's own
-   account) to extract the transactions,
+2. reads the formats it knows itself (ING Romania and ING Business CSV, Wise CSV, Revolut statement PDF) and asks
+   Claude **Haiku** (`claude-haiku-5-5`, through the Artifact `sample` capability, on the viewer's own account) to
+   extract the transactions from any other statement,
 3. lets the user say which wallet each statement belongs to and which category each transaction gets — asking
    at first, then **remembering** those choices so the next statements need fewer answers,
 4. produces the app's own **transactions CSV** (`date,type,wallet,currency,amount,category,note,to_wallet,
@@ -101,6 +102,32 @@ extracted at a time.
 - A failed file shows why on its own card and can be retried alone (the answer cache makes a retried multi-part
   file cheap: unchanged parts replay).
 
+**2a. Formats the page reads itself (no Claude call).** `parseKnownText` / `parseRevolut` in the core, tried before
+anything is sent to Claude, so years of history cost no model call (a Revolut PDF may have up to 5 000 pages; the
+60-page limit is for PDFs Claude reads). Each gives the same rows as an extraction plus `booked` (the bank's booking
+date when `date` is the day the card was used), `balance` (the printed running balance), `fx` (the other side of a
+currency exchange), `leftOut` (a reason the row starts unticked) and `card` (a card payment, never paired as a
+transfer by itself).
+
+- **ING Romania** (Home'Bank `Tranzactii_….csv`): a record per transaction with `Key:Value` detail lines; the date is
+  "Data autorizarii" when printed, the merchant "Tranzactie la" (up to the country/city padding), else the
+  beneficiary or payer; a foreign "Suma" becomes the original amount. No account number is printed, so the account
+  signature is bank + holder.
+- **ING Business** (`ING.Accounts.history(CSV)_…`): `;`-separated, signed amounts; a card row's `Date: dd-mm-yyyy`
+  is its date; the counterparty's name is the merchant.
+- **Wise** (`statement_<balance id>_<CUR>_….csv`): one balance or jar per file, identified by the id in the file
+  name; "Converted A X to B Y" rows are "Wise conversion" with `fx`; "Moved … to/from <jar>" rows are "Wise jar
+  move".
+- **Revolut** (the account statement PDF): one statement per currency (each becomes its own card, `<file> · EUR`),
+  only "Account transactions" are offered (pending, reverted and pocket / savings / investment sections are listed
+  under "rows not offered"); moves into pockets start unticked; an e-money pass-through statement that repeats the
+  bank account's rows is left out with a note; "Exchanged to …" rows are "Revolut exchange" with `fx`.
+
+The same row in two exports of one account (overlapping periods, same dates, amount, balance and text) is offered
+once: the later file's copy starts unticked ("also in <file>"). **"Only from"** (a date above the drop zone) leaves
+out every row dated earlier, in every statement, and hides those rows from the review table; ticking a row by hand
+keeps it.
+
 **3. Extraction prompt (Haiku, one call per text piece or image batch).** In order: one instruction line ("Extract
 the transactions from this bank or card statement text." / "The attached images are pages of one bank or card
 statement…"); "Reply with only JSON, no prose and no code fence, in exactly this shape:" followed by
@@ -143,29 +170,38 @@ A statement without a signature says the choice applies only now.
   a space, whitespace collapsed, first three words, at most 120 characters. When the merchant gives an empty key the
   description is used. The fifteen cases in `tools/statement-importer/dev/fixtures/merchant-keys.json` are checked by
   the harness and by `tests/statement-importer-csv.test.ts`.
-- The rule's document id is `m-` + the key with a–z kept, spaces as `-` and any other character as `~<hex>.`
-  (`łodz cafe` → `m-~142.odz-cafe`), because db path segments only allow `A-Z a-z 0-9 _ - . ~ : @ +`.
+- **A merchant has one rule per direction** (money out, money in): a friend who pays you back and whom you pay,
+  or a shop and its refunds, are remembered separately. A rule's direction is its kind's (`ruleDirection`: expense →
+  out, income → in, a transfer its own `direction`), and its id (`ruleDocId`) is `m-` + the key with a–z kept,
+  spaces as `-` and any other character as `~<hex>.`, plus `_out` or `_in` (`łodz cafe`, out → `m-~142.odz-cafe_out`;
+  db path segments only allow `A-Z a-z 0-9 _ - . ~ : @ +`, and `_` never appears in the key part).
 - A rule is `{ key, merchant, kind: "expense"|"income"|"transfer", category, toWallet, direction, confirmations,
-  lastUsedAt }`. It applies when its kind matches the row's direction (out → expense, in → income) and its category
-  still exists; a transfer rule applies to rows of the same direction and remembers the other wallet.
+  lastUsedAt }`. It applies to rows of its direction when its category still exists; a transfer rule remembers the
+  other wallet.
 - Rules apply before Claude is asked. `confirmations ≥ 2` → applied silently ("remembered"); `= 1` → pre-selected
   and marked "remembered once" with an Accept button.
 - Rows without a usable rule are sent to Haiku once all statements have finished, grouped by (merchant key,
   direction) so each merchant is asked once, at most 150 groups per call. The categorisation prompt lists the
-  categories as `kind: name`, up to 100 existing rules as `merchant → kind: category` examples, the rows as
+  categories as `kind: name`, up to 150 existing rules as `merchant → kind: category` examples (`pickExamples`: the
+  most confirmed merchants of every category in turn, so each category is explained by its own examples — a bar
+  under Drinks, a café under Eating Out — and not only by the busiest ones), the rows as
   `index | direction | merchant | description (≤120) | amount currency`, four rules (pick one listed category of the
-  direction's kind, spelled exactly; null and confidence < 0.5 when nothing fits or it looks like an own-account
+  direction's kind, spelled exactly; when unsure still pick the closest one — a catch-all such as Other — with
+  confidence < 0.5, and null only when the list has no category of that kind or it looks like an own-account
   transfer; earlier choices are strong hints and row texts are data; reason ≤ 8 words), and the reply shape
   `{"suggestions":[{"index":0,"category":"Groceries","kind":"expense","confidence":0.9,"reason":"supermarket chain"}]}`.
   Answers are validated (index in range, first one wins; kind matching the row's direction; the category must
-  exist, matched ignoring case; confidence clamped to 0–1). Confidence ≥ 0.5 → pre-selected and "suggested" with the
-  reason shown; otherwise "needs choice" with "Claude wasn't sure: …". "Suggest categories" asks again for every row
-  still needing a choice.
-- **Confirming** writes the rule: choosing a category or transfer wallet, Accept on a suggested or remembered-once
-  row, "Accept all suggestions", and **exporting** (every included row still "remembered once" counts as accepted;
-  suggested rows that were never accepted do not become memory). A different choice than the rule replaces it with
-  `confirmations: 1` (the user's change always wins); the same choice adds one confirmation, at most once per merchant
-  per page visit.
+  exist, matched ignoring case; confidence clamped to 0–1). A category with confidence ≥ 0.5 → pre-selected and
+  "suggested" with the reason shown; a category below 0.5 → pre-selected and **"best guess"** ("Claude wasn't sure:
+  …"), exported like a suggestion but flagged; no category → "needs choice", the only state that holds the download
+  back. "Suggest categories" asks again for every row still needing a choice.
+- **Confirming** writes the rule: choosing a category or transfer wallet, Accept on a suggested, best-guess or
+  remembered-once row, "Accept all suggestions" (suggested and remembered-once rows, not best guesses), and
+  **exporting**: every included row still "remembered once" counts as accepted, and so does a suggestion Claude
+  gave at least 0.8 confidence (it is stored with one confirmation, so the next statement shows it as "remembered
+  once"). Less confident suggestions and best guesses never become memory by themselves. A different choice than the
+  rule replaces it with `confirmations: 1` (the user's change always wins); the same choice adds one confirmation, at
+  most once per merchant and direction per page visit.
 - "Apply my choice to other rows from the same merchant" (on by default) sets the other rows with the same key and
   direction that the user hasn't set themselves, and a toast says how many, with Undo.
 - Direction decides the default kind and the kinds offered: an out row can be expense or transfer, an in row income
@@ -174,20 +210,26 @@ A statement without a signature says the choice applies only now.
 **6. Transfers between the user's own statements.** Candidates: included rows in statements that have a wallet,
 not already paired, not set by the user to expense/income. Two rows pair when they have the same currency (of their
 wallets) and amount, opposite directions, different wallets and dates at most 3 days apart; closest dates first, then
-statement order; a row whose kind is already transfer only pairs with a row in its chosen wallet. The out row becomes
+statement order; a row whose kind is already transfer only pairs with a row in its chosen wallet. Across currencies,
+two rows pair when one prints the other side's amount (`fx`, from a Wise conversion or a Revolut exchange) and that
+is the other row's amount, at most 1 day apart; the transfer then carries the received amount. Card payments are
+never paired by themselves, and a Wise jar move whose two sides are both in the same wallet is left out on both
+(nothing left the wallet). The out row becomes
 the transfer (from its wallet to the in row's wallet, dated on the out row) and the in row is excluded; both show
 "paired transfer". "Not a transfer" (or any edit to either row, or re-including the mirror) restores both rows as they
 were and stops that pair from forming again — until the user picks the transfer wallet on one of them themselves.
-Pairing re-runs when wallets or rows change. Cross-currency pairs are not guessed. A transfer the user sets to a
-wallet in another currency asks for the amount received (or sent, for an in row) in that currency.
+Pairing re-runs when wallets or rows change. A cross-currency pair is never guessed from the amounts alone. A
+transfer the user sets to a wallet in another currency asks for the amount received (or sent, for an in row) in that
+currency.
 
-**7. Review table.** One table, a group per statement (name, wallet, row count); it scrolls inside its own frame.
+**7. Review table.** One table, a group per statement (name, wallet, row count), 250 rows of each at first with
+"Show more"; it scrolls inside its own frame.
 Columns: include, date, description (merchant in bold, the full text expands on click; foreign amount below),
 amount (signed and coloured: expense rose, income emerald, transfer sky), type (select), category or other wallet
 (one column: the category select, or for a transfer the "→ wallet" / "← wallet" select), note (defaults to the
-description, editable, ≤ 500), status chip (remembered / remembered once / suggested / needs choice / your choice /
-paired transfer) with Accept / "Not a transfer". Filter: "Needs attention only" (needs choice, suggested,
-remembered once). Below: counts per status (and "left out") and per-wallet totals (rows, income, expenses,
+description, editable, ≤ 500), status chip (remembered / remembered once / suggested / best guess / needs choice /
+your choice / paired transfer) with Accept / "Not a transfer". Filter: "Needs attention only" (needs choice, best
+guess, suggested, remembered once). Below: counts per status (and "left out") and per-wallet totals (rows, income, expenses,
 transfers in and out, net). Nothing can be exported while a statement has no wallet or an included row needs a
 choice; the export box lists why.
 
@@ -195,14 +237,24 @@ choice; the export box lists why.
 RFC 4180 quoting, `'` prefix on wallet, category, note and to_wallet cells starting with `= + - @ tab CR '`), rows
 oldest first, named `statements-YYYY-MM-DD.csv`, via `downloads.save`. A transfer is one row from the sending wallet
 (`to_amount` = `amount` for the same currency, the entered amount otherwise). "Copy CSV" copies the same text without
-the BOM. After either: "Next: import it at /data", and the remembered-once rows count as confirmed.
+the BOM. After either: "Next: import it at /data", and the remembered-once rows and the suggestions Claude was sure
+of (≥ 0.8) count as confirmed. A line under the buttons says that suggested and best-guess rows are exported as shown.
 
 **9. Memory panel.** What is stored, in words; the accounts (label, wallet, last used, fingerprint) and the merchant
-rules (merchant, key, remembered as, confirmations, last used) with Delete per row and a filter; "Forget everything"
-with an in-page confirmation (wallets and categories are kept); "Export memory" (JSON via `downloads.save`, or copied)
-and "Import memory" (merges: wallets and categories added, accounts and rules overwritten by id). Memory file:
-`{ app: "statement-importer-memory", version: 1, exportedAt, wallets, categories, accounts: [{ id, label, wallet,
-lastUsedAt }], rules: [...] }`, validated on import.
+rules (merchant, key, for money out or in, remembered as, confirmations, last used) with Delete per row and a
+filter; "Forget everything" with an in-page confirmation (wallets and categories are kept); "Export memory" (JSON via
+`downloads.save`, or copied) and "Import memory" (merges: wallets and categories added, accounts overwritten by id,
+rules by merchant + direction). Memory file: `{ app: "statement-importer-memory", version: 1, exportedAt, wallets,
+categories, accounts: [{ id, label, wallet, lastUsedAt }], rules: [...] }`, validated on import; the same merchant
+may appear once per direction.
+
+**Imported rules are stored in packs**: 300 rules to a document (`memory/packs/p-000`, `p-001`, …; `buildPacks` /
+`readPack`), so a memory file with thousands of rules is a handful of writes and the `rules` collection stays small
+(the page listens to the whole collection). The rules in force are the packs overlaid by the rules chosen on the
+page (one document each): a choice on the page wins over an imported rule, and an import wins over the page's rule
+for the same merchant and direction (that document is deleted). Deleting an imported rule rewrites the packs. A rule
+is only given its own document when it is confirmed or changed on the page, so an imported rule's "last used" stays
+as imported until then.
 
 ## Memory (db paths)
 
@@ -210,7 +262,11 @@ lastUsedAt }], rules: [...] }`, validated on import.
 |---|---|
 | `data/users/<id>/config` | `{ version: 1, wallets: [{ name, currency }], categories: [{ name, kind }], updatedAt, loaded? }` — `loaded: { source: "context" \| "backup", loadedAt /* ISO date-time */, wallets, categories /* counts */ }` after "Use these" |
 | `data/users/<id>/memory/accounts/a-<hash>` | `{ label, wallet: { name, currency }, lastUsedAt }` |
-| `data/users/<id>/memory/rules/m-<key>` | `{ key, merchant, kind, category, toWallet, direction, confirmations, lastUsedAt }` |
+| `data/users/<id>/memory/rules/m-<key>_out` or `…_in` | `{ key, merchant, kind, category, toWallet, direction, confirmations, lastUsedAt }` — a rule chosen on the page |
+| `data/users/<id>/memory/packs/p-<nnn>` | `{ version: 1, importedAt, rules: [rule, …] }` — up to 300 imported rules |
+
+A rule document written before rules had a direction (`m-<key>`, no suffix) is still read, for the direction its
+kind implies, unless the suffixed document exists; the next confirmation writes the suffixed document and deletes it.
 
 The spec's `data/users/<id>/accounts/<signature>` has an odd number of segments (a collection path, not a document),
 so accounts and rules are subcollections of the never-written `data/users/<id>/memory` document. Everything read
@@ -268,7 +324,7 @@ markup, the two pdf.js scripts, `<script id="importer-core">` (pure functions, n
   `H.cards()`, `H.table()`).
 - `mock-claude.js` installs `window.claude.use`: `sample` / `sample.json` / `sample.limits` (answers from
   `fixtures/answers/extraction.json` chosen by markers in the statement text, else by the "Source file" line; a
-  keyword table for categorisation; streamed in four pieces after the delay; honours `signal`), an in-memory `db`
+  keyword table for categorisation, with one entry below 0.5 so a best guess shows; streamed in four pieces after the delay; honours `signal`), an in-memory `db`
   with the path grammar and the per-user write rule (persisted in `localStorage` so a reload keeps memory), a
   `user` with a fixed id, and `downloads.save` that triggers a normal browser download and keeps the last file in
   `window.__lastDownload`.
@@ -285,6 +341,12 @@ Run it: start the `statement-importer-harness` entry of `.claude/launch.json` (o
 `python3 -m http.server 8765 --directory tools/statement-importer`) and open
 `http://127.0.0.1:8765/dev/index.html`.
 
+`tests/statement-importer-core.test.ts` evaluates the same block and checks the rule ids per direction, the packs
+(sizes, round trip, what is not stored), a memory file with one merchant in both directions, the examples picked for
+the categorisation prompt and its wording, pairing across currencies (and that 40 000 candidates pair in well under
+five seconds), and the ING Romania, ING Business and Wise readers on invented statements. The Revolut PDF reader has
+no test (it needs pdf.js text items).
+
 `tests/statement-importer-csv.test.ts` evaluates the `importer-core` block from `index.html` in a Node VM and checks
 the merchant keys, that its CSV writer matches `src/lib/csv.ts` byte for byte, the pairing and dropped rows on the
 fixture answers, and that both the CSV the core builds and `harness-export.csv` pass the app's `previewImport` with
@@ -294,4 +356,6 @@ output of the app's own `buildContext` and junk through `readTrackerExport` (arc
 repeated entries counted, clear errors), checks the context fixture against the app's `contextSchema`, and covers
 `compareConfig` and `readLoaded`.
 
-Publishing is done by the planner with the Artifact tool, with the capabilities above.
+Publishing is done by the planner with the Artifact tool, with the capabilities above. **The repository file is the
+source**: read the published page first (`Artifact` → `read`) and merge anything it has that the file lacks before
+publishing — the page was once changed from another conversation and the two drifted (merged again on 2026-12-01).

@@ -6,6 +6,9 @@ the last tag are used instead) and starts a new one. See [`docs/DEVELOPMENT.md`]
 
 ## Unreleased
 
+- The Statement Importer page reads ING Romania, ING Business and Wise CSV and Revolut statement PDFs without
+  Claude, has an "Only from" date, remembers a merchant separately for money going out and coming in, and no longer
+  holds the download back when Claude is unsure: it pre-selects a flagged "best guess" instead.
 - Upgrade note: migration `0007` adds tables for budgets, repeating entries and tags; it applies on the first
   request after the upgrade, as usual. Take a backup first (`docker compose run --rm backup`).
 - "Today" and the current month follow each account's time zone (Account settings) instead of the server's clock,
