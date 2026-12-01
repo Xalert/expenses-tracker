@@ -210,7 +210,9 @@ jar move"; `tagWiseRow`), so they pair across wallets or are left out inside one
   exist, matched ignoring case; confidence clamped to 0–1). A category with confidence ≥ 0.5 → pre-selected and
   "suggested" with the reason shown; a category below 0.5 → pre-selected and **"best guess"** ("Claude wasn't sure:
   …"), exported like a suggestion but flagged; no category → "needs choice", the only state that holds the download
-  back. "Suggest categories" asks again for every row still needing a choice.
+  back. When Claude names a category the list does not have for that direction (an expense category for money
+  coming in), the row gets the list's "Other" of the right kind as a best guess, if there is one. "Suggest
+  categories" asks again for every row still needing a choice.
 - **Confirming** writes the rule: choosing a category or transfer wallet, Accept on a suggested, best-guess or
   remembered-once row, "Accept all suggestions" (suggested and remembered-once rows, not best guesses), and
   **exporting**: every included row still "remembered once" counts as accepted, and so does a suggestion Claude

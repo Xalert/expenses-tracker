@@ -283,6 +283,7 @@ Added 2026-11-18 (closing the category gaps):
 | *(2026-12-01)* The review table has fixed column widths (a `<colgroup>`); the description takes what is left | A long wallet name in a transfer's select, or a long "left out" reason, widened the category column and pushed the status chip and Accept out of the frame | planner (found on the owner's run) |
 | *(2026-12-01)* Wise PDF statements are read by the page itself, like the CSV | The owner exports PDFs. Claude's reading of the same PDF differed between runs (one run missed a jar move, which left its other side blocking the download) and took minutes for twelve files; the layout is regular and every line carries the running balance, so the reader can check itself | owner (report), planner |
 | *(2026-12-01)* When a row looks like a move between the owner's own accounts and nothing paired it, Claude is asked for the list's transfer category as a best guess rather than no category | A one-sided own-account move (the other account's statement was not dropped) used to block the download; the owner's history books these under a "Transfer" category | owner (ask), planner |
+| *(2026-12-01)* When Claude names a category the list does not have for a row's direction, the row gets the list's "Other" of that kind as a best guess | Haiku answered an expense category for a refund coming in; the answer was unusable and the row held the download back | planner (found on the owner's run) |
 | *(2026-12-01)* The examples in the categorisation prompt are the most confirmed merchants of each category in turn, up to 150 | The owner's "Drinks" means bars; Claude put a coffee place there because the 100 most recent rules said nothing about that category | owner (report), planner |
 | *(2026-12-01)* The owner's memory was seeded from the ledger history: every line of the old statements, read by the page's own readers, matched to the ledger entry it became (same wallet, amount, within 3 days), and each merchant + direction given its commonest category. The owner's own entries and the ones the earlier reconciliation categorised from them count together (silent at ≥ 75 % agreement, ≥ 2 entries and at least one of the owner's own; else "remembered once"; under 50 % no rule; on a time split the silent ones were right 91 % of the time); entries the reconciliation filed under a fallback "Other" / "Refund" are ignored, and so are one-letter keys. The scripts were one-off and are not in the repository | The owner asked for categories from history instead of choosing them; no real data may enter the repository | owner (ask), planner |
 | Splitting a pair blocks it from re-forming until the user picks the transfer wallet on one of its rows | "Not a transfer" must stick when pairing re-runs, but a deliberate transfer should still find its mirror | built |
@@ -882,6 +883,11 @@ for now, so none of this is queued)
 - **Same-wallet moves are only recognised when a statement gives the holder's name** (statements Claude reads, the
   ING Romania CSV and the Wise PDF). With only Wise CSV and Revolut PDF dropped, no holder is known and the two rows
   go to Claude.
+- **A statement Claude reads carries the bank's booking dates**, where the ING Romania CSV reader uses the day the card
+  was used. With "Only from", a card payment made before the date and booked after it is then imported although the
+  balance the owner started from already counted it (two such rows, 105.78 lei, on the owner's November 2026 run).
+- **Revolut savings ("Deposit") rows are not offered**, so the interest on them is missing from the import (3.74 lei
+  on the same run).
 - **Account signatures can collide** when the only identifier is a card's last four digits (two cards ending in the
   same digits at different banks share a remembered wallet).
 - **Merchant keys are coarse**: a generic merchant such as "Transfer intern" shares one rule for every internal

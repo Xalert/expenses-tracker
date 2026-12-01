@@ -854,7 +854,9 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
         var hit = categories.find(function (c) { return c.kind === kind && c.name.toLowerCase() === want; });
         category = hit ? hit.name : null;
       }
-      out.set(i, { kind: kind, category: category, confidence: category ? conf : Math.min(conf, 0.3), reason: cleanText(s.reason, LIMITS.reason) });
+      // `named`: Claude did name a category, whether or not the list has it for this kind
+      out.set(i, { kind: kind, category: category, named: typeof s.category === "string" && cleanText(s.category, 60) !== "",
+        confidence: category ? conf : Math.min(conf, 0.3), reason: cleanText(s.reason, LIMITS.reason) });
     });
     return out;
   }
@@ -2166,6 +2168,7 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
     f.signature = Core.accountSignature(account); f.sigId = Core.signatureId(f.signature); f.label = Core.accountLabel(account);
     createRows(f, settled.rows);
     assignRememberedWallet(f);
+    applyFromDate();   // "Only from" also holds for a statement Claude read
     runPairing();
     renderAll();
   }
@@ -2539,10 +2542,14 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
         rs.forEach(function (r) {
           r.asked = true;
           if (r.userSet || r.pair || r.status !== "needs-choice") return;
-          if (sg && sg.category && sg.kind === defaultKind(r)) {
+          var want = defaultKind(r), cat = sg && sg.kind === want ? sg.category : null, conf = sg ? sg.confidence : 0;
+          // Claude named a category the list doesn't have for this direction (an expense category for money in, say):
+          // the list's catch-all, when it has one, as a best guess rather than a row that blocks the download.
+          if (!cat && sg && sg.named) { cat = categoryFor(want, "Other"); conf = Math.min(conf, 0.3); }
+          if (cat) {
             // below 0.5 it is Claude's best guess: pre-selected and exported like a suggestion, but flagged and never remembered by itself
-            r.kind = sg.kind; r.category = sg.category; r.hint = sg.reason; r.confidence = sg.confidence;
-            if (sg.confidence >= 0.5) { r.status = "suggested"; suggested++; } else { r.status = "guess"; guessed++; }
+            r.kind = want; r.category = cat; r.hint = sg.reason; r.confidence = conf;
+            if (conf >= 0.5) { r.status = "suggested"; suggested++; } else { r.status = "guess"; guessed++; }
           } else {
             r.hint = sg && sg.reason ? "Claude wasn't sure: " + sg.reason : "Claude had no suggestion.";
             unsure++;
