@@ -861,6 +861,10 @@ for now, so none of this is queued)
   loses the other's changes: bring the published page into the repository, merge, then republish.
 - **Account signatures can collide** when the only identifier is a card's last four digits (two cards ending in the
   same digits at different banks share a remembered wallet).
+- **A merchant has one rule, whatever the direction** (found 2026-12-01 while seeding the owner's memory from the
+  ledger history): a person who both pays and is paid ("Refund" in, "Eating Out" out) keeps only the commoner
+  of the two, and rows in the other direction go to Claude's suggestion. Keying rules on merchant + direction
+  would cover about 8 points more of new rows on that history.
 - **Merchant keys are coarse**: a generic merchant such as "Transfer intern" shares one rule for every internal
   transfer, so its remembered wallet can be wrong for some rows.
 - **Cross-currency transfers between two statements are not paired**; mark one side as a transfer (entering the
