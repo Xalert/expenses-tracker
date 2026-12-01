@@ -854,6 +854,11 @@ for now, so none of this is queued)
 
 ### Statement importer gaps
 
+- **The published page and `tools/statement-importer/index.html` have diverged** (found 2026-12-01). The published
+  version (updated 2026-11-09 outside this repository) reads ING Romania / ING Business CSV, Wise CSV and Revolut PDFs
+  locally, has an "Only from" date and pairs cross-currency exchanges; the repository copy has none of that but
+  leaves out archived categories (c1d11ea, 2026-11-18), which the published page does not. Republishing either one
+  loses the other's changes: bring the published page into the repository, merge, then republish.
 - **Account signatures can collide** when the only identifier is a card's last four digits (two cards ending in the
   same digits at different banks share a remembered wallet).
 - **Merchant keys are coarse**: a generic merchant such as "Transfer intern" shares one rule for every internal
