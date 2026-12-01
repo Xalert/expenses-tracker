@@ -4,7 +4,7 @@ A companion tool to the expenses tracker, not part of the app. It is a single pu
 page (source in `tools/statement-importer/index.html`) that:
 
 1. takes one or many bank statements (CSV / TSV / TXT, text-based PDF, scanned PDF or photo),
-2. reads the formats it knows itself (ING Romania and ING Business CSV, Wise CSV, Revolut statement PDF) and asks
+2. reads the formats it knows itself (ING Romania and ING Business CSV, Wise CSV and PDF, Revolut statement PDF) and asks
    Claude **Haiku** (`claude-haiku-5-5`, through the Artifact `sample` capability, on the viewer's own account) to
    extract the transactions from any other statement,
 3. lets the user say which wallet each statement belongs to and which category each transaction gets — asking
@@ -118,6 +118,17 @@ transfer by itself).
 - **Wise** (`statement_<balance id>_<CUR>_….csv`): one balance or jar per file, identified by the id in the file
   name; "Converted A X to B Y" rows are "Wise conversion" with `fx`; "Moved … to/from <jar>" rows are "Wise jar
   move".
+- **Wise PDF** (the same export as a PDF; `isWisePdf` / `parseWisePdf`): "EUR statement", or "'Jar name' EUR
+  statement" for a jar, with one "Description | Incoming | Outgoing | Amount" table, newest first. A transaction is a
+  line with the description, the signed amount and the running balance, optional lines continuing the description (a
+  wrapped card line, a reference), then a line with the date and "Transaction: <id>" (plus the card and its holder,
+  or "Reference: …"). The merchant comes from the description ("Card transaction of A CUR issued by X", "Sent money to
+  X", "Received money from X", "Paid to X"; "Wise Charges for: …" and "Cashback" are "Wise"); a card payment in
+  another currency keeps the original amount; a card fee is its own row; conversions and jar moves are tagged as in
+  the CSV. The account is the balance id from the file name (else the IBAN and the jar's name), its name the jar's or
+  "<CUR> balance", and the holder is kept (`holder`) for the same-wallet moves below. Because every line prints the
+  balance after it, the reader checks that each step adds up and puts a note on the card when one does not. A month
+  without transactions is a statement with no rows, not an error.
 - **Revolut** (the account statement PDF): one statement per currency (each becomes its own card, `<file> · EUR`),
   only "Account transactions" are offered (pending, reverted and pocket / savings / investment sections are listed
   under "rows not offered"); moves into pockets start unticked; an e-money pass-through statement that repeats the
@@ -354,8 +365,8 @@ Run it: start the `statement-importer-harness` entry of `.claude/launch.json` (o
 `tests/statement-importer-core.test.ts` evaluates the same block and checks the rule ids per direction, the packs
 (sizes, round trip, what is not stored), a memory file with one merchant in both directions, the examples picked for
 the categorisation prompt and its wording, pairing across currencies (and that 40 000 candidates pair in well under
-five seconds), and the ING Romania, ING Business and Wise readers on invented statements. The Revolut PDF reader has
-no test (it needs pdf.js text items).
+five seconds), same-wallet moves, and the ING Romania, ING Business, Wise CSV and Wise PDF readers on invented
+statements (the Wise PDF as the line objects `pdfLines` gives). The Revolut PDF reader has no test.
 
 `tests/statement-importer-csv.test.ts` evaluates the `importer-core` block from `index.html` in a Node VM and checks
 the merchant keys, that its CSV writer matches `src/lib/csv.ts` byte for byte, the pairing and dropped rows on the

@@ -281,6 +281,8 @@ Added 2026-11-18 (closing the category gaps):
 | *(2026-12-01)* A Wise PDF (read by Claude) is identified by the balance id in its file name, like the Wise CSV | The owner drops PDFs: every one asked for its wallet again, and a jar's PDF prints the same IBAN as its balance, so the extracted number would have sent a joint jar and a personal balance to one wallet | owner (report), planner |
 | *(2026-12-01)* A move between two accounts kept as one wallet is left out on both sides, recognised by the account holder's name on one of the rows | The owner's "Personal Acc €" is Wise + Revolut: a top-up from one to the other showed as an income and an expense that Claude (rightly) would not categorise, which held the download back. Amount and date alone would also swallow the rent paid the same day, hence the holder's name | owner (ask), planner |
 | *(2026-12-01)* The review table has fixed column widths (a `<colgroup>`); the description takes what is left | A long wallet name in a transfer's select, or a long "left out" reason, widened the category column and pushed the status chip and Accept out of the frame | planner (found on the owner's run) |
+| *(2026-12-01)* Wise PDF statements are read by the page itself, like the CSV | The owner exports PDFs. Claude's reading of the same PDF differed between runs (one run missed a jar move, which left its other side blocking the download) and took minutes for twelve files; the layout is regular and every line carries the running balance, so the reader can check itself | owner (report), planner |
+| *(2026-12-01)* When a row looks like a move between the owner's own accounts and nothing paired it, Claude is asked for the list's transfer category as a best guess rather than no category | A one-sided own-account move (the other account's statement was not dropped) used to block the download; the owner's history books these under a "Transfer" category | owner (ask), planner |
 | *(2026-12-01)* The examples in the categorisation prompt are the most confirmed merchants of each category in turn, up to 150 | The owner's "Drinks" means bars; Claude put a coffee place there because the 100 most recent rules said nothing about that category | owner (report), planner |
 | *(2026-12-01)* The owner's memory was seeded from the ledger history: every line of the old statements, read by the page's own readers, matched to the ledger entry it became (same wallet, amount, within 3 days), and each merchant + direction given its commonest category. The owner's own entries and the ones the earlier reconciliation categorised from them count together (silent at ≥ 75 % agreement, ≥ 2 entries and at least one of the owner's own; else "remembered once"; under 50 % no rule; on a time split the silent ones were right 91 % of the time); entries the reconciliation filed under a fallback "Other" / "Refund" are ignored, and so are one-letter keys. The scripts were one-off and are not in the repository | The owner asked for categories from history instead of choosing them; no real data may enter the repository | owner (ask), planner |
 | Splitting a pair blocks it from re-forming until the user picks the transfer wallet on one of its rows | "Not a transfer" must stick when pairing re-runs, but a deliberate transfer should still find its mirror | built |
@@ -864,8 +866,12 @@ for now, so none of this is queued)
 
 ### Statement importer gaps
 
-- **The Revolut PDF reader has no test** (it works on pdf.js text items, and a synthetic Revolut statement PDF has
-  not been made); the ING Romania, ING Business and Wise readers are tested on invented statements only.
+- **The Revolut PDF reader has no test**; the ING Romania, ING Business and Wise (CSV and PDF) readers are tested on
+  invented statements only. On the owner's November 2026 Wise PDFs (80 rows in three statements) the running balance
+  added up at every step.
+- **A local loop on real statements exists only as a one-off script** (2026-12-01): the page in the dev harness, the
+  owner's memory seeded into the mock db, the real files set on the file input, and Haiku answered through the
+  `claude -p` CLI with answers cached by prompt. It is not in the repository (it was written around real data).
 - **The page's own behaviour is checked by hand**: a scripted browser run of the dev harness (rules per direction,
   packs, best guesses, export, reload) passed on 2026-12-01, but it is not part of `npm test` or the e2e suite.
 - **Why the page once looked stuck on a full history is not known** (2026-12-01, ~24 000 rows without "Only from").
@@ -873,8 +879,9 @@ for now, so none of this is queued)
   merchants (150 per Claude call, one call at a time), which only shows a counter.
 - **A queued memory write that is refused for rate (`resource_exhausted`) is dropped**, with a note; a long run of
   confirmations at one export can therefore lose some. Imports no longer do this (packs).
-- **Same-wallet moves are only recognised when a statement gives the holder's name** (statements Claude reads, and
-  the ING Romania CSV). With only Wise CSV and Revolut PDF dropped, no holder is known and the two rows go to Claude.
+- **Same-wallet moves are only recognised when a statement gives the holder's name** (statements Claude reads, the
+  ING Romania CSV and the Wise PDF). With only Wise CSV and Revolut PDF dropped, no holder is known and the two rows
+  go to Claude.
 - **Account signatures can collide** when the only identifier is a card's last four digits (two cards ending in the
   same digits at different banks share a remembered wallet).
 - **Merchant keys are coarse**: a generic merchant such as "Transfer intern" shares one rule for every internal

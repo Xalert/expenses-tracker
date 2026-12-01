@@ -66,9 +66,12 @@ type Core = {
   accountSignature(account: Record<string, string | null>): string;
   accountFromFileName(fileName: string): { identifier: string; currency: string; bank: string } | null;
   tagWiseRow(row: { description: string; merchant: string; direction: "in" | "out"; fx?: { currency: string; amount: string } | null }): boolean;
+  isWisePdf(lines: PdfLine[]): boolean;
+  parseWisePdf(pages: PdfLine[][], fileName: string): Known & { empty: boolean; notes: string[] };
   holderKey(name: string | null): string;
   sameWalletMoves(cands: Move[], holders: Set<string>, blocked: Set<string>): { outId: number; inId: number }[];
 };
+type PdfLine = { y: number; cells: { x: number; w: number; s: string }[] };
 type Move = { id: number; order: number; wallet: string; account: string; minor: number; direction: "in" | "out"; date: string; key: string; ruled: boolean };
 
 function loadCore(): Core {
@@ -161,6 +164,7 @@ describe("statement importer categorisation prompt", () => {
       items: [{ index: 0, direction: "out", merchant: "GEA", description: "GEA Lausanne", amount: "6.00", currency: "CHF" }],
     });
     expect(prompt).toContain("still pick the closest category");
+    expect(prompt).toContain("the list's own transfer category when it looks like a move between the person's own accounts");
     expect(prompt).toContain("Set category to null only when");
     expect(prompt).toContain("Shop 149 → expense: Groceries");
     expect(prompt).not.toContain("Shop 150 →");
@@ -322,6 +326,89 @@ describe("statement importer reads known statement formats without Claude", () =
     const card = { description: "Card transaction of 12.50 EUR issued by Cafe Central", merchant: "Cafe Central", direction: "out" as const };
     expect(core.tagWiseRow(card)).toBe(false);
     expect(card.merchant).toBe("Cafe Central");
+  });
+
+  describe("Wise (statement PDF)", () => {
+    // One line of the PDF as pdfLines gives it: cells left to right. Amount columns start at x = 387 / 454 / 527.
+    let y = 800;
+    const line = (...cells: [number, string][]): PdfLine => ({ y: (y -= 12), cells: cells.map(([x, s]) => ({ x, w: 10, s })) });
+    const head = (title: string, total: string) => [
+      line([42, "Wise Europe SA"]),
+      line([42, title]),
+      line([42, "1 November 2026 [GMT+01:00] - 30 November 2026 [GMT+01:00]"]),
+      line([44, "Account Holder"], [303, "IBAN"], [432, "Swift/BIC"]),
+      line([44, "Ion Popescu"], [303, "BE00 1111 2222 3333"], [432, "TRWIBEB1XXX"]),
+      line([44, "Strada Exemplu 1"]),
+      line([44, `${title.replace(" statement", "")} on 30 November 2026 [GMT+01:00]`], [496, total]),
+      line([42, "Description"], [387, "Incoming"], [454, "Outgoing"], [527, "Amount"]),
+    ];
+    const foot = (n: string) => line([36, "ref:00000000-0000-0000-0000-000000000000"], [546, n]);
+    const page1 = [
+      ...head("EUR statement", "1,089.40 EUR"),
+      // newest first, as Wise prints them
+      line([42, "Moved 300.00 EUR to Holiday"], [458, "-300.00"], [530, "1,089.40"]),
+      line([42, "28 November 2026"], [140, "Transaction: BALANCE-5"]),
+      line([42, "Received money from Maria Ionescu with reference"], [393, "390.00"], [530, "1,389.40"]),
+      line([42, "chirie noiembrie"]),
+      line([42, "25 November 2026"], [140, "Transaction: TRANSFER-4"]),
+      line([42, "Wise Charges for: CARD-3"], [468, "-0.60"], [530, "999.40"]),
+      line([42, "14 November 2026"], [140, "Card ending in 1234"], [250, "Ion Popescu"], [330, "Transaction: FEE-CARD-3"]),
+      foot("1 / 2"),
+    ];
+    const page2 = [
+      line([42, "Card transaction of 100.00 CHF issued by Hotel Exemplu Lutry (fee:"], [459, "-108.00"], [530, "1,000.00"]),
+      line([42, "0.60 EUR)"]),
+      line([42, "14 November 2026"], [140, "Card ending in 1234"], [250, "Ion Popescu"], [330, "Transaction: CARD-3"]),
+      line([42, "Sent money to Ion Popescu"], [458, "-500.00"], [530, "1,108.00"]),
+      line([42, "5 November 2026 ·"], [140, "Transaction: TRANSFER-2"]),
+      line([42, "Paid to TELECOM"], [462, "-42.00"], [530, "1,608.00"]),
+      line([42, "3 November 2026"], [140, "Transaction: DIRECT_DEBIT-1"], [330, "Reference: 0042"]),
+      line([44, "Wise is the trading name of Wise Europe SA, a Payment Institution"]),
+      line([45, "Need help? Visit wise.com/help"]),
+      foot("2 / 2"),
+    ];
+
+    it("reads every line: dates, signed amounts, merchants, a wrapped description, the fee as its own row", () => {
+      expect(core.isWisePdf(page1)).toBe(true);
+      const known = plain(core.parseWisePdf([page1, page2], "statement_123456_EUR_2026-11-01_2026-11-30.pdf"));
+      const st = known.statements[0];
+      expect(known).toMatchObject({ format: "wise-pdf", empty: false, notes: [] });
+      expect(st.account).toEqual({ name: "EUR balance", holder: "Ion Popescu", identifier: "wise123456", currency: "EUR", bank: "Wise", periodFrom: "2026-11-01", periodTo: "2026-11-30" });
+      expect(st.skipped).toEqual([]);
+      // oldest first
+      expect(st.rows.map((r) => [r.date, r.direction, r.amount, r.merchant, r.balance])).toEqual([
+        ["2026-11-03", "out", "42.00", "TELECOM", "1608.00"],
+        ["2026-11-05", "out", "500.00", "Ion Popescu", "1108.00"],
+        ["2026-11-14", "out", "100.00", "Hotel Exemplu Lutry", "1000.00"],
+        ["2026-11-14", "out", "0.60", "Wise", "999.40"],
+        ["2026-11-25", "in", "390.00", "Maria Ionescu", "1389.40"],
+        ["2026-11-28", "out", "300.00", "Wise jar move", "1089.40"],
+      ]);
+      // the card payment keeps the amount in francs, with what left the account in euros
+      expect(st.rows[2]).toMatchObject({ currency: "CHF", accountAmount: "108.00", card: true });
+      expect(st.rows[2].description).toBe("Card transaction of 100.00 CHF issued by Hotel Exemplu Lutry (fee: 0.60 EUR) · card: Ion Popescu");
+      expect(st.rows[0].description).toBe("Paid to TELECOM · 0042");
+      expect(st.rows[4].description).toBe("Received money from Maria Ionescu with reference chirie noiembrie");
+      expect(st.rows[3].card).toBe(false);
+    });
+
+    it("says when the running balance does not add up (a line misread or missing)", () => {
+      const broken = page2.filter((l) => !/^Sent money|^5 November/.test(l.cells[0].s));
+      expect(core.parseWisePdf([page1, broken], "statement_123456_EUR_2026-11-01_2026-11-30.pdf").notes).toHaveLength(1);
+    });
+
+    it("a jar's statement is its own account, and a month without transactions is an empty statement", () => {
+      const jar = [...head("'Holiday' EUR statement", "300.00 EUR"), line([44, "Wise is the trading name of Wise Europe SA"]), foot("1 / 1")];
+      const known = plain(core.parseWisePdf([jar], "statement_654321_EUR_2026-11-01_2026-11-30.pdf"));
+      expect(known.empty).toBe(true);
+      expect(known.statements[0].account).toMatchObject({ name: "Holiday", holder: "Ion Popescu", identifier: "wise654321" });
+      expect(known.statements[0].rows).toEqual([]);
+      // without Wise's file name the jar is still told from the balance
+      const renamed = core.parseWisePdf([jar], "holiday.pdf").statements[0].account;
+      const balance = core.parseWisePdf([page1, page2], "main.pdf").statements[0].account;
+      expect(core.accountSignature(renamed)).not.toBe(core.accountSignature(balance));
+      expect(core.isWisePdf([line([42, "EUR Statement"]), line([42, "Balance summary"])])).toBe(false);
+    });
   });
 
   it("leaves any other text to Claude", () => {
