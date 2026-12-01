@@ -698,7 +698,7 @@ the account's "today", budgets, repeating entries, reports, tags, reconciliation
 home-screen install, Firefox / WebKit in the browser suite). Tick or remove an item when it is done; the details of
 each gap are under "Known gaps" below.
 
-**Releasing this round** (it is on the branch `next-features`, not on `main`, and nothing is pushed)
+**Releasing this round** (it is on the branch `next-features`, pushed as pull request #2, not on `main`)
 
 - [ ] The owner reads the branch (and tries it on the demo database, `make demo`, and on their own data, `make personal`), then merges it into `main`.
 - [ ] Cut the release (`make release VERSION=0.2.0`; `CHANGELOG.md` "Unreleased" is written). The pushed workflows
@@ -706,6 +706,30 @@ each gap are under "Known gaps" below.
 - [ ] Upgrade the owner's own instance: `pg_dump` of `expenses` first, then the new image, then check that the
   migrations up to `0007_budgets-recurring-tags` applied.
 - [ ] Set the account's time zone under Account settings if it is empty: "today" follows it since this round.
+
+**Statement Importer and the owner's own data** (state on 2026-12-01: the page is published as version 8 from
+`tools/statement-importer/index.html`; the owner's importer memory holds 16 account → wallet mappings and about 1 570
+merchant rules built from their ledger history; a throwaway database `expenses_scratch_import` on the development
+Postgres holds that history plus November 2026 from the 10th, imported through the importer's CSV)
+
+- [ ] The owner drops the November statements on the live page once more ("Only from" 10 Nov) and confirms it matches
+  the local run: every wallet remembered except CHF, nothing needing a choice, 103 rows. Versions 7 and 8 (the Wise PDF
+  reader, "Only from" for statements Claude reads, the catch-all fallback) have only run in the dev harness.
+- [ ] Decide what goes into the real `expenses` database (`make personal`), and import it there by hand at /data: the
+  history (`export-2` has no ING Savings wallet although its README describes one; the older `export` folder has it),
+  then the importer's November CSV. Check first whether the real app calls the category "Eating Out" or "Food &
+  Drink": the importer's list says "Eating Out", the history "Food & Drink", and the rules assume a rename.
+- [ ] After that import, three known differences against the banks: the two Bolt rides (2.21 EUR) and the Digi and PPC
+  payments (105.78 lei) are counted twice, and 3.74 lei of Revolut savings interest is missing.
+- [ ] Read the ING statement PDF ("Extras de cont") in the page: it is the last of the owner's statements that goes
+  to Claude, and Claude gives booking dates where the CSV reader gives the day the card was used.
+- [ ] Offer Revolut's savings ("Deposit") interest rows, and give the Revolut reader a test.
+- [ ] Payments from Rocket Jump into a personal wallet are suggested as income (Dividend); in the history they are
+  transfers from a Rocket Jump wallet. Decide which, then either a transfer rule or the business statements in the
+  same drop.
+- [ ] Move the local loop into the repository as a dev tool (the page in the harness on a folder of real statements,
+  Haiku through `claude -p`, memory from an exported memory file), without any data.
+- [ ] Drop `expenses_scratch_import` and its `scratch` account when the owner is done looking at it.
 
 **Left from the v0.1.0 release**
 
