@@ -56,8 +56,8 @@ docker compose up -d --build                  # the real deployment artefact
 npx tsx --conditions=react-server script.ts   # run a one-off script that imports src/server/* (needed for `server-only`)
 ```
 
-The `Makefile` wraps these (`make` lists the targets; `make check`, `make test FILE=… NAME=…`, `make dev` on the
-demo database, `make reset-password ID=…` on the demo database). `make dev-real` and `make psql DB=expenses` reach
+The `Makefile` wraps these (`make` lists the targets; `make check`, `make test FILE=… NAME=…`, `make demo` (alias `make dev`)
+on the demo database, `make reset-password ID=…` on the demo database). `make personal` (alias `make dev-real`) and `make psql DB=expenses` reach
 the real data: never run them from an agent. `make release VERSION=x.y.z` (`scripts/release.mjs`) cuts a release —
 bump, CHANGELOG, commit, tag — and pushes only with `PUSH=1`; never run it without the owner asking.
 

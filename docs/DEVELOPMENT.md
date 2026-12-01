@@ -160,7 +160,14 @@ Start the development database, seed the demo data if missing and run the dev se
 `demo-password`; also prints the LAN address for a phone):
 
 ```bash
-make dev
+make demo
+```
+
+Run the dev server on your own data instead, in the `expenses` database (register or sign in, then import your
+files; no demo target ever touches it, so export a JSON backup or `pg_dump` it before trying a risky change):
+
+```bash
+make personal
 ```
 
 Run typecheck, lint and the whole test suite:
@@ -199,8 +206,8 @@ Open `psql` on the demo database (`DB=expenses` for your real data):
 make psql
 ```
 
-The rest: `make up` / `down` / `logs` (the development Postgres), `make dev-real` (the dev server on your **real**
-data in `expenses`), `make build`, `make migration` (`db:generate`), `make docker-up` / `docker-down` / `docker-logs`
+The rest: `make up` / `down` / `logs` (the development Postgres), `make dev` / `make dev-real` (the old names of
+`make demo` / `make personal`), `make build`, `make migration` (`db:generate`), `make docker-up` / `docker-down` / `docker-logs`
 (the source-built Compose stack on :3000), `make release` (see [Releasing](#releasing)). Targets that need dependencies run `npm install` first when
 `package-lock.json` is newer than `node_modules` (not `npm ci`, which deletes the folder first).
 

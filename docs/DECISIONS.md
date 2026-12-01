@@ -353,6 +353,7 @@ Added 2026-11-08.
 | **Deliberate: `db:reset` is development-only.** It refuses with `NODE_ENV=production` and is not in the Docker image | A reset is one typo away from losing every account; on a deployed instance "start over" is a backup and `docker compose down -v`, which says plainly what goes | planner (2026-11-18, was a known gap) |
 | The development Postgres listens on host port **5433** (`127.0.0.1:5433`, still 5432 inside the container); `DEFAULT_DEV_DATABASE_URL`, the npm scripts and `drizzle.config.ts` follow | The owner runs billy alongside, whose dev Postgres publishes 5432; both have to run at the same time (2026-11-17). Deployment is unaffected: there the database is reached as `db:5432` on the Compose network | owner |
 | A `Makefile` of short aliases (`make dev`, `make check`, `make test FILE=… NAME=…`, …) over the npm scripts, modelled on the owner's other project (billy); `make dev` uses the demo database, the real one only via `make dev-real` | The owner asked for less typing when testing; the npm scripts stay the source of truth, so nothing works only through make (2026-11-17) | owner (ask), planner (targets) |
+| The two ways to run the dev server are named for what they are: `make demo` (`expenses_demo`) and `make personal` (the owner's own data in `expenses`); `make dev` / `make dev-real` stay as aliases | The owner asked for a demo version and a personal one to test with their own data; `dev-real` did not say that (2026-12-01) | owner (ask) |
 | *(superseded 2026-11-09 by Postgres)* `npm run db:reset -- --demo \| --clean` deletes every row (keeping the file and the migrations table) instead of deleting the database file | A running dev server holds the file open and keeps working; migrations are not re-run | planner |
 | *(superseded 2026-11-09 by Postgres)* The reset writes `<file>.before-reset-<YYYYMMDD-HHMMSS>.bak` of a non-empty database first (`--no-backup` skips it) and refuses with `NODE_ENV=production` | A reset is one typo away from losing real data; the command is a development tool | planner |
 | *(superseded 2026-11-09 by Postgres)* **`--yes` is honoured only with an explicit `DATABASE_URL` on the command; the default `data/app.db` always asks, and the answer must be the word `reset`** (not `y`). No terminal and no usable `--yes` → refuse | An agent wiped the developer's real database through a broken shell chain: a failed step before the command left `DATABASE_URL` unset, so the default file became the target. A `--yes` that reaches the default file by accident must not be able to wipe it | planner |
@@ -686,7 +687,7 @@ each gap are under "Known gaps" below.
 
 **Releasing this round** (it is on the branch `next-features`, not on `main`, and nothing is pushed)
 
-- [ ] The owner reads the branch (and tries it on the demo database, `make dev`), then merges it into `main`.
+- [ ] The owner reads the branch (and tries it on the demo database, `make demo`, and on their own data, `make personal`), then merges it into `main`.
 - [ ] Cut the release (`make release VERSION=0.2.0`; `CHANGELOG.md` "Unreleased" is written). The pushed workflows
   are the first run of the Firefox / WebKit projects on Linux and of the Dependabot config.
 - [ ] Upgrade the owner's own instance: `pg_dump` of `expenses` first, then the new image, then check that the

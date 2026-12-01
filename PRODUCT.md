@@ -105,7 +105,7 @@ the app is built today *(repo)*; treat them as current practice, and ask before 
 
 ## Evidence on Hand
 
-- Demo data: `make dev` runs the app on the `expenses_demo` database (sign in as `demo` / `demo-password`). Use it
+- Demo data: `make demo` runs the app on the `expenses_demo` database (sign in as `demo` / `demo-password`). Use it
   for every screenshot and review.
 - Synthetic import fixtures in `tests/`, and the browser suite in `e2e/` (Chromium, Firefox, WebKit).
 - The reference mock-ups on the owner's private design canvas, linked from `docs/SPEC.md`, "UI direction".
