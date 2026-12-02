@@ -2,6 +2,7 @@
 // dialog closes itself), the full pages still redirect to the wallet. Next's request APIs are mocked; the services run
 // for real.
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { createWalletGroup, getDefaultGroupId, listWalletGroups } from "@/server/wallet-groups";
 import { createWallet, getWallet, listWallets } from "@/server/wallets";
 import { getDb } from "@/db";
 import { makeUser, useFreshDb } from "./helpers";
@@ -27,7 +28,9 @@ class RedirectSignal extends Error {
   }
 }
 
-const { createWalletAction, updateWalletAction } = await import("@/app/(app)/wallets/actions");
+const { createGroupAction, createWalletAction, moveWalletsToGroupAction, updateWalletAction } = await import(
+  "@/app/(app)/wallets/actions"
+);
 
 function fd(entries: [string, string][]): FormData {
   const f = new FormData();
@@ -127,5 +130,70 @@ describe("updateWalletAction", () => {
     const state = await updateWalletAction(id, {}, fd([["mode", "dialog"], ["name", "Mine"]]));
     expect(state.message).toBe("Wallet not found.");
     expect(next.revalidated).toEqual([]);
+  });
+});
+
+describe("moveWalletsToGroupAction", () => {
+  let business: number;
+  let ids: number[];
+  beforeEach(async () => {
+    business = (await createWalletGroup(user.id, { name: "Business" })).id;
+    ids = [];
+    for (const name of ["Card", "Bank", "Cash", "Shop"]) {
+      ids.push((await createWallet(user.id, { name, currency: "EUR", initialBalanceMinor: 0 })).id);
+    }
+  });
+  const ticked = (list: number[]) => fd(list.map((id) => ["walletIds", String(id)]));
+
+  it("names the wallet for one, counts several, and says when nothing changed", async () => {
+    expect(await moveWalletsToGroupAction(business, {}, ticked([ids[0]]))).toEqual({ ok: true, message: "Moved Card to Business." });
+    expect(next.revalidated).toEqual([["/", "layout"]]);
+    // Card is already there: only the three others count.
+    expect(await moveWalletsToGroupAction(business, {}, ticked(ids))).toEqual({ ok: true, message: "Moved 3 wallets to Business." });
+    expect(await moveWalletsToGroupAction(business, {}, ticked(ids.slice(0, 2)))).toEqual({
+      ok: true,
+      message: "Those wallets are already in Business.",
+    });
+    expect((await listWallets(user.id)).every((w) => w.groupId === business)).toBe(true);
+  });
+
+  it("puts the errors on walletIds and echoes the ticks, moving nothing", async () => {
+    const personal = await getDefaultGroupId(user.id);
+    const none = await moveWalletsToGroupAction(business, {}, fd([]));
+    expect(none.fieldErrors).toEqual({ walletIds: "Choose at least one wallet." });
+    const junk = await moveWalletsToGroupAction(business, {}, fd([["walletIds", String(ids[0])], ["walletIds", "x"]]));
+    expect(junk.fieldErrors).toEqual({ walletIds: "Choose at least one wallet." });
+    expect(junk.values?.walletIds).toBe(`${ids[0]},x`);
+    const missing = await moveWalletsToGroupAction(business, {}, ticked([ids[0], 999_999]));
+    expect(missing.fieldErrors?.walletIds).toMatch(/not found/);
+    expect(missing.values?.walletIds).toBe(`${ids[0]},999999`);
+    expect(next.revalidated).toEqual([]);
+    expect((await getWallet(user.id, ids[0]))!.groupId).toBe(personal);
+    expect((await moveWalletsToGroupAction(999_999, {}, ticked([ids[0]]))).fieldErrors?.groupId).toBe("Group not found.");
+  });
+});
+
+describe("createGroupAction with wallets", () => {
+  it("keeps the plain message without wallets and counts them otherwise", async () => {
+    expect(await createGroupAction({}, fd([["name", "Travel"]]))).toEqual({ ok: true, message: "Added the group “Travel”." });
+    const a = (await createWallet(user.id, { name: "A", currency: "EUR", initialBalanceMinor: 0 })).id;
+    const b = (await createWallet(user.id, { name: "B", currency: "EUR", initialBalanceMinor: 0 })).id;
+    expect(await createGroupAction({}, fd([["name", "Work"], ["walletIds", String(a)]]))).toEqual({
+      ok: true,
+      message: "Added the group “Work” with 1 wallet.",
+    });
+    expect(
+      await createGroupAction({}, fd([["name", "Business"], ["walletIds", String(a)], ["walletIds", String(b)]])),
+    ).toEqual({ ok: true, message: "Added the group “Business” with 2 wallets." });
+    const business = (await listWalletGroups(user.id)).find((g) => g.name === "Business")!;
+    expect((await listWallets(user.id)).map((w) => w.groupId)).toEqual([business.id, business.id]);
+  });
+
+  it("a bad wallet creates no group and keeps the ticks", async () => {
+    const a = (await createWallet(user.id, { name: "A", currency: "EUR", initialBalanceMinor: 0 })).id;
+    const state = await createGroupAction({}, fd([["name", "Business"], ["walletIds", String(a)], ["walletIds", "999999"]]));
+    expect(state.fieldErrors?.walletIds).toMatch(/not found/);
+    expect(state.values).toMatchObject({ name: "Business", walletIds: `${a},999999` });
+    expect((await listWalletGroups(user.id)).map((g) => g.name)).toEqual(["Personal"]);
   });
 });

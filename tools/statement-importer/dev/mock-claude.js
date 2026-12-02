@@ -61,7 +61,7 @@
     [/amazon/, "Refund", 0.8, "merchant refund"],
     [/dobanda/, "Interest", 0.62, "bank interest"],
     [/impozit|comision/, "Fees", 0.55, "bank fee or tax"],
-    [/emag/, "Shopping", 0.6, "online shop"],
+    [/emag/, "Shopping", 0.4, "online shop, could be anything"],   // below 0.5: a best guess
     [/transfer intern/, null, 0.2, "looks like own-account transfer"],
   ];
   function categorise(prompt) {

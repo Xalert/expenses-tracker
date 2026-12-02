@@ -30,7 +30,7 @@ import {
   unarchiveWalletGroup,
 } from "@/server/wallet-groups";
 import { createWallet, listWallets, updateWallet } from "@/server/wallets";
-import { makeUser, useFreshDb } from "./helpers";
+import { EVERY_ENTRY, makeUser, useFreshDb } from "./helpers";
 
 vi.mock("next/navigation", () => ({
   usePathname: () => "/wallets",
@@ -179,7 +179,7 @@ describe("archive", () => {
     expect((await listWallets(alice.id)).map((w) => w.name)).toEqual(["Home"]);
     const all = await listWallets(alice.id, { includeArchived: true });
     expect(all.find((w) => w.id === shop.id)).toMatchObject({ groupArchived: true, archivedAt: null });
-    const dash = await getDashboard(alice.id, { month: "2026-03" });
+    const dash = await getDashboard(alice.id, { month: "2026-03", balanceOn: EVERY_ENTRY });
     expect(dash.wallets.map((w) => w.name)).toEqual(["Home"]);
     expect(dash.totalsByCurrency).toEqual([{ currency: "EUR", balanceMinor: 1000, incomeMinor: 0, expenseMinor: 0 }]);
     // The entries stay where history is shown, as for an archived wallet.
@@ -428,6 +428,39 @@ describe("rendering", () => {
     expect(html).toContain("<legend");
   });
 
+  it("Move wallets: an opened group offers the wallets of other groups; the new-group form all of them, closed", () => {
+    const wallets = [
+      { id: 11, name: "Bank", currency: "EUR", groupId: 1, groupName: "Business", archived: false },
+      { id: 12, name: "Card", currency: "USD", groupId: 2, groupName: "Personal", archived: true },
+      { id: 13, name: "Cash", currency: "EUR", groupId: 3, groupName: "Old", archived: false },
+    ];
+    const groups = [
+      { id: 1, name: "Business", walletCount: 1 },
+      { id: 2, name: "Personal", walletCount: 1 },
+    ];
+    const ticks = (html: string) => [...html.matchAll(/name="walletIds" value="(\d+)"/g)].map((m) => Number(m[1]));
+    const closed = renderToStaticMarkup(<GroupsCard groups={groups} wallets={wallets} />);
+    expect(closed).not.toContain("Move wallets here");
+    // The new-group form: every wallet, in a closed disclosure.
+    expect(closed).toMatch(/<details class="[^"]*"><summary[^>]*>.*Move wallets into it<\/summary>/);
+    expect(ticks(closed)).toEqual([11, 12, 13]);
+    expect(closed).toContain("USD · Personal · archived");
+
+    const open = renderToStaticMarkup(<GroupsCard groups={groups} wallets={wallets} openGroupId={1} />);
+    expect(open).toContain("Move wallets here");
+    expect(open).toContain('aria-label="Wallets to move to Business"');
+    expect(open).toContain(">Move here<");
+    // The panel's list (before the new-group form) leaves Business's own wallet out.
+    const panel = open.slice(open.indexOf("Move wallets here"), open.indexOf("Move wallets into it"));
+    expect(ticks(panel)).toEqual([12, 13]);
+    expect(open).toContain("Move or delete them first to delete the group.");
+
+    // Every wallet already in the group: no section at all; no wallets: no disclosure either.
+    const all = renderToStaticMarkup(<GroupsCard groups={groups} wallets={wallets.slice(0, 1)} openGroupId={1} />);
+    expect(all).not.toContain("Move wallets here");
+    expect(renderToStaticMarkup(<GroupsCard groups={groups} />)).not.toContain("Move wallets into it");
+  });
+
   it("one group: no move buttons", () => {
     const html = renderToStaticMarkup(<GroupsCard groups={[{ id: 1, name: "Personal", walletCount: 0 }]} />);
     expect(html).not.toContain("Move Personal");
@@ -440,7 +473,7 @@ describe("rendering", () => {
     await archiveWalletGroup(alice.id, biz.id);
     await archiveWalletGroup(alice.id, empty.id);
     const groups = (await listWalletGroups(alice.id)).filter((g) => g.archivedAt !== null);
-    const wallets = (await listWallets(alice.id, { includeArchived: true })).filter((w) => w.groupArchived);
+    const wallets = (await listWallets(alice.id, { includeArchived: true, balanceOn: EVERY_ENTRY })).filter((w) => w.groupArchived);
     const html = renderToStaticMarkup(<ArchivedGroups groups={groups} wallets={wallets} />);
     expect(html).toMatch(/^<details/);
     expect(html).not.toMatch(/^<details[^>]* open/);

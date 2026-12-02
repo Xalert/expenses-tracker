@@ -3,7 +3,10 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { requireUser } from "@/lib/auth";
+import { todayInZone } from "@/lib/dates";
 import { formValues, serviceErrorState, type FormState } from "@/lib/form";
+import { adjustmentResultMessage } from "@/lib/reconcile";
+import { reconcileWallet } from "@/server/reconcile";
 import {
   archiveWallet,
   createWallet,
@@ -18,6 +21,7 @@ import {
   deleteWalletGroup,
   getWalletGroup,
   moveWalletGroup,
+  moveWalletsToGroup,
   renameWalletGroup,
   unarchiveWalletGroup,
 } from "@/server/wallet-groups";
@@ -26,8 +30,11 @@ import {
   groupNameField,
   parseCreateWallet,
   parseGroupId,
+  parseReconcile,
   parseUpdateWallet,
   parseWalletId,
+  walletIdsField,
+  withWalletIds,
 } from "./form-input";
 
 const NOT_FOUND_STATE: FormState = { message: "Wallet not found." };
@@ -133,6 +140,33 @@ export async function deleteWalletAction(walletIdArg: number): Promise<FormState
   redirect("/wallets");
 }
 
+/**
+ * Bind the wallet id. The wallet page's "Reconcile balance" form: records the difference between the actual balance
+ * and the tracked one at the end of the date as one entry (`reconcileWallet`) and stays on the page with a
+ * confirmation that says what was added. On success `values` holds only the date, so the form can link to its month.
+ */
+export async function reconcileWalletAction(walletIdArg: number, _prev: FormState, formData: FormData): Promise<FormState> {
+  const user = await requireUser();
+  const values = formValues(formData);
+  const walletId = parseWalletId(walletIdArg);
+  const wallet = walletId ? await getWallet(user.id, walletId) : null;
+  if (!wallet) return { ...NOT_FOUND_STATE, values };
+
+  const parsed = parseReconcile(formData, values, wallet.currency);
+  if (!parsed.ok) return parsed.state;
+
+  let message: string;
+  try {
+    const result = await reconcileWallet(user.id, wallet.id, parsed.data, { today: todayInZone(user.timeZone) });
+    message = adjustmentResultMessage(result, parsed.data.date, wallet.currency);
+  } catch (err) {
+    return serviceErrorState(err, values);
+  }
+  // A new entry (and maybe a new category) shows on most pages.
+  revalidatePath("/", "layout");
+  return { ok: true, message, values: { date: parsed.data.date } };
+}
+
 const GROUP_NOT_FOUND_STATE: FormState = { message: "Group not found. It may have been deleted already." };
 
 /** Group names show in the top bar's switcher (the layout) and on every page that names a group. */
@@ -140,19 +174,67 @@ function revalidateGroups() {
   revalidatePath("/", "layout");
 }
 
-/** The "New group" input on the Wallets page. Stays on the page. */
+const CHOOSE_WALLETS_STATE = (values: Record<string, string>): FormState => ({
+  fieldErrors: { walletIds: "Choose at least one wallet." },
+  values,
+});
+
+const walletCountLabel = (n: number) => (n === 1 ? "1 wallet" : `${n} wallets`);
+
+/**
+ * The "New group" form on the Wallets page: a name, a colour and, optionally, wallets to move into the new group
+ * (`walletIds`, the ticked checkboxes). Stays on the page.
+ */
 export async function createGroupAction(_prev: FormState, formData: FormData): Promise<FormState> {
   const user = await requireUser();
-  const values = formValues(formData);
-  let name: string;
+  const values = withWalletIds(formValues(formData), formData);
+  const walletIds = walletIdsField(formData);
+  if (!walletIds) return CHOOSE_WALLETS_STATE(values);
+  let group: { name: string; walletCount: number };
   try {
-    name = (await createWalletGroup(user.id, { name: groupNameField(formData), color: groupColorField(formData) ?? null }))
-      .name;
+    group = await createWalletGroup(user.id, {
+      name: groupNameField(formData),
+      color: groupColorField(formData) ?? null,
+      walletIds,
+    });
   } catch (err) {
     return serviceErrorState(err, values);
   }
   revalidateGroups();
-  return { ok: true, message: `Added the group “${name}”.` };
+  return {
+    ok: true,
+    message:
+      group.walletCount === 0
+        ? `Added the group “${group.name}”.`
+        : `Added the group “${group.name}” with ${walletCountLabel(group.walletCount)}.`,
+  };
+}
+
+/**
+ * Bind the group id. The "Move wallets here" form of a group's row on the Wallets page: moves the ticked wallets
+ * (`walletIds`) into the group, all or nothing (`moveWalletsToGroup`). Stays on the page.
+ */
+export async function moveWalletsToGroupAction(groupIdArg: number, _prev: FormState, formData: FormData): Promise<FormState> {
+  const user = await requireUser();
+  const values = withWalletIds(formValues(formData), formData);
+  const groupId = parseGroupId(groupIdArg);
+  if (!groupId) return { ...GROUP_NOT_FOUND_STATE, values };
+  const walletIds = walletIdsField(formData);
+  if (!walletIds) return CHOOSE_WALLETS_STATE(values);
+  let result: { moved: number; movedIds: number[] };
+  try {
+    result = await moveWalletsToGroup(user.id, groupId, walletIds);
+  } catch (err) {
+    return serviceErrorState(err, values);
+  }
+  revalidateGroups();
+  const group = (await getWalletGroup(user.id, groupId))?.name ?? "the group";
+  if (result.moved === 0) return { ok: true, message: `Those wallets are already in ${group}.` };
+  if (result.moved === 1) {
+    const wallet = await getWallet(user.id, result.movedIds[0]);
+    if (wallet) return { ok: true, message: `Moved ${wallet.name} to ${group}.` };
+  }
+  return { ok: true, message: `Moved ${walletCountLabel(result.moved)} to ${group}.` };
 }
 
 /** Bind the group id. Renames and sets the colour (a form without a `color` field keeps it). Stays on the page. */

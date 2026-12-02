@@ -84,8 +84,10 @@ describe("MonthLinks (end of the list)", () => {
   it("shows both links on the last page and on a single page", () => {
     for (const h of [html(3, 3), html(1, 1, 5)]) {
       expect(h).toContain('aria-label="Months"');
-      expect(h).toContain("‹ October 2026");
-      expect(h).toContain("December 2026 ›");
+      // The chevrons are drawn (ChevronIcon, aria-hidden), so the link text is the month alone.
+      expect(h).toMatch(/<svg[^>]*aria-hidden="true"[^>]*>.*?<\/svg>October 2026<\/a>/);
+      expect(h).toMatch(/>December 2026<svg[^>]*aria-hidden="true"/);
+      expect(h).not.toMatch(/[‹›]/);
       expect(h).toContain('href="/transactions?month=2026-12"');
     }
   });

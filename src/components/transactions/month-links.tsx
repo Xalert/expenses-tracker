@@ -1,4 +1,5 @@
 import { LinkButton } from "@/components/ui";
+import { ChevronIcon } from "@/components/ui/picker-icons";
 
 export type NeighbourMonths = { prev: { label: string; href: string }; next: { label: string; href: string } };
 
@@ -24,7 +25,8 @@ export function MonthLinks({
   return (
     <nav aria-label="Months" className="mt-3 flex items-center justify-between gap-3">
       <LinkButton href={months.prev.href} variant="secondary" scroll={false}>
-        ‹ {months.prev.label}
+        <ChevronIcon dir="left" className="-ml-1 size-4" />
+        {months.prev.label}
       </LinkButton>
       {currentHref && (
         <LinkButton href={currentHref} variant="ghost" scroll={false} title="This month (T)">
@@ -32,7 +34,8 @@ export function MonthLinks({
         </LinkButton>
       )}
       <LinkButton href={months.next.href} variant="secondary" scroll={false}>
-        {months.next.label} ›
+        {months.next.label}
+        <ChevronIcon dir="right" className="-mr-1 size-4" />
       </LinkButton>
     </nav>
   );

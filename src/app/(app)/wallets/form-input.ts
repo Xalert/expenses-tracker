@@ -2,6 +2,7 @@ import { z } from "zod";
 import { isValidCurrency } from "@/lib/currencies";
 import type { FormState } from "@/lib/form";
 import { zodErrorState } from "@/lib/form";
+import { isValidDate } from "@/lib/dates";
 import { currencyDecimals, parseAmount } from "@/lib/money";
 
 // Pure form-data parsing for the wallet Server Actions (kept out of the "use server" file so it can be tested).
@@ -113,6 +114,30 @@ export function parseUpdateWallet(
   return { ok: true, data: { name: parsed.data.name, initialBalanceMinor, groupId: group.groupId } };
 }
 
+/**
+ * The "Reconcile balance" form: `actualBalance` (required, in the wallet's currency, may be negative) and `date`
+ * (`YYYY-MM-DD`; the service also refuses a date after today). Every field error at once.
+ */
+export function parseReconcile(
+  formData: FormData,
+  values: Record<string, string>,
+  currency: string,
+): Parsed<{ actualBalanceMinor: number; date: string }> {
+  const rawBalance = formData.get("actualBalance");
+  const rawDate = formData.get("date");
+  const balanceText = typeof rawBalance === "string" ? rawBalance.trim() : "";
+  const date = typeof rawDate === "string" ? rawDate.trim() : "";
+  const fieldErrors: Record<string, string> = {};
+  const actualBalanceMinor = balanceText === "" ? null : parseAmount(balanceText, currency, { allowNegative: true });
+  if (balanceText === "") fieldErrors.actualBalance = "Enter the wallet's actual balance.";
+  else if (actualBalanceMinor === null) fieldErrors.actualBalance = amountHint(currency);
+  if (!isValidDate(date)) fieldErrors.date = "Enter a valid date.";
+  if (actualBalanceMinor === null || fieldErrors.date) {
+    return { ok: false, state: { message: "Please fix the highlighted fields.", fieldErrors, values } };
+  }
+  return { ok: true, data: { actualBalanceMinor, date } };
+}
+
 /** Wallet id from a route segment or bound argument; null unless a positive safe integer. */
 export function parseWalletId(value: unknown): number | null {
   const n = typeof value === "number" ? value : typeof value === "string" && /^\d+$/.test(value) ? Number(value) : NaN;
@@ -135,4 +160,23 @@ export function groupNameField(formData: FormData): string {
 export function groupColorField(formData: FormData): string | undefined {
   const v = formData.get("color");
   return typeof v === "string" ? v : undefined;
+}
+
+const walletIdsSchema = z.array(z.string().trim().regex(/^[1-9]\d{0,14}$/).transform(Number));
+
+/**
+ * The ticked `walletIds` checkboxes of the Groups card (every value posted under that name): the ids as numbers, or
+ * null when one is not an id. An empty list is passed on (the service says to choose at least one).
+ */
+export function walletIdsField(formData: FormData): number[] | null {
+  const parsed = walletIdsSchema.safeParse(formData.getAll("walletIds"));
+  return parsed.success ? parsed.data : null;
+}
+
+/** The form's `values` with every ticked wallet id (comma-separated), so a failed post can tick them again. */
+export function withWalletIds(values: Record<string, string>, formData: FormData): Record<string, string> {
+  const ids = formData.getAll("walletIds").filter((v): v is string => typeof v === "string");
+  const rest = { ...values };
+  delete rest.walletIds;
+  return ids.length > 0 ? { ...rest, walletIds: ids.join(",") } : rest;
 }

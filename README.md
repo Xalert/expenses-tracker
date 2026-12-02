@@ -32,7 +32,13 @@ From a clone, with Node 20.9+ and Docker. `make` lists every shortcut; details i
 Run the app on demo data at http://localhost:3000 (sign in as `demo` / `demo-password`):
 
 ```bash
-make dev
+make demo
+```
+
+Run it on your own data instead (a separate database; register, then import your files):
+
+```bash
+make personal
 ```
 
 Typecheck, lint and run the whole test suite:

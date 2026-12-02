@@ -176,6 +176,15 @@
     background: var(--color-background);
     color: var(--color-foreground);
     font-family: var(--font-sans);
+    /* Native checkboxes, radios and the text caret take the accent instead of the browser's blue. */
+    accent-color: var(--color-accent);
+    caret-color: var(--color-accent);
+  }
+
+  /* Selected text: the accent's soft pair (6.0:1 on Sand, 8.5:1 on Graphite), not the system highlight. */
+  ::selection {
+    background: var(--color-accent-soft);
+    color: var(--color-accent-soft-foreground);
   }
 
   :focus-visible {

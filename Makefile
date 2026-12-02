@@ -1,5 +1,6 @@
 # Short names for the npm scripts and Docker commands of docs/DEVELOPMENT.md. `make` alone lists them.
-# The dev targets use the demo database `expenses_demo`; only `make dev-real` touches your real data (`expenses`).
+# Two ways to run the app: `make demo` on the demo database `expenses_demo`, `make personal` on your own data
+# (`expenses`). Every other dev target uses the demo database.
 
 COMPOSE_DEV := docker compose -f compose.dev.yaml
 DEMO_URL := postgres://expenses:expenses@localhost:5433/expenses_demo
@@ -11,11 +12,13 @@ LAN_HOST ?= $(shell ipconfig getifaddr en0 2>/dev/null || ipconfig getifaddr en1
 phone-hint = @if [ -n "$(LAN_HOST)" ]; then echo "Phone on the same network: open http://$(LAN_HOST):3000"; fi
 
 .DEFAULT_GOAL := help
-.PHONY: help install up down logs psql dev dev-real demo-reset reset-password check test test-e2e watch typecheck lint build migration docker-up docker-down docker-logs release
+.PHONY: help install up down logs psql demo personal dev dev-real demo-reset reset-password check test test-e2e watch typecheck lint build migration docker-up docker-down docker-logs release
 
 help:
-	@echo "Fast path:  make dev     (dev Postgres + demo data if missing + dev server on :3000; user ID demo / demo-password)"
-	@echo "Dev:        make up | down | logs | psql [DB=expenses] | demo-reset | reset-password ID=demo | dev-real (your REAL data)"
+	@echo "Run:        make demo      (demo data, seeded if missing; sign in as demo / demo-password)"
+	@echo "            make personal  (your own data in the database expenses; import your files there)"
+	@echo "            both: dev Postgres + dev server on :3000 (make dev / dev-real are the old names)"
+	@echo "Dev:        make up | down | logs | psql [DB=expenses] | demo-reset | reset-password ID=demo"
 	@echo "Checks:     make check   (typecheck + lint + tests)"
 	@echo "            make test [FILE=tests/money.test.ts] [NAME=JPY] | watch | typecheck | lint"
 	@echo "            make test-e2e [ARGS=\"e2e/auth.spec.ts --project=desktop\"]   (browser tests: own Postgres on 5434, build)"
@@ -54,14 +57,20 @@ psql:
 ## Dev server -----------------------------------------------------------------
 
 # The demo database, seeded if needed. Sign in as demo / demo-password.
-dev: node_modules up
+demo: node_modules up
+	@echo "Demo data (database expenses_demo). Sign in as demo / demo-password."
 	$(phone-hint)
 	npm run dev:demo
 
-# Your real data in `expenses`.
-dev-real: node_modules up
+# Your own data in `expenses`: register (or sign in) and import your files. Not touched by any demo target.
+personal: node_modules up
+	@echo "Your own data (database expenses). Back it up with the JSON export or pg_dump before trying risky changes."
 	$(phone-hint)
 	npm run dev
+
+# The old names.
+dev: demo
+dev-real: personal
 
 # expenses_demo back to the fresh demo state, no prompt.
 demo-reset: node_modules up
@@ -86,7 +95,8 @@ test: node_modules
 
 # End-to-end browser tests (e2e/, Playwright): a throwaway Postgres (compose.e2e.yaml, 127.0.0.1:5434, tmpfs), a
 # production build, the tests, then everything torn down. Never touches the dev database. First time:
-# `npx playwright install chromium`. ARGS go to `playwright test`; E2E_SKIP_BUILD=1 reuses the last build.
+# `npx playwright install chromium firefox webkit`. ARGS go to `playwright test` (one browser:
+# ARGS="--project=desktop-firefox"); E2E_SKIP_BUILD=1 reuses the last build.
 test-e2e: node_modules
 	npm run -s test:e2e -- $(ARGS)
 
@@ -108,7 +118,7 @@ build: node_modules
 migration: node_modules
 	npm run db:generate
 
-# The real deployment artefact, built from source (docker-compose.yml, :3000). Stop `make dev` first: same port.
+# The real deployment artefact, built from source (docker-compose.yml, :3000). Stop `make demo` / `make personal` first: same port.
 docker-up:
 	docker compose up -d --build
 

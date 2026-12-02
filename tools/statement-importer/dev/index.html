@@ -211,6 +211,8 @@
     var keys = await (await fetch("fixtures/merchant-keys.json", { cache: "no-store" })).json();
     keys.forEach(function (k) { check("merchantKey(" + JSON.stringify(k[0]) + ")", Core.merchantKey(k[0]), k[1]); });
     check("keyToDocId('łodz cafe')", Core.keyToDocId("łodz cafe"), "m-~142.odz-cafe");
+    check("ruleDocId('łodz cafe','in')", Core.ruleDocId("łodz cafe", "in"), "m-~142.odz-cafe_in");
+    check("ruleDirection(income)", Core.ruleDirection({ kind: "income" }), "in");
     check("decimalToMinor('1234.5','EUR')", Core.decimalToMinor("1234.5", "EUR"), 123450);
     check("decimalToMinor('12.345','EUR')", Core.decimalToMinor("12.345", "EUR"), null);
     check("decimalToMinor('1200','JPY')", Core.decimalToMinor("1200", "JPY"), 1200);

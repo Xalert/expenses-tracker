@@ -1,10 +1,10 @@
 import "server-only";
-import { and, asc, eq, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import { getDb, type DBOrTx } from "@/db";
 import { walletGroups, wallets, type WalletGroup } from "@/db/schema";
 import { ServiceError } from "@/lib/errors";
 import { isGroupColor, type GroupColor } from "@/lib/group-colors";
-import { MAX_ID, assertId, normalizeName } from "./_validate";
+import { MAX_ID, assertId, isPgId, normalizeName } from "./_validate";
 
 export type WalletGroupView = {
   id: number;
@@ -163,16 +163,72 @@ function assertNameFree(groups: { id: number; name: string }[], name: string, ex
   if (clash) throw duplicateError(clash.name);
 }
 
+/** The most wallets one move (`moveWalletsToGroup`, `createWalletGroup` with `walletIds`) takes, after duplicates go. */
+export const MAX_MOVE_WALLETS = 200;
+
+/**
+ * Internal: the `walletIds` of a move — an array of positive safe integers, 1 to `MAX_MOVE_WALLETS` after removing
+ * duplicates (VALIDATION on `walletIds` otherwise). Ownership is checked inside the transaction.
+ */
+function normalizeWalletIds(value: unknown): number[] {
+  const none = () => new ServiceError("VALIDATION", "Choose at least one wallet.", "walletIds");
+  if (!Array.isArray(value) || value.length === 0) throw none();
+  for (const id of value) if (typeof id !== "number" || !Number.isSafeInteger(id) || id <= 0) throw none();
+  const ids = [...new Set(value as number[])];
+  if (ids.length > MAX_MOVE_WALLETS) {
+    throw new ServiceError("VALIDATION", `Choose at most ${MAX_MOVE_WALLETS} wallets at a time.`, "walletIds");
+  }
+  return ids;
+}
+
+/**
+ * Internal, inside a transaction that has locked the user's groups: put the owned wallets `ids` (from
+ * `normalizeWalletIds`) into `groupId`. NOT_FOUND on `walletIds` when any of them is not the user's (nothing moves:
+ * the caller's transaction rolls back). Returns the ids whose group changed; wallets already there are left alone.
+ */
+async function moveWalletsInTx(tx: DBOrTx, userId: number, groupId: number, ids: number[]): Promise<number[]> {
+  const known = ids.filter(isPgId);
+  const owned =
+    known.length === 0
+      ? []
+      : await tx
+          .select({ id: wallets.id, groupId: wallets.groupId })
+          .from(wallets)
+          .where(and(eq(wallets.userId, userId), inArray(wallets.id, known)))
+          .for("update");
+  if (owned.length !== ids.length) {
+    throw new ServiceError(
+      "NOT_FOUND",
+      ids.length === 1 ? "Wallet not found." : "Some of those wallets were not found. Reload the page and try again.",
+      "walletIds",
+    );
+  }
+  const moving = owned.filter((w) => w.groupId !== groupId).map((w) => w.id);
+  if (moving.length > 0) {
+    await tx
+      .update(wallets)
+      .set({ groupId })
+      .where(and(eq(wallets.userId, userId), inArray(wallets.id, moving)));
+  }
+  return moving;
+}
+
 /**
  * Create a group, last in the order. Name rules as for categories: 1–40 characters, unique per user ignoring case.
- * `color`: one of `GROUP_COLORS`, or null / omitted for none.
+ * `color`: one of `GROUP_COLORS`, or null / omitted for none. `walletIds` (optional): wallets of this user to move
+ * into the new group in the same transaction, with the rules of `moveWalletsToGroup`; a bad id creates no group.
+ * Undefined or empty moves nothing. The returned `walletCount` is then the number of wallets moved.
  */
 export async function createWalletGroup(
   userId: number,
-  input: { name: string; color?: string | null },
+  input: { name: string; color?: string | null; walletIds?: number[] },
 ): Promise<WalletGroupView> {
   const name = normalizeGroupName(input.name);
   const color = normalizeColor(input.color) ?? null;
+  const walletIds =
+    input.walletIds === undefined || (Array.isArray(input.walletIds) && input.walletIds.length === 0)
+      ? []
+      : normalizeWalletIds(input.walletIds);
   const db = await getDb();
   const id = await db.transaction(async (tx) => {
     const groups = await lockGroups(tx, userId);
@@ -181,9 +237,32 @@ export async function createWalletGroup(
       .insert(walletGroups)
       .values({ userId, name, color, position: nextPosition(groups) })
       .returning({ id: walletGroups.id });
+    if (walletIds.length > 0) await moveWalletsInTx(tx, userId, row.id, walletIds);
     return row.id;
   });
   return (await getWalletGroup(userId, id))!;
+}
+
+/**
+ * Move several of the user's wallets into one of the user's groups, all or nothing. The group must not be archived
+ * (`getOpenGroupRow`: NOT_FOUND / VALIDATION on `groupId`, as when moving one wallet). `walletIds`: 1 to
+ * `MAX_MOVE_WALLETS` distinct ids (VALIDATION on `walletIds`); any id that is not the user's wallet is NOT_FOUND on
+ * `walletIds` and nothing moves. Archived wallets may be moved, and so may wallets in an archived group. Wallets
+ * already in the group are left alone: `moved` counts (and `movedIds` lists) the wallets whose group changed.
+ */
+export async function moveWalletsToGroup(
+  userId: number,
+  groupId: number,
+  walletIds: number[],
+): Promise<{ moved: number; movedIds: number[] }> {
+  const ids = normalizeWalletIds(walletIds);
+  const db = await getDb();
+  const movedIds = await db.transaction(async (tx) => {
+    await lockGroups(tx, userId);
+    const group = await getOpenGroupRow(userId, groupId, tx);
+    return moveWalletsInTx(tx, userId, group.id, ids);
+  });
+  return { moved: movedIds.length, movedIds };
 }
 
 /**

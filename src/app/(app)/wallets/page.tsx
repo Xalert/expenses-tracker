@@ -3,14 +3,14 @@ import { PlusIcon, WalletIcon } from "@/components/shell/icons";
 import { Card, EmptyState, LinkButton, PageHeader } from "@/components/ui";
 import { ArchivedGroups } from "@/components/wallets/archived-groups";
 import { GroupDot } from "@/components/wallets/group-dot";
-import { GroupsCard } from "@/components/wallets/groups-card";
+import { GroupsCard, type MovableWallet } from "@/components/wallets/groups-card";
 import { ArchivedWallets, WalletGroup, type WalletCardMonth } from "@/components/wallets/wallet-cards";
 import { requireUser } from "@/lib/auth";
-import { currentMonth } from "@/lib/dates";
+import { todayInZone } from "@/lib/dates";
 import { getGroupScope } from "@/lib/group-scope";
 import { getWalletMonth, listUserCurrencies } from "@/server/insights";
 import type { WalletGroupView } from "@/server/wallet-groups";
-import { listWallets, type WalletView } from "@/server/wallets";
+import { listWallets, type WalletWithBalance } from "@/server/wallets";
 
 export const metadata: Metadata = { title: "Wallets" };
 
@@ -18,17 +18,37 @@ export default async function WalletsPage() {
   const user = await requireUser();
   const { groups, archivedGroups, selected } = await getGroupScope();
   const groupId = selected?.id;
-  const all = await listWallets(user.id, { includeArchived: true, groupId });
+  const today = todayInZone(user.timeZone);
+  // Balances today, as on the wallet page and the Overview: future-dated entries are only in the "projected" hint.
+  const all = await listWallets(user.id, { includeArchived: true, groupId, balanceOn: today });
   // Wallets of an archived group are listed with their group under "Archived groups", not with the others.
   const inArchivedGroup = all.filter((w) => w.groupArchived);
   const shown = all.filter((w) => !w.groupArchived);
   const active = shown.filter((w) => w.archivedAt === null);
   const archived = shown.filter((w) => w.archivedAt !== null);
-  const month = currentMonth();
+  const month = today.slice(0, 7);
+  // The Groups card's "Move wallets" lists: every wallet of the account, whatever group the top bar selects, by
+  // group order, then name.
+  const movable: MovableWallet[] = (await listWallets(user.id, { includeArchived: true }))
+    .sort(
+      (a, b) =>
+        a.groupPosition - b.groupPosition ||
+        a.groupId - b.groupId ||
+        a.name.localeCompare(b.name, undefined, { sensitivity: "base" }) ||
+        a.id - b.id,
+    )
+    .map((w) => ({
+      id: w.id,
+      name: w.name,
+      currency: w.currency,
+      groupId: w.groupId,
+      groupName: w.groupName,
+      archived: w.archivedAt !== null,
+    }));
 
   const months = new Map<number, WalletCardMonth>();
   for (const w of active) {
-    const m = await getWalletMonth(user.id, w.id, month);
+    const m = await getWalletMonth(user.id, w.id, month, { today });
     if (m) {
       months.set(w.id, {
         openingMinor: m.openingMinor,
@@ -83,7 +103,10 @@ export default async function WalletsPage() {
       )}
 
       <div className="mt-8 flex flex-col gap-4">
-        <GroupsCard groups={groups.map(({ id, name, walletCount, color }) => ({ id, name, walletCount, color }))} />
+        <GroupsCard
+          groups={groups.map(({ id, name, walletCount, color }) => ({ id, name, walletCount, color }))}
+          wallets={movable}
+        />
         {!selected && <ArchivedGroups groups={archivedGroups} wallets={inArchivedGroup} />}
       </div>
     </>
@@ -97,7 +120,7 @@ function CurrencySections({
   months,
   groups,
 }: {
-  wallets: WalletView[];
+  wallets: WalletWithBalance[];
   currencies: string[];
   months: Map<number, WalletCardMonth>;
   groups: WalletGroupView[] | null;
