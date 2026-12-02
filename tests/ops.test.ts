@@ -78,6 +78,63 @@ describe("Compose files", () => {
     expect(scheduled).toContain("BACKUP_INTERVAL_HOURS: ${BACKUP_INTERVAL_HOURS:-24}");
   });
 
+  /** The shell script both backup services run, as written in the Compose file (`$` still doubled). */
+  const backupScript = () => {
+    const service = backupServices("deploy/compose.yaml").split("\n  backup-scheduled:\n")[0];
+    const start = service.indexOf("    command:\n      - |\n");
+    expect(start).toBeGreaterThan(0);
+    return service.slice(start).split("\n").slice(2).join("\n");
+  };
+
+  it("the backup script doubles every $, so Compose leaves it to the shell, and parses as sh", () => {
+    const script = backupScript();
+    expect(script).not.toMatch(/(^|[^$])\$([^$]|$)/m);
+    if (process.platform === "win32") return;
+    const run = spawnSync("sh", ["-n"], { input: script.replaceAll("$$", "$"), encoding: "utf8" });
+    expect(run.stderr).toBe("");
+    expect(run.status).toBe(0);
+  });
+
+  it("the backup script never dumps or prunes a database without accounts", () => {
+    const script = backupScript();
+    expect(script).toContain("to_regclass('public.users')");
+    expect(script).toContain("select count(*) from public.users");
+    // The account check comes before the dump, and pruning only after a dump was written.
+    const body = script.slice(script.indexOf("backup_once() {"));
+    expect(body.indexOf("account_count) || return 1")).toBeLessThan(body.indexOf("pg_dump -Fc"));
+    expect(body.indexOf("pg_dump -Fc")).toBeLessThan(body.indexOf("\n          prune\n"));
+  });
+
+  it("a stop during a dump ends pg_dump and removes its unfinished file", () => {
+    const script = backupScript();
+    expect(script).toContain("trap on_stop TERM INT");
+    // In the background, so that the trap runs at once instead of after pg_dump returns.
+    expect(script).toContain('pg_dump -Fc -f "$$partial" &');
+    expect(script).toContain('wait "$$dump_pid"');
+    expect(script).toMatch(/on_stop\(\) \{[\s\S]*kill "\$\$dump_pid"[\s\S]*rm -f -- "\$\$partial"[\s\S]*\n {8}\}/);
+    expect(script).toContain("-name 'expenses-*.dump.partial'");
+  });
+
+  it("the scheduled loop retries a failed dump soon, skips a dump on restart, and never exits on bad settings", () => {
+    const script = backupScript();
+    expect(script).toMatch(/^ *retry_seconds=600 /m);
+    expect(script).toMatch(/^ *retry_limit=6 /m);
+    expect(script).toMatch(/^ *recheck_seconds=3600 /m);
+    expect(script).toContain('stat -c %Y "$$newest"');
+    // After the one-shot branch nothing may exit with an error: `restart: unless-stopped` would restart it forever.
+    const scheduled = script.slice(script.indexOf("\n        # Scheduled."));
+    expect(scheduled.length).toBeGreaterThan(100);
+    expect(scheduled).not.toMatch(/exit [1-9]/);
+    expect(scheduled).toContain("hours=24");
+    expect(scheduled).toContain("keep=0");
+  });
+
+  it("both files say BACKUP_DIR must be a path, not a bare name", () => {
+    for (const file of ["deploy/compose.yaml", "docker-compose.yml"]) {
+      expect(read(file)).toMatch(/BACKUP_DIR[^\n]*\n?[^\n]*must start with \/ or \.\//);
+    }
+  });
+
   it("both Compose files pass TRUST_PROXY to the app, off by default", () => {
     expect(read("deploy/compose.yaml")).toContain("TRUST_PROXY: ${TRUST_PROXY:-false}");
     expect(read("docker-compose.yml")).toContain('TRUST_PROXY: "false"');

@@ -7,8 +7,10 @@ the last tag are used instead) and starts a new one. See [`docs/DEVELOPMENT.md`]
 ## Unreleased
 
 - Scheduled backups are now their own Compose service, `backup-scheduled`: put `COMPOSE_PROFILES=backup-scheduled`
-  in `.env` and every `docker compose up -d` runs it. It dumps when it starts and every 24 hours
-  (`BACKUP_INTERVAL_HOURS`), and comes back after a reboot.
+  in `.env` and every `docker compose up -d` runs it. It dumps every 24 hours (`BACKUP_INTERVAL_HOURS`), comes back
+  after a reboot without taking an extra dump, and tries a failed dump again after 10 minutes.
+- Backups never dump or prune a database that has no accounts, so a new or recreated database cannot push the real
+  backups out; a stop during a dump no longer leaves a `.partial` file behind.
 - Upgrade note: `backup` only takes single dumps now. If you ran the schedule the old way (`BACKUP_INTERVAL_HOURS`
   with `docker compose --profile backup up -d backup`), switch to the line above, or it stops at the next restart.
 - New Compose settings: `POSTGRES_VERSION` pins the exact PostgreSQL image (default `17-alpine`), `BACKUP_DIR` puts

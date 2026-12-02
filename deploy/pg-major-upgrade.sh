@@ -16,8 +16,9 @@
 #   4. starts the new `db` on the empty volume, restores the dump, compares the row counts, starts the app (and
 #      the scheduled backup again).
 #
-# The old volume is never modified or removed: on any failure after step 2 the override is moved aside and the old
-# database is started again. Once you are happy, remove the old volume yourself (the script prints the command).
+# The old volume is never modified or removed: on any failure from the start of step 2 the override is moved aside
+# and the old database is started again. Once you are happy, remove the old volume yourself (the script prints the
+# command).
 # Docs: docs/SELF-HOSTING.md#upgrading-postgresql-itself
 set -euo pipefail
 
@@ -88,24 +89,20 @@ counts_sql="select string_agg(table_name || '=' || (xpath('/row/c/text()', query
 # Compose files since the `backup-scheduled` service: it moves to the new image with `backup`, and while this runs
 # it is stopped, so that it cannot dump a half-restored database. Found by label, because `docker compose ps` does
 # not show a service whose profile is off in this shell.
+scheduled_running() {
+  docker ps -q --filter "label=com.docker.compose.project=$project" --filter "label=com.docker.compose.service=backup-scheduled"
+}
 scheduled_block=""
 scheduled_ids=""
 if grep -qE '^  backup-scheduled:' "$compose_file"; then
   scheduled_block="  backup-scheduled:
     image: postgres:$target-alpine"
-  scheduled_ids=$(docker ps -q --filter "label=com.docker.compose.project=$project" --filter "label=com.docker.compose.service=backup-scheduled")
+  scheduled_ids=$(scheduled_running)
 fi
 # `up -d` for everything that was running: with the scheduled backup's profile when it was.
 up_all() { dc ${scheduled_ids:+--profile backup-scheduled} up -d; }
 
-# ---- 2. stop the app, fresh dump ----------------------------------------------------------------------------
-say "Stopping the app"
-dc stop expenses-tracker
-if [ -n "$scheduled_ids" ]; then
-  say "Stopping the scheduled backup"
-  # shellcheck disable=SC2086 # one container id per word
-  docker stop $scheduled_ids > /dev/null
-fi
+# From here on every failure brings the old setup back, including one while stopping things.
 restart_old() {
   echo "pg-major-upgrade: FAILED - restoring the previous setup (old volume $old_volume untouched)" >&2
   if [ -f "$override" ] && head -n 1 "$override" | grep -qF "$marker" && grep -qF "$new_key" "$override"; then
@@ -116,6 +113,18 @@ restart_old() {
   echo "pg-major-upgrade: the old database is running again. The new volume $new_volume (if created) was left for inspection." >&2
 }
 trap restart_old ERR
+
+# ---- 2. stop the app, fresh dump ----------------------------------------------------------------------------
+say "Stopping the app"
+dc stop expenses-tracker
+if [ -n "$scheduled_ids" ]; then
+  say "Stopping the scheduled backup"
+  # Looked up again: a container that has gone meanwhile is fine, one that is still running is not.
+  running_ids=$(scheduled_running)
+  # shellcheck disable=SC2086 # one container id per word
+  [ -z "$running_ids" ] || docker stop $running_ids > /dev/null 2>&1 || true
+  [ -z "$(scheduled_running)" ] || { echo "the scheduled backup is still running" >&2; false; }
+fi
 
 mkdir -p backups
 dump="backups/before-postgres-$target-$(date -u +%Y%m%d-%H%M%S).dump"

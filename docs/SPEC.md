@@ -2922,26 +2922,38 @@ Vercel or any hosted platform; remove any create-next-app Vercel boilerplate (RE
   `postgres:${POSTGRES_VERSION:-17-alpine}` (always the same as `db`), `depends_on: db` healthy, `PGHOST=db` /
   `PGUSER` / `PGDATABASE` / `PGPASSWORD` from `POSTGRES_PASSWORD`, bind mount `${BACKUP_DIR:-./backups}:/backups`,
   and one `sh` script that the container's `BACKUP_INTERVAL_HOURS` switches between one dump and a loop.
+  - **One run** (`backup_once`, both services): removes `expenses-*.dump.partial` files untouched for an hour (left
+    by a killed dump; younger ones may belong to the other service); counts the accounts (`to_regclass('public.users')`,
+    then `count(*)`): with none, or no `users` table yet, it logs "No accounts in the database yet: no dump taken,
+    nothing pruned." and does nothing, so an empty database never pushes real dumps out; a database that cannot be
+    reached is a failed run, not an empty one. Otherwise `pg_dump -Fc` writes `expenses-<YYYYMMDD-HHMMSS UTC>.dump`
+    (as `.partial`, then renamed, mode 0600) and all but the newest `BACKUP_KEEP` (Compose variable, default 10; `0`
+    keeps all) files matching `expenses-*.dump` are deleted. Other files in the folder (the upgrade script's
+    `before-postgres-*.dump`) are never pruned. `pg_dump` runs in the background of the script, so SIGTERM / SIGINT
+    ends it at once and removes that run's `.partial`. `backups/` is gitignored and dockerignored.
   - `backup`: `profiles: ["backup"]` so `up` never starts it, `restart: "no"`, **no** `BACKUP_INTERVAL_HOURS` in its
-    environment, so it always takes one dump and exits. `docker compose run --rm backup` writes
-    `expenses-<YYYYMMDD-HHMMSS UTC>.dump` (`pg_dump -Fc`, written as `.partial` then renamed, mode 0600) and then
-    deletes all but the newest `BACKUP_KEEP` (Compose variable, default 10; `0` keeps all; anything not a whole
-    number is refused before dumping) files matching `expenses-*.dump`. Other files in the folder (the upgrade
-    script's `before-postgres-*.dump`) are never pruned. `backups/` is gitignored and dockerignored.
+    environment: `docker compose run --rm backup` is one run and exits (0 after a dump or with no accounts, 1 after a
+    failure, a stop, or a `BACKUP_KEEP` that is not a whole number, which is refused before dumping).
   - `backup-scheduled`: `profiles: ["backup-scheduled"]`, `restart: unless-stopped`, `BACKUP_INTERVAL_HOURS:
-    ${BACKUP_INTERVAL_HOURS:-24}` (a whole number 1–999, anything else refused; an empty variable is 24, so this
-    service can never run the one-dump branch and be restarted without end). It loops: wait for `pg_isready` (up to
-    60 tries, 2 s apart, because after a reboot Docker starts it alongside the database), dump, prune, sleep the
-    interval; a failed dump logs "Backup failed; trying again in N h." and the loop goes on; SIGTERM ends it at
-    once (`exit 0`), also during the wait. Turned on with `COMPOSE_PROFILES=backup-scheduled` in `.env`, after
-    which every `docker compose up -d` starts it; turned off by removing the line and `docker compose rm -sf
-    backup-scheduled` (an `up` does not stop a container whose profile went away).
+    ${BACKUP_INTERVAL_HOURS:-24}` (an empty variable is 24, so this service never takes the one-run branch). It never
+    exits by itself, because the restart policy would turn an exit into an endless restart: an interval that is not
+    a whole number 1–999 becomes 24 and a `BACKUP_KEEP` that is not a whole number becomes "prune nothing", each
+    with a warning line at start. At start it sleeps until the newest `expenses-*.dump` is as old as the interval
+    (no dump, or one dated in the future: at once), so a restart takes no extra dump. Then it loops: wait for
+    `pg_isready` (up to 60 tries, 2 s apart, because after a reboot Docker starts it alongside the database), one
+    run, then sleep: the interval after a dump, 1 hour with no accounts, 10 minutes after a failure, and the
+    interval after the 6th failure in a row (the count starts again). Every sleep is logged ("Next backup in 24 h,
+    at 2026-12-03 15:14 UTC."). SIGTERM ends it at once (`exit 0`), in a sleep, the wait or a dump. Turned on with
+    `COMPOSE_PROFILES=backup-scheduled` in `.env`, after which every `docker compose up -d` starts it; turned off by
+    removing the line and `docker compose rm -sf backup-scheduled` (an `up` does not stop a container whose profile
+    went away). `BACKUP_DIR` must start with `/` or `./`: Compose reads a bare name as a named volume.
 - **Postgres major upgrade** (`deploy/pg-major-upgrade.sh [-C dir] [--yes] <new-major>`, bash): run where the Compose
   file is (`compose.yaml` or `docker-compose.yml`; refuses with `COMPOSE_FILE` set). Refuses when `db` is not
   running, the target is not newer than the server's major, the data is not on a named volume, the target volume
   `<project>_pg-data-<major>` already exists, or an override file exists that it did not write; asks for the word
-  `upgrade` unless `--yes`. Then: stops the app, and a running `backup-scheduled` container (found by its Compose
-  labels, so that it cannot dump a half-restored database); dumps to `backups/before-postgres-<major>-<time>.dump`
+  `upgrade` unless `--yes`. Then, with the recovery (`trap … ERR`) already in place: stops the app, and a running
+  `backup-scheduled` container (found by its Compose labels, so that it cannot dump a half-restored database; one
+  that has gone meanwhile is fine, one still running afterwards is a failure); dumps to `backups/before-postgres-<major>-<time>.dump`
   (always `./backups`, whatever `BACKUP_DIR` says), checks it
   with `pg_restore --list` and records the row count of every `public` table; writes the Compose override
   (`compose.override.yaml` / `docker-compose.override.yml`, first line `# Written by deploy/pg-major-upgrade.sh`)

@@ -53,10 +53,10 @@ Both Compose files also read these (they configure Compose, not the app; the `EX
 | `EXPENSES_TRACKER_VERSION` | `latest` | image tag; pin a release (`1.2.3`, or `1.2` for its fixes) or `sha-<commit>` |
 | `EXPENSES_TRACKER_PORT` | `3000` | host port; `127.0.0.1:3000` publishes it to the machine itself only (a reverse proxy on the same host) |
 | `EXPENSES_TRACKER_IMAGE` | `ghcr.io/xalert/expenses-tracker` | image repository, for a fork or a mirror |
-| `POSTGRES_VERSION` | `17-alpine` | PostgreSQL image tag of `db` and the backup services; an exact release (`17.12-alpine`) [pins it](#pinning-every-version). Stay on major 17 and on `-alpine` |
+| `POSTGRES_VERSION` | `17-alpine` | PostgreSQL image tag of `db` and the backup services; an exact release (`17.12-alpine`, or `17.12-alpine3.24` to fix the Alpine release too) [pins it](#pinning-every-version), a digest pins one image. Stay on major 17 and on `-alpine` |
 | `POSTGRES_PASSWORD` | `expenses` | password of the `db` service's `expenses` user, also put into `DATABASE_URL`; use URL-safe characters (or URL-encode). Set it in `.env` before the first start; the port is not published, which is why the default is tolerable |
 | `BACKUP_KEEP` | `10` | how many `expenses-*.dump` files the [backup services](#backup) keep (the newest); `0` keeps all |
-| `BACKUP_DIR` | `./backups` | folder on the host that the backup services write to; an absolute path puts the dumps on another disk |
+| `BACKUP_DIR` | `./backups` | folder on the host that the backup services write to; start it with `/` or `./` (Compose reads a bare name such as `backups` as a volume); an absolute path puts the dumps on another disk |
 | `BACKUP_INTERVAL_HOURS` | `24` | hours (1–999) between the dumps of the [scheduled backup](#scheduled-backups) |
 | `COMPOSE_PROFILES` | — | Compose's own variable; `backup-scheduled` turns the [scheduled backup](#scheduled-backups) on |
 
@@ -85,7 +85,7 @@ the data. (Running a second instance on the same machine needs `-p <other-name>`
 
 By default the stack follows two moving tags: `latest` is the newest commit on `main`, and `17-alpine` the newest
 PostgreSQL 17.x. A `docker compose pull`, or the first start on another machine, brings in whatever is current. To
-have nothing change until you change it, name exact versions in `.env`:
+keep the versions fixed until you change them, name exact versions in `.env`:
 
 ```
 EXPENSES_TRACKER_VERSION=1.2.3
@@ -99,8 +99,20 @@ curl -fsSLO https://raw.githubusercontent.com/xalert/expenses-tracker/v1.2.3/dep
 ```
 
 An upgrade is then a [backup](#backup), the new number in `.env` (with the new release's `compose.yaml`) and
-`docker compose up -d`. Compose pulls a tag the machine does not have yet by itself, so there is no `pull` step and
-nothing else moves. Between releases, `sha-<commit>` pins one commit of `main`.
+`docker compose up -d`. Compose pulls a tag the machine does not have yet by itself, so there is no `pull` step.
+Between releases, `sha-<commit>` pins one commit of `main`.
+
+`17.12-alpine` keeps PostgreSQL at 17.12, but the image behind the tag can still change: the official image is
+rebuilt under the same tag when its Alpine base is updated, and `-alpine` follows each new Alpine release. A
+`docker compose pull` or a new machine can then bring the same PostgreSQL on a different Alpine. `17.12-alpine3.24`
+also fixes the Alpine release, and is still rebuilt for that release's fixes. For an image that never changes, add
+its digest (what `docker buildx imagetools inspect postgres:17.12-alpine3.24` prints as `Digest:`):
+
+```
+POSTGRES_VERSION=17.12-alpine3.24@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73
+```
+
+Compose then runs exactly that image and nothing else; a newer build means a new digest in `.env`.
 
 Keep `POSTGRES_VERSION` on the same major (a new one is a [dump and restore](#upgrading-postgresql-itself)) and on
 the `-alpine` variant: the Debian-based images sort text by different rules, which can leave an existing database's
@@ -308,11 +320,18 @@ docker compose run --rm backup
 
 It writes `backups/expenses-<UTC date-time>.dump` next to the Compose file (`pg_dump` custom format: one compressed
 file with the whole database, every account) and then deletes all but the newest `BACKUP_KEEP` (default 10) of
-those files; set `BACKUP_KEEP=0` in `.env` to keep every one.
+those files; set `BACKUP_KEEP=0` in `.env` to keep every one. A database with no accounts in it (a new one, or one
+recreated after its volume was lost) is not dumped and nothing is deleted, so an empty database can never push the
+real backups out.
 
 That folder is on the same disk as the database. `BACKUP_DIR` in `.env` names another one, for example on a second
-disk (`BACKUP_DIR=/mnt/other-disk/expenses-backups`; Docker creates it); otherwise copy the files to another machine
-or storage yourself (rsync, a cloud sync folder, a USB disk).
+disk: `BACKUP_DIR=/mnt/other-disk/expenses-backups`. Start the value with `/` or `./`. Compose reads a bare name such
+as `backups` as a Docker volume: with the schedule on, every `docker compose up` fails with `refers to undefined
+volume`; with it off, the dumps go into a volume of that name instead of a folder. Create the folder yourself, with
+the disk mounted. If the disk is not mounted when a backup container starts, Docker creates the missing folder on
+the system disk and the dumps land there, next to the database, hidden under the mount point once the disk is
+mounted again. Without a second disk, copy the files to another machine or storage yourself (rsync, a cloud sync
+folder, a USB disk).
 
 On Linux the files belong to `root` (mode 600), because the container writes them as root; read them with `sudo`.
 Without root on the host, the service can list them for you:
@@ -330,11 +349,22 @@ COMPOSE_PROFILES=backup-scheduled
 ```
 
 From then on the `backup-scheduled` service runs with the rest of the stack, on every `docker compose up -d`. It
-takes a dump when it starts and one every 24 hours after that (`BACKUP_INTERVAL_HOURS` in `.env` sets another
-interval, 1 to 999), prunes to `BACKUP_KEEP` each time, and comes back by itself after a reboot or a Docker restart,
-waiting up to two minutes for the database first. `docker compose logs backup-scheduled` shows each run; a failed
-dump is logged and tried again at the next interval. `docker compose run --rm backup` still takes a single dump
-whenever you want one, before an upgrade for instance.
+takes a dump every 24 hours (`BACKUP_INTERVAL_HOURS` in `.env` sets another interval, 1 to 999), prunes to
+`BACKUP_KEEP` each time, and comes back by itself after a reboot or a Docker restart. `docker compose run --rm
+backup` still takes a single dump whenever you want one, before an upgrade for instance.
+
+`docker compose logs backup-scheduled` shows each run and when the next one is due. What it does around the edges:
+
+- **When it starts** it dumps only if the newest dump is older than the interval (or there is none); otherwise it
+  waits for the rest of the interval. A reboot or a recreated container costs no extra dump.
+- **A failed dump** (the database is down, the disk is full) is tried again after 10 minutes. After 6 failures in a
+  row it waits the whole interval before the next round. After a reboot it first gives the database up to two
+  minutes to come up.
+- **A database with no accounts** is not dumped; it looks again every hour.
+- **A stop during a dump** (a reboot, `docker compose down`) removes the unfinished file. One left behind by a
+  power cut is removed by a later run, once it is an hour old.
+- **A mistyped setting** does not stop the backups: an invalid `BACKUP_INTERVAL_HOURS` means 24, an invalid
+  `BACKUP_KEEP` means nothing is deleted, and the log starts with a warning naming the value.
 
 To turn it off, remove the line from `.env` and remove the container, which a plain `up` would leave running:
 
@@ -342,7 +372,7 @@ To turn it off, remove the line from `.env` and remove the container, which a pl
 docker compose rm -sf backup-scheduled
 ```
 
-The timer counts from when the service starts, so the dumps are not at a fixed time of day. If that matters, leave
+The timer counts from the previous dump, so the dumps are not at a time of day you choose. If that matters, leave
 the schedule off and put the one-shot command in the host's cron instead (`cd /path/to/folder && docker compose run
 --rm backup`).
 
@@ -361,13 +391,18 @@ database, and not the account itself or its password.
 
 ## Restore
 
-Stop the app so nothing writes during the restore, then load the dump into the running `db` container:
+Stop the app and the scheduled backup, load the dump into the running `db` container, then start everything again:
 
 ```bash
-docker compose stop expenses-tracker
+docker compose stop expenses-tracker backup-scheduled
 docker compose exec -T db pg_restore -U expenses -d expenses --clean --if-exists < backups/expenses-20260131-020000.dump
-docker compose start expenses-tracker
+docker compose up -d
 ```
+
+The [scheduled backup](#scheduled-backups) must not run during a restore: a dump of the half-restored database would
+become the newest file and push an older good one out. The `stop` line works the same with the schedule off (there
+is nothing to stop and it does not fail), and `up -d` starts the scheduled backup again only when `COMPOSE_PROFILES`
+turns it on.
 
 `--clean --if-exists` drops and recreates the objects in the dump, so the target can be the live database or an
 empty one. Restore into the same Postgres major version (17), and use the image version that wrote
@@ -378,19 +413,20 @@ Without root on the host the shell cannot read the dump (it is root's, mode 600)
 restore instead; it has the file under `/backups` and already knows the database's address and password:
 
 ```bash
-docker compose stop expenses-tracker
+docker compose stop expenses-tracker backup-scheduled
 docker compose run --rm --entrypoint pg_restore backup --clean --if-exists -d expenses /backups/expenses-20260131-020000.dump
-docker compose start expenses-tracker
+docker compose up -d
 ```
 
 ### Moving to another machine
 
 A dump carries everything: accounts, passwords and all their data. Take one on the old machine
 (`docker compose run --rm backup`), copy the file into the new machine's backup folder, and there start only the
-database, restore, then start the rest:
+database, stop the app and the scheduled backup in case the stack already ran there, restore, then start the rest:
 
 ```bash
 docker compose up -d db
+docker compose stop expenses-tracker backup-scheduled
 docker compose run --rm --entrypoint pg_restore backup --clean --if-exists -d expenses /backups/expenses-20260131-020000.dump
 docker compose up -d
 ```
