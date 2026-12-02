@@ -51,6 +51,8 @@ services:
   # (BACKUP_DIR puts them somewhere else, such as another disk; it must start with / or ./, as a bare name is read as
   # a named volume and Compose refuses to start); the newest BACKUP_KEEP are kept (default 10, 0 keeps all). A
   # database with no accounts yet is not dumped and nothing is pruned. Restore: docs/SELF-HOSTING.md#restore.
+  # In a clone, keep BACKUP_DIR at ./backups or outside it: other folders in the clone are not ignored by git or the
+  # Docker build, and the dumps hold every account.
   #
   # `backup` takes one dump and exits: `docker compose run --rm backup`. Run it before every upgrade. It has its own
   # profile, so a plain `up` never starts it.
@@ -119,9 +121,10 @@ services:
         trap on_stop TERM INT
 
         # Left by a dump that was killed outright (a crash, a power cut). Only files untouched for an hour, so a
-        # `backup` run never removes the file a running `backup-scheduled` is writing.
+        # `backup` run never removes the file a running `backup-scheduled` is writing. Matches the older
+        # expenses-<time>.dump.partial name too.
         remove_stale_partials() {
-          find /backups -maxdepth 1 -name 'expenses-*.dump.partial' -mmin +60 | while read -r stale; do
+          find /backups -maxdepth 1 -name 'expenses-*.partial' -mmin +60 | while read -r stale; do
             rm -f -- "$$stale" && echo "Removed an unfinished dump: backups/$${stale#/backups/}"
           done
         }
@@ -133,14 +136,21 @@ services:
           if [ "$$table" = t ]; then psql -XAtc 'select count(*) from public.users'; else echo 0; fi
         }
 
+        # A file that cannot be removed (a folder that refuses deletes) is a warning, never a failed backup.
         prune() {
           [ "$$keep" -gt 0 ] || return 0
           ls -1 /backups/expenses-*.dump | sort -r | tail -n +$$((keep + 1)) | while read -r old; do
-            rm -f -- "$$old" && echo "Removed old backup: backups/$${old#/backups/}"
+            if err=$$(rm -f -- "$$old" 2>&1); then
+              echo "Removed old backup: backups/$${old#/backups/}"
+            else
+              echo "Warning: could not remove old backup backups/$${old#/backups/}: $$err" >&2
+            fi
           done
         }
 
         # Returns 0 when a dump was written, 2 when there are no accounts yet (nothing done), 1 when it failed.
+        # The unfinished file carries the container's hostname, so `backup` and `backup-scheduled` starting in the
+        # same second never write the same file.
         backup_once() {
           remove_stale_partials
           count=$$(account_count) || return 1
@@ -149,7 +159,7 @@ services:
             return 2
           fi
           name="expenses-$$(date -u +%Y%m%d-%H%M%S).dump"
-          partial="/backups/$$name.partial"
+          partial="/backups/$$name.$$(hostname).partial"
           pg_dump -Fc -f "$$partial" &
           dump_pid=$$!
           if ! wait "$$dump_pid"; then
@@ -159,10 +169,15 @@ services:
             return 1
           fi
           dump_pid=
-          mv "$$partial" "/backups/$$name" || return 1
+          if ! mv "$$partial" "/backups/$$name"; then
+            rm -f -- "$$partial"
+            partial=
+            return 1
+          fi
           partial=
           echo "Backup written: backups/$$name ($$(du -h "/backups/$$name" | cut -f1))"
-          prune
+          prune || true   # the dump is written: pruning never decides the result
+          return 0
         }
 
         # Seconds until the next scheduled dump is due: 0 when there is no dump yet, the newest is as old as the

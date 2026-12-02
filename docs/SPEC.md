@@ -2922,15 +2922,20 @@ Vercel or any hosted platform; remove any create-next-app Vercel boilerplate (RE
   `postgres:${POSTGRES_VERSION:-17-alpine}` (always the same as `db`), `depends_on: db` healthy, `PGHOST=db` /
   `PGUSER` / `PGDATABASE` / `PGPASSWORD` from `POSTGRES_PASSWORD`, bind mount `${BACKUP_DIR:-./backups}:/backups`,
   and one `sh` script that the container's `BACKUP_INTERVAL_HOURS` switches between one dump and a loop.
-  - **One run** (`backup_once`, both services): removes `expenses-*.dump.partial` files untouched for an hour (left
+  - **One run** (`backup_once`, both services): removes `expenses-*.partial` files untouched for an hour (left
     by a killed dump; younger ones may belong to the other service); counts the accounts (`to_regclass('public.users')`,
     then `count(*)`): with none, or no `users` table yet, it logs "No accounts in the database yet: no dump taken,
     nothing pruned." and does nothing, so an empty database never pushes real dumps out; a database that cannot be
     reached is a failed run, not an empty one. Otherwise `pg_dump -Fc` writes `expenses-<YYYYMMDD-HHMMSS UTC>.dump`
-    (as `.partial`, then renamed, mode 0600) and all but the newest `BACKUP_KEEP` (Compose variable, default 10; `0`
-    keeps all) files matching `expenses-*.dump` are deleted. Other files in the folder (the upgrade script's
-    `before-postgres-*.dump`) are never pruned. `pg_dump` runs in the background of the script, so SIGTERM / SIGINT
-    ends it at once and removes that run's `.partial`. `backups/` is gitignored and dockerignored.
+    (as `<name>.<container hostname>.partial`, so two containers never write the same file, then renamed; mode
+    0600; a failed rename removes the unfinished file and is a failed run) and all but the newest `BACKUP_KEEP`
+    (Compose variable, default 10; `0` keeps all) files matching `expenses-*.dump` are deleted. Pruning never
+    decides the result: a file that cannot be removed logs "Warning: could not remove old backup …" and the run
+    is still a written dump. Other files in the folder (the upgrade script's `before-postgres-*.dump`, a dump
+    made by hand under another name) are never pruned. `pg_dump` runs in the background of the script, so SIGTERM
+    / SIGINT ends it at once and removes that run's unfinished file. `backups/` is gitignored and dockerignored;
+    another folder inside a clone is not, so with `docker-compose.yml` `BACKUP_DIR` stays at `./backups` or
+    points outside the clone.
   - `backup`: `profiles: ["backup"]` so `up` never starts it, `restart: "no"`, **no** `BACKUP_INTERVAL_HOURS` in its
     environment: `docker compose run --rm backup` is one run and exits (0 after a dump or with no accounts, 1 after a
     failure, a stop, or a `BACKUP_KEEP` that is not a whole number, which is refused before dumping).
@@ -2951,7 +2956,9 @@ Vercel or any hosted platform; remove any create-next-app Vercel boilerplate (RE
   file is (`compose.yaml` or `docker-compose.yml`; refuses with `COMPOSE_FILE` set). Refuses when `db` is not
   running, the target is not newer than the server's major, the data is not on a named volume, the target volume
   `<project>_pg-data-<major>` already exists, or an override file exists that it did not write; asks for the word
-  `upgrade` unless `--yes`. Then, with the recovery (`trap … ERR`) already in place: stops the app, and a running
+  `upgrade` unless `--yes`. Then, with the recovery armed (an `EXIT` trap behind an `armed` flag, not an `ERR` trap:
+  under `set -e` a failure inside a function or a subshell exits without running an `ERR` trap, and the `EXIT` trap
+  runs once however the script ends, an interrupt included): stops the app, and a running
   `backup-scheduled` container (found by its Compose labels, so that it cannot dump a half-restored database; one
   that has gone meanwhile is fine, one still running afterwards is a failure); dumps to `backups/before-postgres-<major>-<time>.dump`
   (always `./backups`, whatever `BACKUP_DIR` says), checks it
@@ -2962,8 +2969,9 @@ Vercel or any hosted platform; remove any create-next-app Vercel boilerplate (RE
   elsewhere) and `db` on the new volume `pg-data-<major>`; `docker compose up -d --wait db`; `pg_restore
   --exit-on-error`; compares the row counts and the server major; `docker compose up -d` (with `--profile
   backup-scheduled` when that container was running). The override's literal image wins over `POSTGRES_VERSION`,
-  and the script says so at the end when the variable is set. Any failure after the app
-  stopped moves the override aside (`.failed-<time>`, restoring a previous one) and starts the old setup again. The
+  and the script says so at the end when the variable is set. Any failure from the stopping of the app on moves
+  the override aside (`.failed-<time>`, restoring a previous one), starts the old setup again and exits non-zero; if
+  that start fails too, the script says so instead of claiming the old database is running. The
   old volume is never modified or removed; the script prints the `docker volume rm` to run later.
 - **Home-screen install.** `src/app/manifest.ts` is served at `/manifest.webmanifest` (a static route, built once)
   and linked from every page by Next.js: `name` / `short_name` "Expenses", `id`, `start_url` and `scope` `/`,

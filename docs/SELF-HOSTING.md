@@ -330,8 +330,10 @@ as `backups` as a Docker volume: with the schedule on, every `docker compose up`
 volume`; with it off, the dumps go into a volume of that name instead of a folder. Create the folder yourself, with
 the disk mounted. If the disk is not mounted when a backup container starts, Docker creates the missing folder on
 the system disk and the dumps land there, next to the database, hidden under the mount point once the disk is
-mounted again. Without a second disk, copy the files to another machine or storage yourself (rsync, a cloud sync
-folder, a USB disk).
+mounted again. From a clone (the source-build `docker-compose.yml`), keep it at `./backups` or point it outside the
+clone: `.gitignore` and `.dockerignore` name only `backups`, so another folder inside the clone puts the dumps (every
+account, password hashes included) into `git status` and into the image's build context. Without a second disk,
+copy the files to another machine or storage yourself (rsync, a cloud sync folder, a USB disk).
 
 On Linux the files belong to `root` (mode 600), because the container writes them as root; read them with `sudo`.
 Without root on the host, the service can list them for you:
@@ -435,8 +437,17 @@ The data of a development setup moves the same way. From a clone, this writes th
 (`npm run dev`'s, not the demo one):
 
 ```bash
-docker compose -f compose.dev.yaml exec -T db pg_dump -U expenses -Fc expenses > expenses-$(date +%F).dump
+docker compose -f compose.dev.yaml exec -T db pg_dump -U expenses -Fc expenses > moved-$(date +%F).dump
 ```
+
+Copy it into the new machine's backup folder and restore it with the commands above, naming that file:
+
+```bash
+docker compose run --rm --entrypoint pg_restore backup --clean --if-exists -d expenses /backups/moved-2026-12-02.dump
+```
+
+Files named `expenses-*.dump` in the backup folder are pruned like any other backup; other names are left alone,
+which is why a dump made by hand gets another name.
 
 If the app on the new machine has already run, it has created its own empty tables. Restoring over them is fine
 when both machines run the same version of the app. A dump from an older version has to go into a database the app

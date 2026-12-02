@@ -353,6 +353,10 @@ Decided 2026-11-09.
 | The scheduled service never exits on a bad setting: an invalid `BACKUP_INTERVAL_HOURS` means 24, an invalid `BACKUP_KEEP` means prune nothing, each with a warning; the one-shot service still refuses a bad `BACKUP_KEEP` | `restart: unless-stopped` turned the old `exit 1` into an endless restart with no backups. Falling back keeps the backups running, and "prune nothing" is the direction that cannot delete a file by mistake | review finding, planner (rule) |
 | `pg_dump` runs in the background of the script with a `TERM` trap that ends it and removes its `.partial`; unfinished files left by a kill are removed once an hour old, not at once | The trap used to fire only after `pg_dump` returned and then exited before the rename, leaving a file nothing pruned. The hour is there because both services share the folder: a one-shot run must not remove the file the scheduled one is writing | review finding, built |
 | `pg-major-upgrade.sh` installs its recovery before it stops anything, and tolerates a scheduled-backup container that has gone | The stop of the scheduled backup sat between stopping the app and the `ERR` trap, so a failed `docker stop` left the app down with no recovery | review finding, built |
+| **The upgrade script's recovery is an `EXIT` trap behind an `armed` flag, not an `ERR` trap** (second review, 2026-12-02) | Under `set -e` a failing command inside a function (`dc`, `psql_db`, `up_all`) or a subshell exits without running an `ERR` trap, so a new server that did not come up, a failed restore or a failed final start left the override pointing `db` at the new empty volume with the app stopped: the next `docker compose up -d` would have started the app on the wrong database. This was so since the script was written; it never rolled back those cases. `set -E` would run the trap inside every failing subshell as well, and `\|\| fail` on each call is easy to forget on the next edit; the `EXIT` trap runs once, in the main shell, and also on Ctrl-C | review finding, built |
+| Pruning never decides a backup's result; a file that cannot be removed is a warning | `backup_once` ended with the prune, so on a folder that allows creating but not deleting (an append-only share) a written dump counted as failed and the scheduled service wrote a new full dump every 10 minutes | review finding, built |
+| The unfinished dump is named `<final name>.<container hostname>.partial`; a failed rename removes it | `backup` and `backup-scheduled` share the folder and named the file by the second only, so two runs starting in the same second wrote one file. The final name stays `expenses-<time>.dump`: the second rename replaces the first with another complete dump of the same second | review finding, built |
+| A dump made by hand for a move is named `moved-<date>.dump` in the guide, and with `docker-compose.yml` `BACKUP_DIR` stays at `./backups` or outside the clone | `expenses-<date>.dump` matched the prune pattern and sorted as the oldest, so the scheduled backup removed the very file the move started from. Only `backups` is in `.gitignore` and `.dockerignore`, so another folder in a clone puts the dumps into the build context | review finding |
 | **Not done from the review:** an override written by the older `pg-major-upgrade.sh` (before `backup-scheduled`) is not refreshed, so on such an instance the scheduled backup would stay on the old major | The owner said the deployment is a fresh install and no backward compatibility is needed (2026-12-02). An instance in that state adds `backup-scheduled: image: postgres:<major>-alpine` to its override file by hand | owner |
 | The guide calls `17.12-alpine` a pin of the PostgreSQL version, not of the image, and names `17.12-alpine3.24` and a digest for stricter pins | The official image rebuilds a version's `-alpine` tag when the Alpine base moves; the earlier text promised that nothing changes | review finding |
 | **`POSTGRES_VERSION`** (default `17-alpine`) is the image tag of `db` and both backup services, in both Compose files | A deployment that pins every image exactly (the homelab's rule: no floating tags, not even a bare major) had to edit the file, which is what "configured from `.env`, not edited" is there to avoid. The objection of 2026-11-18 was to a variable in the volume's *name*; a tag has no such failure. After `pg-major-upgrade.sh` the override's literal image wins, and the script says so | planner (2026-12-02) |
@@ -1022,8 +1026,21 @@ for now, so none of this is queued)
   warnings and nothing pruned; the restore and moving steps with the schedule on and off; the upgrade script
   17 → 18 again, its recovery when `docker stop` fails (a fake `docker` in `PATH`) and when the container has gone;
   a bare `BACKUP_DIR` (refused with the schedule on, a named volume with it off); a digest in `POSTGRES_VERSION`.
-  Not checked: the real 10-minute and 24-hour waits (only the log lines and the shortened copy), and that the
-  official image's tags are rebuilt as the guide says (not watched happening).
+  *After the second review* (two more throwaway stacks): a written dump counted as written, with one warning, when
+  an old dump cannot be removed (a read-only bind mount of that file), in both services; a failing rename (a stub
+  `mv`) leaving no unfinished file and a later stop not claiming a dump was running; two runs in the same second
+  (a stub `date`) writing two unfinished files and leaving one dump that `pg_restore` reads; unfinished files an
+  hour old removed in the new and the old naming. The upgrade script with a fake `docker` in `PATH` failing one
+  chosen call, under bash 3.2 and 5.3: the old script left the override in place and the app stopped at every
+  point tried; the new one printed the FAILED line once, moved the override aside and had the database, the app
+  and the scheduled backup running on 17 again after a failed stop, dump, `pg_restore --list`, row count, start
+  of the new server, restore and final start, and said so when the recovery's own start failed; failures before
+  step 2 change nothing; the happy path 17 → 18 again.
+  Not checked: the real 10-minute and 24-hour waits (only the log lines and the shortened copy); that the
+  official image's tags are rebuilt as the guide says (not watched happening); a real `up --wait` timeout or
+  `pg_restore` error (simulated by the fake `docker`); Ctrl-C in the middle of the upgrade script (the trap
+  mechanism alone was run with INT and TERM under both bashes: the recovery runs); the upgrade script with
+  `docker-compose.yml`.
 
 - **Moving several wallets into a group (2026-12-01).** Checked: service tests (`tests/wallet-groups.test.ts`: several
   moved, only changed rows counted, all or nothing on a missing or foreign wallet, foreign and archived target group,

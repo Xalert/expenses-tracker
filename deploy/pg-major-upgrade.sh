@@ -102,17 +102,30 @@ fi
 # `up -d` for everything that was running: with the scheduled backup's profile when it was.
 up_all() { dc ${scheduled_ids:+--profile backup-scheduled} up -d; }
 
-# From here on every failure brings the old setup back, including one while stopping things.
+# From here on every failure brings the old setup back, including one while stopping things. An EXIT trap, not an
+# ERR trap: `set -e` exits from inside a function (dc, psql_db, up_all) or a subshell without running an ERR trap
+# unless errtrace is on, and with errtrace the trap would also run inside every `( … )` and `$( … )` that fails, so
+# the recovery would run twice. The EXIT trap runs once, in this shell, however it ends while `armed` is 1.
+armed=0
 restart_old() {
+  local status=$?
+  [ "$armed" -eq 1 ] || exit "$status"
+  armed=0
+  set +e # try every step of the recovery, then fail
   echo "pg-major-upgrade: FAILED - restoring the previous setup (old volume $old_volume untouched)" >&2
   if [ -f "$override" ] && head -n 1 "$override" | grep -qF "$marker" && grep -qF "$new_key" "$override"; then
     mv "$override" "$override.failed-$(date -u +%Y%m%d-%H%M%S)"
   fi
   [ -n "${previous_override:-}" ] && [ -f "$previous_override" ] && mv "$previous_override" "$override"
-  up_all >&2 || true
-  echo "pg-major-upgrade: the old database is running again. The new volume $new_volume (if created) was left for inspection." >&2
+  if up_all >&2; then
+    echo "pg-major-upgrade: the old database is running again. The new volume $new_volume (if created) was left for inspection." >&2
+  else
+    echo "pg-major-upgrade: starting the old setup failed too; run docker compose up -d once the cause is fixed. The new volume $new_volume (if created) was left for inspection." >&2
+  fi
+  exit 1
 }
-trap restart_old ERR
+trap restart_old EXIT
+armed=1
 
 # ---- 2. stop the app, fresh dump ----------------------------------------------------------------------------
 say "Stopping the app"
@@ -178,7 +191,7 @@ say "Row counts match"
 
 say "Starting the app"
 up_all
-trap - ERR
+armed=0
 [ -n "${previous_override:-}" ] && rm -f "$previous_override"
 pin_note=""
 if [ -n "${POSTGRES_VERSION:-}" ] || grep -qsE '^[[:space:]]*POSTGRES_VERSION=' .env; then

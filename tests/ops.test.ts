@@ -102,7 +102,35 @@ describe("Compose files", () => {
     // The account check comes before the dump, and pruning only after a dump was written.
     const body = script.slice(script.indexOf("backup_once() {"));
     expect(body.indexOf("account_count) || return 1")).toBeLessThan(body.indexOf("pg_dump -Fc"));
-    expect(body.indexOf("pg_dump -Fc")).toBeLessThan(body.indexOf("\n          prune\n"));
+    expect(body.indexOf("pg_dump -Fc")).toBeLessThan(body.indexOf("\n          prune || true"));
+  });
+
+  it("a written dump is a success even when pruning cannot remove old ones", () => {
+    const script = backupScript();
+    const body = script.slice(script.indexOf("backup_once() {"));
+    // backup_once ends with the prune: its status must not become the result.
+    expect(body).toMatch(/\n {10}prune \|\| true[^\n]*\n {10}return 0\n {8}\}/);
+    const prune = script.slice(script.indexOf("prune() {"), script.indexOf("backup_once() {"));
+    expect(prune).toContain('if err=$$(rm -f -- "$$old" 2>&1); then');
+    expect(prune).toContain("Warning: could not remove old backup");
+  });
+
+  it("a failed rename removes the unfinished file and forgets it", () => {
+    const script = backupScript();
+    expect(script).toMatch(
+      /if ! mv "\$\$partial" "\/backups\/\$\$name"; then\n {12}rm -f -- "\$\$partial"\n {12}partial=\n {12}return 1\n/,
+    );
+    expect(script).not.toContain("|| return 1\n          partial=");
+  });
+
+  it("the unfinished file is named per container and never matches the prune glob", () => {
+    const script = backupScript();
+    // `backup` and `backup-scheduled` share the folder: the hostname keeps two runs in one second apart.
+    expect(script).toContain('partial="/backups/$$name.$$(hostname).partial"');
+    expect(script).toContain('name="expenses-$$(date -u +%Y%m%d-%H%M%S).dump"');
+    // The prune glob ends in .dump; the stale cleanup matches the new and the old (.dump.partial) names.
+    expect(script).toContain("ls -1 /backups/expenses-*.dump |");
+    expect(script).toContain("-name 'expenses-*.partial' -mmin +60");
   });
 
   it("a stop during a dump ends pg_dump and removes its unfinished file", () => {
@@ -112,7 +140,7 @@ describe("Compose files", () => {
     expect(script).toContain('pg_dump -Fc -f "$$partial" &');
     expect(script).toContain('wait "$$dump_pid"');
     expect(script).toMatch(/on_stop\(\) \{[\s\S]*kill "\$\$dump_pid"[\s\S]*rm -f -- "\$\$partial"[\s\S]*\n {8}\}/);
-    expect(script).toContain("-name 'expenses-*.dump.partial'");
+    expect(script).toContain("-name 'expenses-*.partial'");
   });
 
   it("the scheduled loop retries a failed dump soon, skips a dump on restart, and never exits on bad settings", () => {
@@ -152,6 +180,16 @@ describe("Compose files", () => {
     const script = read("deploy/pg-major-upgrade.sh");
     expect(script).toContain("grep -qE '^  backup-scheduled:' \"$compose_file\"");
     expect(script).toMatch(/scheduled_block="  backup-scheduled:\n    image: postgres:\$target-alpine"/);
+  });
+
+  it("the Postgres upgrade script recovers through an EXIT trap, armed before anything is stopped", () => {
+    const script = read("deploy/pg-major-upgrade.sh");
+    // Not an ERR trap: under `set -e` a failure inside a function (dc, psql_db) exits without running it.
+    expect(script).toContain("trap restart_old EXIT\narmed=1\n");
+    expect(script).not.toMatch(/trap [^\n]* ERR/);
+    expect(script.indexOf("armed=1\n")).toBeLessThan(script.indexOf("dc stop expenses-tracker"));
+    // Disarmed only after the final start succeeded.
+    expect(script).toMatch(/\nup_all\narmed=0\n/);
   });
 });
 

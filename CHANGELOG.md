@@ -10,16 +10,20 @@ the last tag are used instead) and starts a new one. See [`docs/DEVELOPMENT.md`]
   in `.env` and every `docker compose up -d` runs it. It dumps every 24 hours (`BACKUP_INTERVAL_HOURS`), comes back
   after a reboot without taking an extra dump, and tries a failed dump again after 10 minutes.
 - Backups never dump or prune a database that has no accounts, so a new or recreated database cannot push the real
-  backups out; a stop during a dump no longer leaves a `.partial` file behind.
+  backups out; a stop during a dump no longer leaves a `.partial` file behind; old backups that cannot be removed
+  are a warning, not a failed backup.
 - Upgrade note: `backup` only takes single dumps now. If you ran the schedule the old way (`BACKUP_INTERVAL_HOURS`
   with `docker compose --profile backup up -d backup`), switch to the line above, or it stops at the next restart.
 - New Compose settings: `POSTGRES_VERSION` pins the exact PostgreSQL image (default `17-alpine`), `BACKUP_DIR` puts
   the dumps in another folder or on another disk, and `EXPENSES_TRACKER_PORT=127.0.0.1:3000` publishes the app on
-  loopback only. With the app version pinned as well, nothing in the stack changes until you change it.
+  loopback only. With the app version pinned as well, the versions in the stack stay fixed until you change them.
 - Self-hosting guide: pinning every version, Nginx Proxy Manager (works with its defaults), a monitor on
   `/api/health`, restoring without root on the host, and moving an instance (or a development database) to another
   machine.
 - `deploy/pg-major-upgrade.sh` stops the scheduled backup during the upgrade and moves it to the new image.
+- Fixed: `deploy/pg-major-upgrade.sh` did not go back to the old database when the new server did not start or the
+  restore failed; it left the app stopped and the stack pointing at the new, empty volume. It now restores the
+  previous setup after any failure, and after Ctrl-C.
 - Reports has a month view: pick a month from the new period dropdown (or a month of the year chart) to see where
   the month's money went by category, how it compares with the previous month, the income by category and, with
   several wallet groups, how much each group spent.
