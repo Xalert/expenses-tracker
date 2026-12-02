@@ -4,19 +4,21 @@ import { getDb } from "@/db";
 import { categories, transactions, wallets } from "@/db/schema";
 import { compareCategoryNames } from "@/lib/category-order";
 import { isValidCurrency } from "@/lib/currencies";
-import { isValidDate } from "@/lib/dates";
+import { isValidDate, isValidMonth, monthRange, shiftMonth } from "@/lib/dates";
 import { ServiceError } from "@/lib/errors";
-import { comparisonThrough, isValidYear, yearMonths } from "@/lib/reports";
+import { isGroupColor, type GroupColor } from "@/lib/group-colors";
+import { comparisonThrough, isValidYear, monthComparisonThrough, yearMonths } from "@/lib/reports";
 import { assertId } from "./_validate";
 import { converter, currencyConditions, type ConvertOption, type Narrow } from "./insights";
 
-// The year view (/reports). The same rules as the month services in insights.ts: expenses and income only
+// The year view and the month view of /reports. The same rules as the month services in insights.ts: expenses and income only
 // (transfers never count), every wallet of `currency` — archived wallets and categories included, it is history —
 // narrowed to a wallet group by `groupId`; with `convert` ("All in <currency>") every currency, each day's sums
 // converted at that day's rate (`converter`), a currency without a rate left out and listed in `missingCurrencies`.
 //
-// One query: sums per date, kind, currency and category over the previous year and the shown year (the comparison
-// needs both), then everything is added up in JS. Nothing is queried per month.
+// One query per report: sums per date, kind, currency and category (and wallet group, for the month) over the previous
+// period and the shown one (the comparison needs both), then everything is added up in JS. Nothing is queried per
+// month or per category.
 
 export type YearTotals = { incomeMinor: number; expenseMinor: number; netMinor: number };
 
@@ -155,5 +157,145 @@ export async function getYearReport(
     comparison: { previousYear, through, current, previous },
     expenseCategories: rowsOf("expense"),
     incomeCategories: rowsOf("income"),
+  };
+}
+
+// ---------------------------------------------------------------------------------------------
+// The month view
+
+export type MonthCategoryRow = {
+  categoryId: number;
+  name: string;
+  archived: boolean;
+  /** The category's colour; a stored value outside the palette reads as null. */
+  color: GroupColor | null;
+  totalMinor: number;
+};
+
+export type MonthReport = {
+  month: string;
+  /** The whole month: every entry dated in it (future-dated ones included, like the Overview's month figures). */
+  totals: YearTotals;
+  /**
+   * The month against the previous one. For the current month both run to the same day (`through`: today and
+   * `addMonths(today, -1)`, clamped to the previous month's last day), so `current` can differ from `totals` by
+   * entries dated after today; for a past month `through` is null and whole months are compared.
+   */
+  comparison: { previousMonth: string; through: { current: string; previous: string } | null; current: YearTotals; previous: YearTotals };
+  /** Categories with an amount in the month, largest first (then the category name rule, then id). */
+  expenseCategories: MonthCategoryRow[];
+  incomeCategories: MonthCategoryRow[];
+  /** One entry per wallet group with an amount in the month (archived groups included), by group id. */
+  groups: { groupId: number; expenseMinor: number; incomeMinor: number }[];
+  /** With `convert` only: currencies (sorted) left out because they have no rate. */
+  missingCurrencies?: string[];
+};
+
+/**
+ * One month of one currency (with `convert`: of every currency, converted into `currency`): the totals, the
+ * comparison with the previous month, the category sums and the sums per wallet group. `today` is the user's
+ * (`todayInZone`); it decides the comparison's period for the current month. Invalid month → VALIDATION (field
+ * `month`), currency → (field `currency`), today → (field `date`).
+ */
+export async function getMonthReport(
+  userId: number,
+  opts: { month: string; currency: string; today: string; groupId?: number; convert?: ConvertOption },
+): Promise<MonthReport> {
+  if (!isValidMonth(opts.month)) throw new ServiceError("VALIDATION", "Invalid month.", "month");
+  if (typeof opts.currency !== "string" || !isValidCurrency(opts.currency)) {
+    throw new ServiceError("VALIDATION", "Choose a valid currency.", "currency");
+  }
+  if (!isValidDate(opts.today)) throw new ServiceError("VALIDATION", "Invalid date.", "date");
+  const { month, currency, convert } = opts;
+  const narrow: Narrow = opts.groupId === undefined ? {} : { groupId: assertId(opts.groupId, "groupId", "group") };
+  const previousMonth = shiftMonth(month, -1);
+  const monthStart = `${month}-01`;
+  const through = monthComparisonThrough(month, opts.today);
+
+  const rows = await (await getDb())
+    .select({
+      date: transactions.date,
+      kind: transactions.kind,
+      currency: wallets.currency,
+      groupId: wallets.groupId,
+      categoryId: categories.id,
+      name: categories.name,
+      color: categories.color,
+      archived: sql<boolean>`${categories.archivedAt} is not null`,
+      amountMinor: sql<number>`sum(${transactions.amountMinor})`.mapWith(Number),
+    })
+    .from(transactions)
+    .innerJoin(wallets, eq(wallets.id, transactions.walletId))
+    .innerJoin(categories, eq(categories.id, transactions.categoryId))
+    .where(
+      and(
+        ...currencyConditions(userId, convert ? null : currency, narrow),
+        eq(categories.userId, userId),
+        inArray(transactions.kind, ["expense", "income"]),
+        gte(transactions.date, `${previousMonth}-01`),
+        lte(transactions.date, monthRange(month).to),
+      ),
+    )
+    .groupBy(transactions.date, transactions.kind, wallets.currency, wallets.groupId, categories.id);
+
+  const toTarget = converter(currency, convert);
+  const totals = zero();
+  const current = zero();
+  const previous = zero();
+  const perCategory = new Map<number, MonthCategoryRow & { kind: "expense" | "income" }>();
+  const perGroup = new Map<number, { groupId: number; expenseMinor: number; incomeMinor: number }>();
+  const missing = new Set<string>();
+
+  for (const r of rows) {
+    const kind = r.kind as "expense" | "income";
+    const amount = toTarget(r.amountMinor, r.currency, r.date);
+    if (amount === null) {
+      missing.add(r.currency);
+      continue;
+    }
+    if (r.date < monthStart) {
+      if (!through || r.date <= through.previous) add(previous, kind, amount);
+      continue;
+    }
+    add(totals, kind, amount);
+    if (!through || r.date <= through.current) add(current, kind, amount);
+    let row = perCategory.get(r.categoryId);
+    if (!row) {
+      row = {
+        categoryId: r.categoryId,
+        name: r.name,
+        archived: Boolean(r.archived),
+        color: isGroupColor(r.color) ? r.color : null,
+        kind,
+        totalMinor: 0,
+      };
+      perCategory.set(r.categoryId, row);
+    }
+    row.totalMinor += amount;
+    let group = perGroup.get(r.groupId);
+    if (!group) {
+      group = { groupId: r.groupId, expenseMinor: 0, incomeMinor: 0 };
+      perGroup.set(r.groupId, group);
+    }
+    if (kind === "expense") group.expenseMinor += amount;
+    else group.incomeMinor += amount;
+  }
+
+  const rowsOf = (kind: "expense" | "income"): MonthCategoryRow[] =>
+    [...perCategory.values()]
+      .filter((c) => c.kind === kind && c.totalMinor !== 0)
+      .map((c) => ({ categoryId: c.categoryId, name: c.name, archived: c.archived, color: c.color, totalMinor: c.totalMinor }))
+      .sort((a, b) => b.totalMinor - a.totalMinor || compareCategoryNames(a.name, b.name) || a.categoryId - b.categoryId);
+
+  return {
+    ...(convert ? { missingCurrencies: [...missing].sort() } : {}),
+    month,
+    totals,
+    comparison: { previousMonth, through, current, previous },
+    expenseCategories: rowsOf("expense"),
+    incomeCategories: rowsOf("income"),
+    groups: [...perGroup.values()]
+      .filter((g) => g.expenseMinor !== 0 || g.incomeMinor !== 0)
+      .sort((a, b) => a.groupId - b.groupId),
   };
 }

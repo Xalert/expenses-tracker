@@ -380,7 +380,7 @@ src/
   lib/chart-scale.ts  lib/overview.ts               # pure chart scale + Overview helpers (cap rule, axis, pace wording)
   app/(app)/@modal/                                 # intercepted dialog routes: (.)transactions/new, (.)wallets/new, (.)wallets/[id]/edit
   server/insights.ts                                # per-currency timelines and insight figures (redesign)
-  server/reports.ts  lib/reports.ts  components/reports/  (app)/reports/   # the year view (see "Reports")
+  server/reports.ts  lib/reports.ts  components/reports/  (app)/reports/   # the year and month views (see "Reports")
   server/exchange-rates.ts  server/manual-rates.ts  lib/fx.ts   # provider rates (DB cache), own rates, conversion maths
   (app)/rates/                                    # /rates: the user's own exchange rates (page, actions, forms)
   components/dashboard/conversion.tsx             # ConvertSwitch + ConversionNotes ("All in <currency>" controls)
@@ -756,9 +756,12 @@ All primitives are exported from `@/components/ui`. They take normal HTML props 
   (accessible name "Back to days, <Month YYYY>", the month shown before) that returns to the day view with focus on
   the focusable day, as Escape does. Picking closes it and returns focus to the trigger. Keyboard in the
   grid: see `moveDate`; one day is in the Tab order (roving tabindex); moving past the shown month changes month.
-- `MonthGrid` (client) `{ value: 'YYYY-MM' | null; thisMonth: 'YYYY-MM' /* the user's, from the server */; onSelect(month); minMonth?; maxMonth?; focusMonth?; autoFocus? }` —
+- `MonthGrid` (client) `{ value: 'YYYY-MM' | null; thisMonth: 'YYYY-MM' /* the user's, from the server */; onSelect(month); minMonth?; maxMonth?; focusMonth?; autoFocus?; yearAction?: { label; isPressed(year); onSelect(year) } }` —
   year stepper (‹ 2026 ›) over a 3 × 4 grid of `aria-pressed` month buttons; months outside the bounds are
-  disabled; the current month has a ring when not selected. Keyboard: see `moveMonth`; roving tabindex.
+  disabled; the current month has a ring when not selected. Keyboard: see `moveMonth`; roving tabindex. With
+  `yearAction` (only the /reports period dropdown), a full-width button for the shown year sits between the stepper
+  and the months: its `label` ("Whole year", accessible name "Whole year, 2026"), `aria-pressed` from `isPressed`,
+  in the Tab order; the other users pass nothing and are unchanged.
 - `Popover` (client) `{ open; onClose; anchor; trigger; align?: 'start'|'end'; id?; role?: 'dialog'|'listbox'; 'aria-label'?; className? }` —
   no portal: an absolutely positioned panel under `anchor` (the trigger's `relative` wrapper). Renders nothing when
   closed; closes on Escape (unless the panel already handled it with `preventDefault`), on pointer-down outside
@@ -1019,7 +1022,7 @@ at a time it has a currency switch (`?currency=XXX`, see `pickDefaultCurrency`).
 - **Provider**: Frankfurter (`https://api.frankfurter.dev/v1/<from>..<to>?base=EUR`), ECB reference rates, no API
   key, cross rates through EUR. A converted view asks `getDailyRates(from, to)` for the days from a week before
   `from` to `min(to, today)` (the Overview and the strip: the previous and the shown month; /categories: the shown
-  month; /reports: the previous and the shown year, one range). Requests are made only when something needs converting; 4 s timeout; never throws.
+  month; /reports: the previous and the shown year, or the previous and the shown month, one range). Requests are made only when something needs converting; 4 s timeout; never throws.
 - **Stored in the database, shared by every user and process**: each published day's rates in `exchange_rates`,
   each calendar day asked about in `exchange_rate_days`. The database is looked up first and only the days it has
   no current answer for are fetched (one request for the span from the first to the last such day). A day's answer
@@ -1531,7 +1534,7 @@ at a time it has a currency switch (`?currency=XXX`, see `pickDefaultCurrency`).
       (`RAMP_BG`), an exact `fraction` for widths and whole `percent`s by largest remainder (they add up to exactly
       100; a non-zero share that rounds to 0 shows "<1%", `percentLabel`). The bar is a 14px `flex` row with 3px
       gaps, one `rounded-[5px]` segment per category with `flex-grow` = its amount and a 4px minimum width,
-      `aria-hidden`; the legend (`<ul>`, wrapping) carries the same data as text. Empty: "Nothing spent in August 2026
+      `aria-hidden` (`SplitBar`, `components/categories/split-bar.tsx`, shared with the /reports month view); the legend (`<ul>`, wrapping) carries the same data as text. Empty: "Nothing spent in August 2026
       in EUR."
     - **Lists**: one `<section>` card per kind — `<h2 tabIndex=-1>` "Expense · 5 categories" (active ones), a visible
       `role="status"` line under it — each its own `ExpandableList` (one open row per card, archived rows included).
@@ -2483,6 +2486,7 @@ What the scope narrows:
 | Transactions | the list, day totals, the month strip, the currency picker and the wallet filter's options: only the group's wallets. **An explicit `wallet` filter wins**: `?wallet=<id>` shows that wallet even when it is in another group. The CSV export link carries the same filters and also `group=<id>`. |
 | Wallets | only the group's wallets (active and archived). With **All** and two or more groups, the cards are shown under one heading per group (group order: by position; wallets of archived groups are only in the "Archived groups" section). |
 | Categories | the usage counts and month totals count only the group's wallets. The list of categories itself is not narrowed. |
+| Reports | both views count only the group's wallets; the month view's per-group line is shown only under **All**. |
 | Add / edit entry, wallet pickers | **not narrowed**: every active wallet of an unarchived group is offered (with two or more unarchived groups, in one `<optgroup>` per group, by position), so a cross-group transfer is possible. The default wallet of a new entry is the first active wallet of the selected group, if it has one. |
 | Wallet page `/wallets/[id]`, edit pages | not narrowed (they show one wallet / entry). |
 | Exports | backup and context export: always the whole account. Transactions CSV: narrowed only by an explicit `group` query parameter. |
@@ -2674,19 +2678,25 @@ As built (order, colour, archive):
 
 ## Reports
 
-Every other view is one month; `/reports` is one year. Added 2026-11-25.
+The other views show one month; `/reports` shows one year (the default) or, behind its period dropdown, one month
+by category. The year view was added 2026-11-25, the month view 2026-12-02.
 
 ### Rules
 
-- **What counts**: expenses and income only (transfers never count, as everywhere), dated in the year, on every
+- **Period**: `?month=YYYY-MM` (valid, `isValidMonth`) → the month view of that month; a month after the current
+  month (the account's today, `todayInZone`) is clamped to it. A valid `month` wins over `year`. Otherwise the year
+  view (`?year=`, below); `/reports` with no parameters is the current year. `resolveReportPeriod`.
+- **What counts**: expenses and income only (transfers never count, as everywhere), dated in the year (or month), on every
   wallet of the selected currency — archived wallets and archived categories included (it is history) — narrowed
   to the selected wallet group (the scope, as on the Overview). Future-dated entries of the year count in the
-  year's totals, the chart and the tables, like the Overview's month figures.
+  year's totals, the chart and the tables, like the Overview's month figures (the month view: in its totals, its
+  category rows and its group sums).
 - **Converted view**: the Overview's rule and controls. `?view=only` → only wallets in the currency; "All in
   <currency>" (default when a wallet, archived included, is in another currency) → every currency, each day's sums
   converted at that day's rate (`tableFor`: provider rate, else the user's own); a currency without a rate is left
   out and named (`monthConversionNotes`, `ratesNeeded`, "Enter a rate for …"). One `getConversion(userId,
-  <previous year>-01-01, <year>-12-31)` serves the page: `getDailyRates` asks the provider for one range (a week
+  <previous year>-01-01, <year>-12-31)` serves the year view (the month view: `getConversion(userId, <first day of
+  the previous month>, <last day of the month>)`, as the Overview): `getDailyRates` asks the provider for one range (a week
   before the previous year's 1 January to `min(31 Dec, today)`), only for the days not stored yet, so a year is at
   most **one** provider request and none once stored (a past day fetched after it ended is final). Checked live
   on 2026-11-25: Frankfurter answers a 23-month range with every business day (486 days × 30 currencies).
@@ -2694,12 +2704,19 @@ Every other view is one month; `/reports` is one year. Added 2026-11-25.
   previous year: 1 January to today against 1 January to the same date a year earlier (`addMonths(today, -12)`, so
   29 Feb → 28 Feb). Entries dated after today are then in the year's totals but not in the compared figure; the
   card says so ("€88.00 by 25 Nov vs …").
+- **Month comparison**: a past month against the whole previous month. The current month against **the same days**
+  of the previous month: the 1st to today against the 1st to `addMonths(today, -1)` (the day clamped to the previous
+  month's last day: 31 Mar → 28/29 Feb). January compares with December of the previous year (named "December
+  2025"; a month of the same year is named alone, "October"). Future-dated entries: as for the year.
 - **Year**: `?year=YYYY` (four digits, 1900 or later), default the current year in the account's time zone
   (`todayInZone`); a later year is clamped to the current one, anything invalid is the current year. No stepping
   into the future or before 1900.
 - **Currency**: `resolveOverviewCurrency` — a held `?currency=` (archived wallets included) wins, else the currency
   with the most expense + income entries in the year (`pickDefaultCurrencyBetween`, the same rule as
-  `pickDefaultCurrency` over a date range), else (only archived wallets) their first currency by code.
+  `pickDefaultCurrency` over a date range), else (only archived wallets) their first currency by code. The month
+  view: the same with `pickDefaultCurrency(userId, month, { groupId })`.
+- **Wallet group**: the scope narrows both views. The month view also sums each wallet group's amounts (archived
+  groups included), for the group line under "All groups".
 
 ### Services
 
@@ -2723,23 +2740,57 @@ getYearReport(userId, { year: 'YYYY'; currency; today: 'YYYY-MM-DD'; groupId?; c
 }
 // Invalid year → VALIDATION (field year); currency → (field currency); today → (field date). One SQL query:
 // sums per date, kind, wallet currency and category over the previous and the shown year; everything else in JS.
+
+type MonthCategoryRow = { categoryId; name; archived: boolean; color: GroupColor | null /* outside the palette → null */; totalMinor }
+getMonthReport(userId, { month: 'YYYY-MM'; currency; today: 'YYYY-MM-DD'; groupId?; convert?: Conversion }): {
+  month;
+  totals: YearTotals;                                  // every expense / income dated in the month
+  comparison: { previousMonth: 'YYYY-MM';
+                through: { current; previous } | null;  // current month: today and addMonths(today, -1); past: null
+                current: YearTotals; previous: YearTotals };            // current month: both run to `through`
+  expenseCategories: MonthCategoryRow[]; incomeCategories: MonthCategoryRow[];   // amount ≠ 0 only; largest
+                                                       // first, then compareCategoryNames, then id
+  groups: { groupId; expenseMinor; incomeMinor }[];    // per wallet group with an amount in the month, by group id
+  missingCurrencies?: string[];                        // with convert only, sorted
+}
+// The same rules as getYearReport. Invalid month → VALIDATION (field month); currency → (field currency); today →
+// (field date). One SQL query: sums per date, kind, wallet currency, category and wallet group over the previous and
+// the shown month; everything else in JS.
 ```
 
 `src/lib/reports.ts` (pure): `isValidYear`, `resolveReportYear(requested, maxYear)`, `yearMonths(year)`,
 `reportsHref(year, currency | null, maxYear, view)` (`/reports?year=…&currency=…&view=only`, the current year and
 the default view left out), `comparisonThrough(year, today)`, `periodLabel(date)` ("1 Jan – 25 Nov"),
 `percentChange(current, previous)` (whole percent, null when previous is 0), `comparisonSub(…)` (the line under a
-total), `wholeUnits(minor, currency)` (table cells: "1,235"), `compactMoney(minor, currency, { signed? })` ("€1.2K").
+total; `previousLabel` names the previous period: "2025" or "October"), `wholeUnits(minor, currency)` (table cells:
+"1,235"), `compactMoney(minor, currency, { signed? })` ("€1.2K"). For the month view: `resolveReportPeriod({ month,
+year }, today)` → `{ kind: 'year'; year } | { kind: 'month'; month }`, `reportsMonthHref(month, currency | null,
+view)` (`/reports?month=…&currency=…&view=only`; `month` always present, a null currency and the default view left
+out), `monthComparisonThrough(month, today)`, `monthPeriodLabel(date)` ("1 – 2 Dec", "1 Dec" on the 1st),
+`previousMonthLabel(previous, month)` ("October", "December 2025").
+
+`src/lib/category-split.ts`: `foldSegments(segments, limit = 8)` → `{ shown; rest: { segments; amountMinor;
+fraction; percent } | null }`: with `limit + 1` or fewer all are shown; with more, the first `limit` and the rest
+(their percent the sum of their whole percents, so the list still adds up to 100).
 
 ### Screen
 
 - **/reports** ("Reports", in the main menu between Categories and Import & export; `@modal/reports/page.tsx`
-  returns null). `PageHeader` "Reports" with "2026 · EUR" (+ " · <group>") under it; the actions: `YearStepper`
-  (`components/reports/year-stepper.tsx`: ‹ 2026 › as plain links with 44px arrows, the next arrow inert at the
-  current year, "This year" when another year is shown; links keep `currency` only when it came from the URL, and
-  `view=only`), the `CurrencySwitch` (Overview rule for showing it) and the `ConvertSwitch` (when another currency is
-  held). `ConversionNotes` under the header. No wallets → "Create your first wallet" (or "No wallets in <group>").
-  A year with no counted entry → an empty state "No entries in 2024" (no chart, no tables).
+  returns null). `PageHeader` "Reports" with "2026 · EUR" or "November 2026 · EUR" (+ " · <group>") under it; the
+  actions: `PeriodSwitcher`, the `CurrencySwitch` (Overview rule for showing it) and the `ConvertSwitch` (when another
+  currency is held), all keeping the period. `ConversionNotes` under the header. No wallets → "Create your first
+  wallet" (or "No wallets in <group>"). A period with no counted entry → an empty state "No entries in 2024" / "No
+  entries in March 2024" (no chart, no tables, no cards).
+- **Period dropdown** (`components/reports/period-switcher.tsx`, client; props are plain data: `period`, `maxMonth`,
+  `currency` (only when it came from the URL), `view`): a bordered control — previous arrow (plain link, 44px), the
+  label button, next arrow (inert at the current year / month). Year view: "2026", the arrows step years (1900 to the
+  current year). Month view: "November 2026", the arrows step months (not past the current month). The label is a
+  button with a small down `ChevronIcon` (`aria-haspopup="dialog"`, `aria-expanded`, named "2026, choose a
+  period" by `aria-label`: a visually hidden span gave "2026 , choose a period" in a flex button) opening a `Popover` (`role="dialog"`, "Choose a period") with a `MonthGrid` (max the current month; the
+  month view's month selected) and its `yearAction` "Whole year" for the shown year (pressed when the year view
+  shows that year). A month → `reportsMonthHref`; "Whole year" → `reportsHref`. Escape closes it and returns focus
+  to the label (`Popover`). Quick links beside it, the no-JavaScript path: year view → "This month" (and "This year"
+  for a past year); month view → "All of 2026" (the month's year) and, for another month, "This month".
 - **Totals**: a muted `<h2>` "2026 so far, against the same period of 2025 (1 Jan – 25 Nov)" or "The whole of 2025,
   against 2024", then three `InsightCard`s — Income (income tone), Expenses, Net (signed, `toneOf`) — each with
   `comparisonSub`: "vs €9,100.00 in 2025 · +12%" (net: "vs +€900.00 in 2025", no percentage), "nothing in 2025"
@@ -2751,8 +2802,8 @@ total), `wholeUnits(minor, currency)` (table cells: "1,235"), `compactMoney(mino
   labels, no link. Under the month labels, a 40px row of net bars around a dashed midline (up `bg-income`, down
   `bg-expense`, on their own scale) and, from `sm`, the net per month in compact form ("+€1.2K", income / expense
   text). Every month that has begun is a link (the whole column height, under the drawing, which is
-  `pointer-events-none`; hover shades the column) to that month on the Overview (`overviewHref(month, currency,
-  …, view)`), named "March 2026: income …, expenses …, net …. Open on the Overview" with the same text as `title`.
+  `pointer-events-none`; hover shades the column) to that month's report (`reportsMonthHref(month, currency, view)`),
+  named "March 2026: income …, expenses …, net …. Open the month's report" (`title`: the figures).
   The bars are a `role="img"` with a summary ("Income and expenses per month in EUR, 2026. Most spent: Aug, …. Most
   income: …. December has not happened yet."); a visually hidden table lists Month / Income / Expenses / Net
   ("Not yet" for later months).
@@ -2767,6 +2818,39 @@ total), `wholeUnits(minor, currency)` (table cells: "1,235"), `compactMoney(mino
   `relative` so the `sr-only` caption cannot widen the page), the category column is `sticky` on `--surface`, and
   the line under the heading adds "scroll sideways for every month" below `md`. The page itself never scrolls
   sideways (`e2e/reports.spec.ts`, `e2e/layout.spec.ts`).
+
+**The month view** (`?month=`), top to bottom:
+
+- **Totals**: a muted `<h2>` "The whole of October 2026, against September" or "December 2026 so far, against the
+  same days of November (1 – 2 Dec)" ("1 Dec" on the 1st), with a plain link "Day by day on the Overview"
+  (`overviewHref(month, currency, …, "/", view)`) at the right of the same line; then the three `InsightCard`s as in
+  the year view, `comparisonSub` naming the previous month ("vs €1,200.00 in October · +12%", "nothing in October",
+  "€88.00 by 2 Dec vs …").
+- A grid, one column below `lg`, three from `lg` (`items-start`): **Where it went** spans two, **Income** the third.
+- **Where it went** (`MonthBreakdown`, `components/reports/month-breakdown.tsx`, server; the "Month by month" card
+  style): the heading and, right, "All categories" → `/categories` for the same month, currency and view.
+  - **Group line**, only when no group is selected and (two or more unarchived groups, or an archived group with
+    spending this month): a wrapping list ("Spending by wallet group") of every unarchived group by position — a
+    pill button (transparent, `--border` outline, 36px from `sm`, 44px on phones) with its `GroupDot`, name and the
+    month's expenses (`tabular-nums`; zero muted), inside a form posting `selectGroupAction` (`groupId`, `returnTo`
+    the current reports URL), named "Show only Personal, €1,840.00 spent" — then archived groups with spending as
+    plain text ("Old · archived €40.00"), so the line adds up to the total.
+  - The **split bar** (`SplitBar`, as on /categories).
+  - **Rows**: an `<ol>` of the expense categories with spending from `spendingSplit()` (ramp colour, exact fraction,
+    whole percents adding up to 100, "<1%"). Each row is one link (≥ 44px, hover `--surface-open`, focus ring) to
+    `listHref({ page: 1, currency, view, month, categories: [id] })`: ramp swatch, the category's colour dot, name
+    (semibold, truncates; "archived" after an archived one), then right-aligned fixed-width columns — percent
+    (muted), a share bar (track `--surface-muted`, fill in the ramp colour at the exact fraction, `aria-hidden`, from
+    `sm`) and the amount (semibold). Named "Housing, €900.00, 37% of the month's spending".
+  - **Fold** (`foldSegments(segments, 8)`): with ten or more categories, the first eight, then a `<details>` whose
+    `<summary>` is a row of the same columns (a down chevron that turns when open, "6 more categories", their percent
+    and amount; native marker hidden, focus ring) revealing the rest in place (`<ol start="9">`). No JavaScript.
+  - Only income this month: "Nothing spent in November 2026 in EUR." ("in EUR" dropped when every currency is
+    counted).
+- **Income** (`MonthIncome`, same file and card style): rows (links to the same filtered list) with the round
+  `bg-income` dot, the colour dot, name, percent of the month's income and the amount in `text-income`; all shown.
+  Nothing → "No income in November 2026."
+- Phones (375px): one column, nothing scrolls sideways, targets ≥ 44px; the share bars are hidden below `sm`.
 
 ## Deployment — self-hosted with Docker
 
@@ -2961,7 +3045,7 @@ secondary = transparent with a `--border` outline, destructive = `--danger` text
 soft shadow. Floating Add: accent pill with shadow. Touch targets ≥ 44px on phones.
 
 **Icons and browser surfaces.** Chevrons are drawn (`ChevronIcon` in `components/ui/picker-icons.tsx`,
-`aria-hidden`), never the "‹" / "›" characters: where this spec writes ‹ or › next to a label ("‹ October 2026",
+`aria-hidden`; `left`, `right`, and `down` for a dropdown or a fold), never the "‹" / "›" characters: where this spec writes ‹ or › next to a label ("‹ October 2026",
 "Dec ›", "Show its N entries ›", a `<details>` marker), the control shows the icon and its text and accessible name
 are the label alone. "No colour" in `ColorChoice` is a drawn slashed circle. Selected text uses `--accent-soft` /
 `--accent-soft-foreground` (6.0:1 on Sand, 8.5:1 on Graphite); native checkboxes, radios and the text caret take

@@ -686,6 +686,16 @@ Built 2026-11-25 (SPEC "Reports").
 | *(2026-11-25)* `currencyConditions` and `converter` in `insights.ts` are exported (unchanged) for `reports.ts` | Reuse the month services' scoping and conversion instead of copying them | built |
 | *(2026-11-25)* Net's comparison has no percentage ("vs +€900.00 in 2025"); income and expenses show whole-percent change, "nothing in 2025" when the previous figure is 0 | A percentage of a net amount that can change sign reads badly | built |
 | *(2026-11-25)* The year stepper has no picker (the month switcher has one); years start at 1900 | Years are few and one step apart; plain links work without JavaScript | built |
+| *(2026-12-02)* The at-a-glance spending breakdown ("Where it went": the month's expenses by category) lives in Reports as a **month view** behind a period dropdown, not on the Overview | First planned as an Overview section; the owner moved it so the Overview stays as it is | owner |
+| *(2026-12-02)* Under "All groups", the month view shows a line of each wallet group's spending, each group a button that narrows the page to it (`selectGroupAction`); archived groups with spending are plain text so the line adds up | The owner wants to see which group the money went from without switching first | owner |
+| *(2026-12-02)* The Overview's "Top category" card stays | The month view does not replace it | owner |
+| *(2026-12-02)* `/reports` with no parameters still opens on the current year; `?month=` opens the month view (clamped to the current month, wins over `?year=`). The year stepper is replaced by a period dropdown (‹ label ›, a month grid with "Whole year", quick links "This month" / "This year" / "All of 2026") | Existing links and habits keep working; one control reaches both views, and the quick links are the no-JavaScript path | planner |
+| *(2026-12-02)* The year chart's month columns open that month's report (in the shown currency) instead of the Overview; the month view links to the Overview with "Day by day on the Overview" | A report leads to a report; the Overview is one click further for the daily detail | planner |
+| *(2026-12-02)* The month view lists the first 8 expense categories and folds the rest into one `<details>` row ("6 more categories", their combined percent and amount); nine or fewer are all shown | A long tail of small categories buries the large ones; folding a single row away saves nothing | planner |
+| *(2026-12-02)* No month-over-month figures per category in the month view; only the totals compare with the previous month | Keeps the breakdown digestible; the year view's tables already show a category across months | planner |
+| *(2026-12-02)* The month's comparison: a past month against the whole previous month; the current month against the same days of the previous month (`addMonths(today, -1)`, clamped at the previous month's end); a previous month in another year is named with its year ("December 2025") | The year view's rule applied to a month; "against December" alone would be ambiguous in January | built |
+| *(2026-12-02)* `getMonthReport` is one SQL query over the previous and the shown month, grouped by date, kind, currency, category and wallet group; the per-group sums come from the same rows | The year report's pattern; the group line costs no extra query | built |
+| *(2026-12-02)* The segmented bar of /categories' "Spending split" is a shared `SplitBar` component used by both pages, rendering the same markup as before | One bar, not a copy | built |
 
 ### Process
 
@@ -979,6 +989,16 @@ for now, so none of this is queued)
   folding of non-ASCII names where JavaScript's `toLowerCase` and Postgres `lower()` disagree (the database's index
   decides; the importer maps names back with SQL `lower()`), and the query time of the tag filter on a large account.
 
+- **/reports month view (2026-12-02).** Checked: service tests on PGlite (`getMonthReport`: one currency, converted
+  with a missing currency, wallet groups with an archived group and a cross-group transfer, archived wallet and
+  category, future-dated entries, the month-end clamp, January against December, validation, another user's data, one
+  query), helper and render tests (`tests/reports.test.ts`, `tests/category-split.test.ts`, `tests/reports-ui.test.tsx`)
+  and `e2e/reports.spec.ts` + `e2e/layout.spec.ts` + `e2e/categories.spec.ts` in Chromium desktop and phone (Firefox and
+  WebKit were not installed on the machine, so those projects did not run); screenshots of the month view at 1280px in
+  light and dark and of the open dropdown, looked at by eye; by the planner on the demo database (a production build):
+  the month view at 1440px and 375px in both themes, the current month, a selected group through a group pill, and the
+  open dropdown in both views. Not checked: a screen reader on the fold's `<summary>` (it carries an `aria-label`) and the group pills,
+  keyboard use of the dropdown's "Whole year" in a real browser.
 - **/reports (2026-11-25).** Checked: service and render tests on PGlite, `e2e/reports.spec.ts` and
   `e2e/layout.spec.ts` (headless Chromium, 375px and 1280px, both schemes, manual rates only), screenshots at 375px
   and 1280px in light and dark of a full past year, the partial current year and an empty year, looked at by eye.

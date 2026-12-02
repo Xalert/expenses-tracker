@@ -1,7 +1,8 @@
+import { createCategory } from "@/server/categories";
 import { expect, expectNoHorizontalOverflow, hydrated, test } from "./support/fixtures";
-import { categoryByName, currentMonth, seedEntry, seedTransfer, seedWallet } from "./support/seed";
+import { categoryByName, currentMonth, seedEntry, seedGroup, seedTransfer, seedWallet } from "./support/seed";
 
-// /reports: the year view. Entries go into the previous year (a whole year in the past, whatever today is), plus one
+// /reports: the year view and the month view. Entries go into the previous year (a whole year in the past, whatever today is), plus one
 // in the current month so the current year is not empty.
 const thisYear = Number(currentMonth().slice(0, 4));
 const lastYear = String(thisYear - 1);
@@ -82,4 +83,77 @@ test("an empty year shows its empty state", async ({ signedIn: page, user }) => 
   await page.goto(`/reports?year=${thisYear - 5}`);
   await expect(page.getByRole("heading", { name: `No entries in ${thisYear - 5}` })).toBeVisible();
   await expect(page.getByRole("img")).toHaveCount(0);
+});
+
+test("a month column of the year chart opens the month's report: where it went, largest first @phone", async ({ signedIn: page, user }) => {
+  await seedYear(user.id);
+  const bills = await categoryByName(user.id, "Bills");
+  await page.goto(`/reports?year=${lastYear}`);
+  await hydrated(page);
+  await page.getByRole("link", { name: new RegExp(`^March ${lastYear}: income`) }).click();
+  await expect(page).toHaveURL(new RegExp(`/reports\\?month=${lastYear}-03&currency=EUR$`));
+  await expect(page.getByText(`March ${lastYear} · EUR`)).toBeVisible();
+  await expect(page.getByRole("heading", { name: `The whole of March ${lastYear}, against February` })).toBeVisible();
+  const where = page.getByRole("region", { name: "Where it went" });
+  await expect(where.getByRole("list", { name: "Expenses by category" }).getByRole("link")).toHaveText([/Bills.*69%.*€45\.00/, /Food.*31%.*€20\.00/]);
+  await expect(page.getByRole("region", { name: "Income" }).getByRole("link", { name: /^Salary, €1,000\.00, 100%/ })).toBeVisible();
+  await where.getByRole("link", { name: /^Bills, €45\.00/ }).click();
+  await expect(page).toHaveURL(new RegExp(`/transactions\\?month=${lastYear}-03&category=${bills.id}&currency=EUR$`));
+});
+
+test("the period dropdown: a month of another year, then that whole year", async ({ signedIn: page, user }) => {
+  await seedYear(user.id);
+  await page.goto("/reports");
+  await hydrated(page);
+  await page.getByRole("button", { name: `${thisYear}, choose a period` }).click();
+  const picker = page.getByRole("dialog", { name: "Choose a period" });
+  await expect(picker.getByRole("button", { name: `Whole year, ${thisYear}` })).toHaveAttribute("aria-pressed", "true");
+  await picker.getByRole("button", { name: `Previous year, ${lastYear}` }).click();
+  await picker.getByRole("button", { name: `November ${lastYear}` }).click();
+  await expect(page).toHaveURL(new RegExp(`/reports\\?month=${lastYear}-11$`));
+  await expect(page.getByRole("region", { name: "Where it went" })).toContainText("Transport");
+
+  await page.getByRole("button", { name: `November ${lastYear}, choose a period` }).click();
+  await expect(picker.getByRole("button", { name: `November ${lastYear}` })).toHaveAttribute("aria-pressed", "true");
+  await picker.getByRole("button", { name: `Whole year, ${lastYear}` }).click();
+  await expect(page).toHaveURL(new RegExp(`/reports\\?year=${lastYear}$`));
+  await page.getByRole("link", { name: "This month" }).click();
+  await expect(page).toHaveURL(new RegExp(`/reports\\?month=${currentMonth()}$`));
+});
+
+test("a wallet-group pill narrows the month's report to that group @phone", async ({ signedIn: page, user }) => {
+  await seedYear(user.id);
+  const work = await seedGroup(user.id, "Work", "teal");
+  const office = await seedWallet(user.id, { name: "Office", currency: "EUR", groupId: work.id });
+  await seedEntry(user.id, { walletId: office.id, kind: "expense", category: "Transport", amountMinor: 2_500, date: `${lastYear}-03-12` });
+  await page.goto(`/reports?month=${lastYear}-03`);
+  await hydrated(page);
+  const line = page.getByRole("list", { name: "Spending by wallet group" });
+  await expect(line.getByRole("button", { name: "Show only Personal, €65.00 spent" })).toBeVisible();
+  await line.getByRole("button", { name: "Show only Work, €25.00 spent" }).click();
+  await expect(page.getByText(`March ${lastYear} · EUR · Work`)).toBeVisible();
+  await expect(page).toHaveURL(new RegExp(`/reports\\?month=${lastYear}-03$`));
+  await expect(page.getByRole("list", { name: "Spending by wallet group" })).toHaveCount(0);
+  await expect(page.getByRole("region", { name: "Where it went" }).getByRole("link", { name: /^Transport, €25\.00, 100%/ })).toBeVisible();
+});
+
+test("the month view at 375px does not scroll sideways, with many categories folded @phone-only", async ({ signedIn: page, user }) => {
+  const bank = await seedYear(user.id);
+  await seedGroup(user.id, "A rather long group name for work");
+  const extra = ["Health", "Shopping", "Entertainment and going out with friends", "Travel", "Gifts", "Education"];
+  for (const name of extra) await createCategory(user.id, { name, kind: "expense" });
+  const names = ["Groceries", "Transport", "Bills", "Housing", ...extra];
+  for (const [i, category] of names.entries()) {
+    await seedEntry(user.id, { walletId: bank.id, kind: "expense", category, amountMinor: 1_234_567 - i * 1000, date: `${lastYear}-05-0${(i % 9) + 1}` });
+  }
+  for (const path of [`/reports?month=${lastYear}-05`, `/reports?month=${currentMonth()}`]) {
+    await page.goto(path);
+    await hydrated(page);
+    await expectNoHorizontalOverflow(page);
+  }
+  await page.goto(`/reports?month=${lastYear}-05`);
+  const where = page.getByRole("region", { name: "Where it went" });
+  await where.getByText(/^\d+ more categories$/).click();
+  await expect(where.getByRole("list", { name: "More expenses by category" }).getByRole("link").first()).toBeVisible();
+  await expectNoHorizontalOverflow(page);
 });

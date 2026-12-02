@@ -3,6 +3,7 @@ import { cn } from "@/lib/cn";
 import { formatMonth } from "@/lib/dates";
 import { formatMoney } from "@/lib/money";
 import { monthName } from "@/lib/overview";
+import { SplitBar } from "./split-bar";
 
 /**
  * The /categories "Spending split" card: the month's expenses in one currency, one segmented bar (a ramp colour per
@@ -31,15 +32,7 @@ export function SpendingSplitCard({ split, month, currency }: { split: SpendingS
               spent in {monthName(month)}
             </span>
           </p>
-          <div aria-hidden="true" className="mt-3 flex h-3.5 gap-[3px]">
-            {segments.map((s) => (
-              <span
-                key={s.id}
-                className={cn("block min-w-1 rounded-[5px]", RAMP_BG[s.ramp])}
-                style={{ flexGrow: s.amountMinor, flexBasis: 0 }}
-              />
-            ))}
-          </div>
+          <SplitBar segments={segments} className="mt-3" />
           <ul className="mt-3 flex flex-wrap gap-x-4 gap-y-1.5 text-[13px]">
             {segments.map((s) => (
               <li key={s.id} className="flex max-w-full min-w-0 items-center gap-1.5">

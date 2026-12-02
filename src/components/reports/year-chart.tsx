@@ -10,7 +10,8 @@ import type { ReportMonth } from "@/server/reports";
  * The /reports month chart: twelve pairs of bars (income in `--income`, expenses in `--accent`, one scale: the
  * largest month), and under the month labels a row of net bars (up in `--income`, down in `--expense`, on their own
  * scale) with the net written under each month from `sm` up. Months after the current one are drawn as not yet
- * happened (`--chart-future`) and are not links; every other month links to that month on the Overview (`hrefFor`).
+ * happened (`--chart-future`) and are not links; every other month links to that month's report (`hrefFor`:
+ * `reportsMonthHref`).
  *
  * Text alternative: the bars are a `role="img"` with a summary `aria-label`; each month's link names its figures;
  * a visually hidden table lists every month. The links sit under the drawing (the bars are `pointer-events-none`),
@@ -80,7 +81,7 @@ export function YearChart({
               {i < elapsed ? (
                 <Link
                   href={hrefFor(m.month)}
-                  aria-label={`${formatMonth(m.month)}: income ${money(m.incomeMinor)}, expenses ${money(m.expenseMinor)}, net ${money(m.netMinor, true)}. Open on the Overview`}
+                  aria-label={`${formatMonth(m.month)}: income ${money(m.incomeMinor)}, expenses ${money(m.expenseMinor)}, net ${money(m.netMinor, true)}. Open the month's report`}
                   title={`${formatMonth(m.month)} · in ${money(m.incomeMinor)} · out ${money(m.expenseMinor)} · net ${money(m.netMinor, true)}`}
                   className="block w-full rounded-[8px] hover:bg-surface-muted focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
                 />

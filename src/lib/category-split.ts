@@ -1,5 +1,5 @@
-// Pure helpers for the /categories "Spending split": which ramp colour each expense category gets and its share of
-// the month's expenses. No React, no DB, so they are unit-tested directly.
+// Pure helpers for the /categories "Spending split" and the /reports month view: which ramp colour each expense
+// category gets and its share of the month's expenses. No React, no DB, so they are unit-tested directly.
 
 import { compareCategoryNames } from "./category-order";
 
@@ -101,4 +101,29 @@ export function rowShare(segment: SplitSegment | undefined): NonNullable<RowShar
   return segment
     ? { swatchClass: RAMP_BG[segment.ramp], fraction: segment.fraction, percentLabel: percentLabel(segment.percent, segment.amountMinor) }
     : { swatchClass: "", fraction: 0, percentLabel: "0%" };
+}
+
+/** The categories folded away under the first ones: their combined amount, exact share and whole percent. */
+export type FoldedRest = { segments: SplitSegment[]; amountMinor: number; fraction: number; percent: number };
+
+/**
+ * The /reports month view's category list: with `limit + 1` categories or fewer, all of them (folding a single row
+ * away saves nothing); with more, the first `limit` and the rest folded into one row whose percent is the sum of their
+ * whole percents (so the shown percents still add up to 100) and whose amount is their sum.
+ */
+export function foldSegments(
+  segments: readonly SplitSegment[],
+  limit = 8,
+): { shown: SplitSegment[]; rest: FoldedRest | null } {
+  if (segments.length <= limit + 1) return { shown: [...segments], rest: null };
+  const rest = segments.slice(limit);
+  return {
+    shown: segments.slice(0, limit),
+    rest: {
+      segments: rest,
+      amountMinor: rest.reduce((s, c) => s + c.amountMinor, 0),
+      fraction: rest.reduce((s, c) => s + c.fraction, 0),
+      percent: rest.reduce((s, c) => s + c.percent, 0),
+    },
+  };
 }
