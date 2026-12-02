@@ -47,22 +47,120 @@ describe("release script", () => {
 });
 
 describe("Compose files", () => {
-  const backupService = (file: string) => {
+  /** From the `backup` service to the top-level `volumes:`: both backup services and the comment between them. */
+  const backupServices = (file: string) => {
     const text = read(file);
-    const start = text.indexOf("\n  backup:\n");
+    const start = text.indexOf("\n  backup: &backup\n");
     const end = text.indexOf("\nvolumes:\n", start);
     expect(start).toBeGreaterThan(0);
     return text.slice(start, end);
   };
 
-  it("deploy/compose.yaml and docker-compose.yml define the same on-demand backup service", () => {
-    const deployed = backupService("deploy/compose.yaml");
-    expect(backupService("docker-compose.yml")).toBe(deployed);
-    expect(deployed).toContain('profiles: ["backup"]');
-    expect(deployed).toContain("pg_dump -Fc");
-    expect(deployed).toContain("./backups:/backups");
-    expect(deployed).toContain("BACKUP_INTERVAL_HOURS: ${BACKUP_INTERVAL_HOURS:-}");
-    expect(deployed).toContain('restart: "no"'); // a one-shot `up` must not repeat; the loop is opt-in
+  it("deploy/compose.yaml and docker-compose.yml define the same two backup services", () => {
+    const deployed = backupServices("deploy/compose.yaml");
+    expect(backupServices("docker-compose.yml")).toBe(deployed);
+    const [onDemand, scheduled, ...rest] = deployed.split("\n  backup-scheduled:\n");
+    expect(rest).toHaveLength(0);
+
+    expect(onDemand).toContain('profiles: ["backup"]');
+    expect(onDemand).toContain("pg_dump -Fc");
+    expect(onDemand).toContain("${BACKUP_DIR:-./backups}:/backups");
+    expect(onDemand).toContain('restart: "no"');
+    // `backup` gets no interval, so `docker compose run --rm backup` is always one dump, whatever `.env` says.
+    expect(onDemand).not.toMatch(/^\s+BACKUP_INTERVAL_HOURS:/m);
+
+    expect(scheduled).toContain("<<: *backup");
+    expect(scheduled).toContain("<<: *backup-environment");
+    expect(scheduled).toContain('profiles: ["backup-scheduled"]');
+    expect(scheduled).toContain("restart: unless-stopped");
+    // Always an interval (an empty variable falls back to 24): without one the script would dump once and exit, and
+    // `unless-stopped` would start it again without end.
+    expect(scheduled).toContain("BACKUP_INTERVAL_HOURS: ${BACKUP_INTERVAL_HOURS:-24}");
+  });
+
+  /** The shell script both backup services run, as written in the Compose file (`$` still doubled). */
+  const backupScript = () => {
+    const service = backupServices("deploy/compose.yaml").split("\n  backup-scheduled:\n")[0];
+    const start = service.indexOf("    command:\n      - |\n");
+    expect(start).toBeGreaterThan(0);
+    return service.slice(start).split("\n").slice(2).join("\n");
+  };
+
+  it("the backup script doubles every $, so Compose leaves it to the shell, and parses as sh", () => {
+    const script = backupScript();
+    expect(script).not.toMatch(/(^|[^$])\$([^$]|$)/m);
+    if (process.platform === "win32") return;
+    const run = spawnSync("sh", ["-n"], { input: script.replaceAll("$$", "$"), encoding: "utf8" });
+    expect(run.stderr).toBe("");
+    expect(run.status).toBe(0);
+  });
+
+  it("the backup script never dumps or prunes a database without accounts", () => {
+    const script = backupScript();
+    expect(script).toContain("to_regclass('public.users')");
+    expect(script).toContain("select count(*) from public.users");
+    // The account check comes before the dump, and pruning only after a dump was written.
+    const body = script.slice(script.indexOf("backup_once() {"));
+    expect(body.indexOf("account_count) || return 1")).toBeLessThan(body.indexOf("pg_dump -Fc"));
+    expect(body.indexOf("pg_dump -Fc")).toBeLessThan(body.indexOf("\n          prune || true"));
+  });
+
+  it("a written dump is a success even when pruning cannot remove old ones", () => {
+    const script = backupScript();
+    const body = script.slice(script.indexOf("backup_once() {"));
+    // backup_once ends with the prune: its status must not become the result.
+    expect(body).toMatch(/\n {10}prune \|\| true[^\n]*\n {10}return 0\n {8}\}/);
+    const prune = script.slice(script.indexOf("prune() {"), script.indexOf("backup_once() {"));
+    expect(prune).toContain('if err=$$(rm -f -- "$$old" 2>&1); then');
+    expect(prune).toContain("Warning: could not remove old backup");
+  });
+
+  it("a failed rename removes the unfinished file and forgets it", () => {
+    const script = backupScript();
+    expect(script).toMatch(
+      /if ! mv "\$\$partial" "\/backups\/\$\$name"; then\n {12}rm -f -- "\$\$partial"\n {12}partial=\n {12}return 1\n/,
+    );
+    expect(script).not.toContain("|| return 1\n          partial=");
+  });
+
+  it("the unfinished file is named per container and never matches the prune glob", () => {
+    const script = backupScript();
+    // `backup` and `backup-scheduled` share the folder: the hostname keeps two runs in one second apart.
+    expect(script).toContain('partial="/backups/$$name.$$(hostname).partial"');
+    expect(script).toContain('name="expenses-$$(date -u +%Y%m%d-%H%M%S).dump"');
+    // The prune glob ends in .dump; the stale cleanup matches the new and the old (.dump.partial) names.
+    expect(script).toContain("ls -1 /backups/expenses-*.dump |");
+    expect(script).toContain("-name 'expenses-*.partial' -mmin +60");
+  });
+
+  it("a stop during a dump ends pg_dump and removes its unfinished file", () => {
+    const script = backupScript();
+    expect(script).toContain("trap on_stop TERM INT");
+    // In the background, so that the trap runs at once instead of after pg_dump returns.
+    expect(script).toContain('pg_dump -Fc -f "$$partial" &');
+    expect(script).toContain('wait "$$dump_pid"');
+    expect(script).toMatch(/on_stop\(\) \{[\s\S]*kill "\$\$dump_pid"[\s\S]*rm -f -- "\$\$partial"[\s\S]*\n {8}\}/);
+    expect(script).toContain("-name 'expenses-*.partial'");
+  });
+
+  it("the scheduled loop retries a failed dump soon, skips a dump on restart, and never exits on bad settings", () => {
+    const script = backupScript();
+    expect(script).toMatch(/^ *retry_seconds=600 /m);
+    expect(script).toMatch(/^ *retry_limit=6 /m);
+    expect(script).toMatch(/^ *recheck_seconds=3600 /m);
+    expect(script).toContain('stat -c %Y "$$newest"');
+    // After the one-shot branch nothing may exit with an error: `restart: unless-stopped` would restart it forever.
+    const scheduled = script.slice(script.indexOf("\n        # Scheduled."));
+    expect(scheduled.length).toBeGreaterThan(100);
+    expect(scheduled).not.toMatch(/exit [1-9]/);
+    expect(scheduled).toContain("hours=24");
+    expect(scheduled).toContain("keep=0");
+  });
+
+  it("both files say BACKUP_DIR must be a path, not a bare name", () => {
+    for (const file of ["deploy/compose.yaml", "docker-compose.yml"]) {
+      expect(read(file)).toMatch(/BACKUP_DIR[^\n]*\n?[^\n]*must start with \/ or \.\//);
+    }
   });
 
   it("both Compose files pass TRUST_PROXY to the app, off by default", () => {
@@ -70,12 +168,28 @@ describe("Compose files", () => {
     expect(read("docker-compose.yml")).toContain('TRUST_PROXY: "false"');
   });
 
-  it("the backup service uses the same Postgres image as db", () => {
+  it("the backup services use the same Postgres image as db, and POSTGRES_VERSION can pin it", () => {
     for (const file of ["deploy/compose.yaml", "docker-compose.yml"]) {
+      // Two image lines: `db` and `backup`; `backup-scheduled` takes its image from `backup` through the anchor.
       const images = [...read(file).matchAll(/image: (postgres:\S+)/g)].map((m) => m[1]);
-      expect(images).toHaveLength(2);
-      expect(new Set(images).size).toBe(1);
+      expect(images).toEqual(["postgres:${POSTGRES_VERSION:-17-alpine}", "postgres:${POSTGRES_VERSION:-17-alpine}"]);
     }
+  });
+
+  it("the Postgres upgrade script moves the scheduled backup to the new image too", () => {
+    const script = read("deploy/pg-major-upgrade.sh");
+    expect(script).toContain("grep -qE '^  backup-scheduled:' \"$compose_file\"");
+    expect(script).toMatch(/scheduled_block="  backup-scheduled:\n    image: postgres:\$target-alpine"/);
+  });
+
+  it("the Postgres upgrade script recovers through an EXIT trap, armed before anything is stopped", () => {
+    const script = read("deploy/pg-major-upgrade.sh");
+    // Not an ERR trap: under `set -e` a failure inside a function (dc, psql_db) exits without running it.
+    expect(script).toContain("trap restart_old EXIT\narmed=1\n");
+    expect(script).not.toMatch(/trap [^\n]* ERR/);
+    expect(script.indexOf("armed=1\n")).toBeLessThan(script.indexOf("dc stop expenses-tracker"));
+    // Disarmed only after the final start succeeded.
+    expect(script).toMatch(/\nup_all\narmed=0\n/);
   });
 });
 
