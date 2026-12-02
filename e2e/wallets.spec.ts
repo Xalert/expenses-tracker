@@ -146,6 +146,59 @@ test.describe("wallet groups", () => {
     await expect(page.getByText(/^Archived groups/)).toHaveCount(0);
   });
 
+  test("create a group with two wallets ticked, then move a wallet into another group from its row @phone", async ({ signedIn: page, user }) => {
+    await seedWallet(user.id, { name: "Bank", currency: "EUR", initialBalanceMinor: 1_000 });
+    await seedWallet(user.id, { name: "Company card with a rather long name for a narrow screen", currency: "EUR", initialBalanceMinor: 2_000 });
+    await seedWallet(user.id, { name: "Shop till", currency: "USD", initialBalanceMinor: 0 });
+    await page.goto("/wallets");
+    await hydrated(page);
+    const groups = page.getByRole("region", { name: /^Groups · 1 group/ });
+
+    await groups.getByLabel("New group", { exact: true }).fill("Business");
+    await groups.getByText("Move wallets into it").click();
+    const choices = groups.getByRole("list", { name: "Wallets to move into the new group" });
+    await choices.getByRole("checkbox", { name: /^Company card/ }).check();
+    await choices.getByRole("checkbox", { name: /^Shop till/ }).check();
+    await expectNoHorizontalOverflow(page);
+    await groups.getByRole("button", { name: "Add", exact: true }).click();
+    const card = page.getByRole("region", { name: /^Groups · 2 groups/ });
+    await expect(card.getByText("Added the group “Business” with 2 wallets.", { exact: true })).toBeVisible();
+    await expect(card.getByRole("button", { name: /^Business 2 wallets/ })).toBeVisible();
+    const business = page.getByRole("region", { name: "Business", exact: true });
+    await expect(business.getByRole("link", { name: /^Company card/ })).toBeVisible();
+    await expect(business.getByRole("link", { name: /^Shop till/ })).toBeVisible();
+    await expect(business.getByRole("link", { name: /^Bank/ })).toHaveCount(0);
+
+    // Move Bank into Business from its row: only the wallets of other groups are offered.
+    await card.getByRole("button", { name: /^Business 2 wallets/ }).click();
+    const here = card.getByRole("list", { name: "Wallets to move to Business" });
+    await expect(here.getByRole("checkbox")).toHaveCount(1);
+    await here.getByRole("checkbox", { name: /^Bank/ }).check();
+    await expectNoHorizontalOverflow(page);
+    await card.getByRole("button", { name: "Move here" }).click();
+    await expect(card.getByText("Moved Bank to Business.", { exact: true })).toBeVisible();
+    await expect(card.getByRole("button", { name: /^Business 3 wallets/ })).toBeVisible();
+    await expect(business.getByRole("link", { name: /^Bank/ })).toBeVisible();
+    await expect(card.getByRole("button", { name: /^Business 3 wallets/ })).toBeFocused();
+  });
+
+  test.describe("without JavaScript", () => {
+    test.use({ javaScriptEnabled: false });
+
+    test("the new-group form posts with the ticked wallets", async ({ signedIn: page, user }) => {
+      await seedWallet(user.id, { name: "Bank", currency: "EUR", initialBalanceMinor: 1_000 });
+      await seedWallet(user.id, { name: "Till", currency: "EUR", initialBalanceMinor: 0 });
+      await page.goto("/wallets");
+      const groups = page.getByRole("region", { name: /^Groups/ });
+      await groups.getByLabel("New group", { exact: true }).fill("Shop");
+      await groups.getByText("Move wallets into it").click();
+      await groups.getByRole("checkbox", { name: /^Till/ }).check();
+      await groups.getByRole("button", { name: "Add", exact: true }).click();
+      await expect(page.getByRole("region", { name: "Shop", exact: true }).getByRole("link", { name: /^Till/ })).toBeVisible();
+      await expect(page.getByRole("region", { name: "Personal", exact: true }).getByRole("link", { name: /^Bank/ })).toBeVisible();
+    });
+  });
+
   test("with two groups the top bar switcher scopes the Overview", async ({ signedIn: page, user }) => {
     const work = await seedGroup(user.id, "Work");
     await seedWallet(user.id, { name: "Bank", currency: "EUR", initialBalanceMinor: 1_000 });

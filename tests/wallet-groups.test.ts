@@ -15,8 +15,11 @@ import {
   createWalletGroup,
   deleteWalletGroup,
   getDefaultGroupId,
+  MAX_MOVE_WALLETS,
+  archiveWalletGroup,
   getWalletGroup,
   listWalletGroups,
+  moveWalletsToGroup,
   renameWalletGroup,
   seedDefaultGroup,
 } from "@/server/wallet-groups";
@@ -356,5 +359,89 @@ describe("import and backup with groups", () => {
     const p = await previewImport(bob.id, JSON.stringify(backup));
     expect(p.ok).toBe(false);
     expect(p.problems[0].path).toBe("wallets[0].group");
+  });
+});
+
+describe("moveWalletsToGroup", () => {
+  async function wallets() {
+    const personal = await getDefaultGroupId(alice.id);
+    const business = (await createWalletGroup(alice.id, { name: "Business" })).id;
+    const make = async (name: string, groupId?: number) =>
+      (await createWallet(alice.id, { name, currency: "EUR", initialBalanceMinor: 0, groupId })).id;
+    return { personal, business, a: await make("A"), b: await make("B"), c: await make("C"), d: await make("D", business) };
+  }
+  const groupOf = async (id: number) => (await getWallet(alice.id, id))!.groupId;
+
+  it("moves several wallets and counts only the ones whose group changed", async () => {
+    const { business, a, b, d } = await wallets();
+    expect(await moveWalletsToGroup(alice.id, business, [a, b, d, a])).toEqual({ moved: 2, movedIds: expect.arrayContaining([a, b]) });
+    for (const id of [a, b, d]) expect(await groupOf(id)).toBe(business);
+    expect((await getWalletGroup(alice.id, business))!.walletCount).toBe(3);
+    expect((await moveWalletsToGroup(alice.id, business, [a, d])).moved).toBe(0);
+  });
+
+  it("is all or nothing: one missing or foreign wallet moves none (NOT_FOUND on walletIds)", async () => {
+    const { personal, business, a, b } = await wallets();
+    const theirs = (await createWallet(bob.id, { name: "Bob's", currency: "EUR", initialBalanceMinor: 0 })).id;
+    await expectServiceError(() => moveWalletsToGroup(alice.id, business, [a, b, theirs]), "NOT_FOUND", "walletIds");
+    await expectServiceError(() => moveWalletsToGroup(alice.id, business, [a, 999_999]), "NOT_FOUND", "walletIds");
+    await expectServiceError(() => moveWalletsToGroup(alice.id, business, [a, 2 ** 40]), "NOT_FOUND", "walletIds");
+    expect(await groupOf(a)).toBe(personal);
+    expect(await groupOf(b)).toBe(personal);
+    expect((await getWallet(bob.id, theirs))!.groupId).not.toBe(business);
+  });
+
+  it("treats another user's group like a missing one and refuses an archived group (on groupId)", async () => {
+    const { personal, business, a } = await wallets();
+    const bobsGroup = await getDefaultGroupId(bob.id);
+    await expectServiceError(() => moveWalletsToGroup(alice.id, bobsGroup, [a]), "NOT_FOUND", "groupId");
+    await expectServiceError(() => moveWalletsToGroup(alice.id, 999_999, [a]), "NOT_FOUND", "groupId");
+    await archiveWalletGroup(alice.id, business);
+    const err = await expectServiceError(() => moveWalletsToGroup(alice.id, business, [a]), "VALIDATION", "groupId");
+    expect(err.message).toMatch(/archived/);
+    expect(await groupOf(a)).toBe(personal);
+  });
+
+  it("moves archived wallets, and wallets out of an archived group", async () => {
+    const { personal, business, a, d } = await wallets();
+    await archiveWallet(alice.id, a);
+    expect((await moveWalletsToGroup(alice.id, business, [a])).moved).toBe(1);
+    expect(await getWallet(alice.id, a)).toMatchObject({ groupId: business, archivedAt: expect.any(Date) });
+    await archiveWalletGroup(alice.id, business);
+    expect((await moveWalletsToGroup(alice.id, personal, [a, d])).moved).toBe(2);
+    expect(await groupOf(d)).toBe(personal);
+  });
+
+  it("refuses an empty list, bad ids and more than the bound (VALIDATION on walletIds)", async () => {
+    const { business, a } = await wallets();
+    for (const bad of [[], [0], [-1], [1.5], ["1"], null, "1"] as unknown[]) {
+      const err = await expectServiceError(() => moveWalletsToGroup(alice.id, business, bad as number[]), "VALIDATION", "walletIds");
+      expect(err.message).toBe("Choose at least one wallet.");
+    }
+    const tooMany = Array.from({ length: MAX_MOVE_WALLETS + 1 }, (_, i) => i + 1);
+    const err = await expectServiceError(() => moveWalletsToGroup(alice.id, business, tooMany), "VALIDATION", "walletIds");
+    expect(err.message).toMatch(String(MAX_MOVE_WALLETS));
+    // Duplicates do not count towards the bound.
+    expect((await moveWalletsToGroup(alice.id, business, Array(MAX_MOVE_WALLETS + 5).fill(a))).moved).toBe(1);
+  });
+});
+
+describe("createWalletGroup with walletIds", () => {
+  it("creates the group with the wallets in it, in one go", async () => {
+    const home = (await createWallet(alice.id, { name: "Home", currency: "EUR", initialBalanceMinor: 0 })).id;
+    const shop = (await createWallet(alice.id, { name: "Shop", currency: "USD", initialBalanceMinor: 0 })).id;
+    const group = await createWalletGroup(alice.id, { name: "Business", walletIds: [home, shop, shop] });
+    expect(group.walletCount).toBe(2);
+    expect((await getWallet(alice.id, home))!.groupId).toBe(group.id);
+    expect((await getWallet(alice.id, shop))!.groupId).toBe(group.id);
+    expect((await createWalletGroup(alice.id, { name: "Empty", walletIds: [] })).walletCount).toBe(0);
+  });
+
+  it("a bad or foreign wallet id creates no group", async () => {
+    const home = (await createWallet(alice.id, { name: "Home", currency: "EUR", initialBalanceMinor: 0 })).id;
+    const theirs = (await createWallet(bob.id, { name: "Bob's", currency: "EUR", initialBalanceMinor: 0 })).id;
+    await expectServiceError(() => createWalletGroup(alice.id, { name: "Business", walletIds: [home, theirs] }), "NOT_FOUND", "walletIds");
+    await expectServiceError(() => createWalletGroup(alice.id, { name: "Business", walletIds: [0] }), "VALIDATION", "walletIds");
+    expect((await listWalletGroups(alice.id)).map((g) => g.name)).toEqual(["Personal"]);
   });
 });

@@ -428,6 +428,39 @@ describe("rendering", () => {
     expect(html).toContain("<legend");
   });
 
+  it("Move wallets: an opened group offers the wallets of other groups; the new-group form all of them, closed", () => {
+    const wallets = [
+      { id: 11, name: "Bank", currency: "EUR", groupId: 1, groupName: "Business", archived: false },
+      { id: 12, name: "Card", currency: "USD", groupId: 2, groupName: "Personal", archived: true },
+      { id: 13, name: "Cash", currency: "EUR", groupId: 3, groupName: "Old", archived: false },
+    ];
+    const groups = [
+      { id: 1, name: "Business", walletCount: 1 },
+      { id: 2, name: "Personal", walletCount: 1 },
+    ];
+    const ticks = (html: string) => [...html.matchAll(/name="walletIds" value="(\d+)"/g)].map((m) => Number(m[1]));
+    const closed = renderToStaticMarkup(<GroupsCard groups={groups} wallets={wallets} />);
+    expect(closed).not.toContain("Move wallets here");
+    // The new-group form: every wallet, in a closed disclosure.
+    expect(closed).toMatch(/<details class="[^"]*"><summary[^>]*>.*Move wallets into it<\/summary>/);
+    expect(ticks(closed)).toEqual([11, 12, 13]);
+    expect(closed).toContain("USD · Personal · archived");
+
+    const open = renderToStaticMarkup(<GroupsCard groups={groups} wallets={wallets} openGroupId={1} />);
+    expect(open).toContain("Move wallets here");
+    expect(open).toContain('aria-label="Wallets to move to Business"');
+    expect(open).toContain(">Move here<");
+    // The panel's list (before the new-group form) leaves Business's own wallet out.
+    const panel = open.slice(open.indexOf("Move wallets here"), open.indexOf("Move wallets into it"));
+    expect(ticks(panel)).toEqual([12, 13]);
+    expect(open).toContain("Move or delete them first to delete the group.");
+
+    // Every wallet already in the group: no section at all; no wallets: no disclosure either.
+    const all = renderToStaticMarkup(<GroupsCard groups={groups} wallets={wallets.slice(0, 1)} openGroupId={1} />);
+    expect(all).not.toContain("Move wallets here");
+    expect(renderToStaticMarkup(<GroupsCard groups={groups} />)).not.toContain("Move wallets into it");
+  });
+
   it("one group: no move buttons", () => {
     const html = renderToStaticMarkup(<GroupsCard groups={[{ id: 1, name: "Personal", walletCount: 0 }]} />);
     expect(html).not.toContain("Move Personal");

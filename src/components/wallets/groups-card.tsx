@@ -6,6 +6,7 @@ import {
   createGroupAction,
   deleteGroupAction,
   moveGroupAction,
+  moveWalletsToGroupAction,
   renameGroupAction,
 } from "@/app/(app)/wallets/actions";
 import { Button, FieldError, FormError, Input, Label, SubmitButton } from "@/components/ui";
@@ -20,6 +21,16 @@ export const MAX_GROUP_NAME = 40;
 
 export type GroupRowData = { id: number; name: string; walletCount: number; color?: string | null };
 
+/** A wallet the Groups card can move: every wallet of the account, archived ones and archived groups' included. */
+export type MovableWallet = {
+  id: number;
+  name: string;
+  currency: string;
+  groupId: number;
+  groupName: string;
+  archived: boolean;
+};
+
 const walletsLabel = (n: number) => (n === 1 ? "1 wallet" : `${n} wallets`);
 
 /**
@@ -27,9 +38,19 @@ const walletsLabel = (n: number) => (n === 1 ? "1 wallet" : `${n} wallets`);
  * and Move up / Move down buttons (plain forms, so they work without JavaScript). A row opens in place to rename it,
  * change its colour, archive it or delete it; the dashed "New group" form adds one at the end. Archived groups are not
  * here: the page lists them under "Archived groups". A group can only be archived or deleted while another unarchived
- * one exists, and deleted only while it is empty.
+ * one exists, and deleted only while it is empty. `wallets` (every wallet of the account, by group order then name)
+ * feed the "Move wallets here" list of an opened row and the "Move wallets into it" list of the new-group form.
  */
-export function GroupsCard({ groups }: { groups: GroupRowData[] }) {
+export function GroupsCard({
+  groups,
+  wallets = [],
+  openGroupId,
+}: {
+  groups: GroupRowData[];
+  wallets?: MovableWallet[];
+  /** The row to render opened (tests). */
+  openGroupId?: number;
+}) {
   const [status, setStatus] = useState("");
   const last = groups.length - 1;
   return (
@@ -49,7 +70,7 @@ export function GroupsCard({ groups }: { groups: GroupRowData[] }) {
           {status}
         </p>
       </div>
-      <ExpandableList>
+      <ExpandableList defaultOpenId={openGroupId === undefined ? null : String(openGroupId)}>
         <ul className="divide-y divide-surface-muted border-t border-surface-muted">
           {groups.map((g, i) => (
             <ExpandableRow
@@ -71,6 +92,7 @@ export function GroupsCard({ groups }: { groups: GroupRowData[] }) {
                   group={g}
                   canDelete={g.walletCount === 0 && groups.length > 1}
                   canArchive={groups.length > 1}
+                  movable={wallets.filter((w) => w.groupId !== g.id)}
                   onDone={setStatus}
                 />
               }
@@ -78,7 +100,7 @@ export function GroupsCard({ groups }: { groups: GroupRowData[] }) {
           ))}
         </ul>
       </ExpandableList>
-      <AddGroupForm onAdded={setStatus} />
+      <AddGroupForm wallets={wallets} onAdded={setStatus} />
     </section>
   );
 }
@@ -116,11 +138,14 @@ function GroupPanel({
   group,
   canDelete,
   canArchive,
+  movable,
   onDone,
 }: {
   group: GroupRowData;
   canDelete: boolean;
   canArchive: boolean;
+  /** The wallets not in this group (none: no "Move wallets here" section). */
+  movable: MovableWallet[];
   onDone: (message: string) => void;
 }) {
   const row = useExpandableRow();
@@ -134,6 +159,16 @@ function GroupPanel({
           onDone(m ?? "");
         }}
       />
+      {movable.length > 0 && (
+        <MoveWalletsForm
+          group={group}
+          wallets={movable}
+          onMoved={(m) => {
+            row.close();
+            onDone(m);
+          }}
+        />
+      )}
       <div className="mt-4 space-y-3 border-t border-border pt-3">
         {canArchive ? (
           <div className="space-y-1.5">
@@ -302,18 +337,129 @@ function DeleteForm({ group, onDeleted }: { group: GroupRowData; onDeleted: (mes
   );
 }
 
-function AddGroupForm({ onAdded }: { onAdded: (message: string) => void }) {
+/** The ticked ids a failed post echoed back (`values.walletIds`, comma-separated). */
+function echoedIds(state: FormState): Set<number> {
+  return new Set((state.ok ? "" : (state.values?.walletIds ?? "")).split(",").filter(Boolean).map(Number));
+}
+
+/**
+ * A list of wallet checkboxes (`name="walletIds"`), each labelled with the wallet's name and, muted, its currency,
+ * group and "archived" when it is. Shared by "Move wallets here" and the new-group form. Long names truncate.
+ */
+export function WalletChecklist({
+  wallets,
+  idPrefix,
+  checked,
+  error,
+  label,
+}: {
+  wallets: MovableWallet[];
+  idPrefix: string;
+  /** Ticked when rendered (a failed post's ticks, echoed back). */
+  checked: Set<number>;
+  error?: string;
+  /** The accessible name of the list (the visible heading or summary). */
+  label: string;
+}) {
+  return (
+    <div className="space-y-1.5">
+      <ul
+        aria-label={label}
+        aria-describedby={error ? `${idPrefix}-error` : undefined}
+        className="max-h-72 overflow-y-auto rounded-xl border border-border bg-surface"
+      >
+        {wallets.map((w) => (
+          <li key={w.id} className="border-b border-surface-muted last:border-b-0">
+            <label className="flex min-h-11 cursor-pointer items-center gap-3 px-3 py-2 text-sm sm:min-h-10">
+              <input
+                type="checkbox"
+                name="walletIds"
+                value={w.id}
+                defaultChecked={checked.has(w.id)}
+                className="size-5 shrink-0 cursor-pointer accent-[var(--accent)]"
+              />
+              <span className="min-w-0 truncate font-medium text-foreground">{w.name}</span>
+              <span className="ml-auto max-w-[55%] shrink-0 truncate text-[13px] text-muted-foreground">
+                {w.currency} · {w.groupName}
+                {w.archived && " · archived"}
+              </span>
+            </label>
+          </li>
+        ))}
+      </ul>
+      <FieldError id={idPrefix}>{error}</FieldError>
+    </div>
+  );
+}
+
+/**
+ * "Move wallets here" in an opened group row: tick wallets of other groups, then Move here. A success closes the row
+ * and is announced in the card's status line. (The row only opens with JavaScript, like the rename form.)
+ */
+function MoveWalletsForm({
+  group,
+  wallets,
+  onMoved,
+}: {
+  group: GroupRowData;
+  wallets: MovableWallet[];
+  onMoved: (message: string) => void;
+}) {
+  // Called from the action itself, not an effect: moving the last outside wallets in unmounts this form with the
+  // refreshed page, before an effect on the result could run.
   const [state, formAction] = useActionState(async (prev: FormState, formData: FormData) => {
-    const next = await createGroupAction(prev, formData);
-    onAdded(next.ok ? (next.message ?? "") : "");
+    const next = await moveWalletsToGroupAction(group.id, prev, formData);
+    if (next.ok) onMoved(next.message ?? "");
     return next;
   }, initialFormState);
+  const id = `move-wallets-${group.id}`;
+
+  return (
+    <form action={formAction} noValidate className="mt-4 space-y-3 border-t border-border pt-3">
+      <h3 id={`${id}-heading`} className="text-sm font-bold text-foreground">
+        Move wallets here
+      </h3>
+      <WalletChecklist
+        wallets={wallets}
+        idPrefix={id}
+        checked={echoedIds(state)}
+        error={state.fieldErrors?.walletIds ?? state.fieldErrors?.groupId}
+        label={`Wallets to move to ${group.name}`}
+      />
+      <SubmitButton variant="secondary" pendingLabel="Moving…">
+        Move here
+      </SubmitButton>
+      {state.message && !state.ok && (
+        <p role="alert" className="text-sm text-danger">
+          {state.message}
+        </p>
+      )}
+    </form>
+  );
+}
+
+/**
+ * The dashed "New group" form: a name, a colour and, in a closed "Move wallets into it" disclosure, wallets to put in
+ * the new group (only when the account has a wallet). The action is posted as it is, so the form also works before
+ * JavaScript has loaded; a success resets it, ticks included, and is announced in the card's status line.
+ */
+function AddGroupForm({ wallets, onAdded }: { wallets: MovableWallet[]; onAdded: (message: string) => void }) {
+  const [state, formAction] = useActionState(createGroupAction, initialFormState);
   const inputRef = useRef<HTMLInputElement>(null);
   const error = state.fieldErrors?.name;
+  const added = useRef(onAdded);
+  useEffect(() => {
+    added.current = onAdded;
+  });
 
   useEffect(() => {
+    if (state === initialFormState) return;
+    added.current(state.ok ? (state.message ?? "") : "");
     if (state.fieldErrors?.name) inputRef.current?.focus();
   }, [state]);
+
+  const ticked = echoedIds(state);
+  const walletsError = state.fieldErrors?.walletIds;
 
   return (
     <form action={formAction} noValidate className="space-y-3 border-t border-surface-muted px-4 py-3.5 sm:px-[18px]">
@@ -335,6 +481,39 @@ function AddGroupForm({ onAdded }: { onAdded: (message: string) => void }) {
         />
         <FieldError id="new-group">{error}</FieldError>
       </div>
+      {wallets.length > 0 && (
+        // Keyed on the result: a success closes it again; a failure with ticks or a wallets error keeps it open.
+        <details
+          key={state.ok ? `added-${state.message}` : "form"}
+          open={ticked.size > 0 || Boolean(walletsError) || undefined}
+          className="group/move"
+        >
+          <summary className="flex min-h-11 w-fit cursor-pointer list-none items-center gap-1.5 rounded-lg text-sm font-semibold text-foreground focus-visible:outline-2 focus-visible:outline-ring sm:min-h-9 [&::-webkit-details-marker]:hidden">
+            <svg
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth={2}
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+              className="size-4 text-muted-foreground transition-transform group-open/move:rotate-90"
+            >
+              <path d="m9 6 6 6-6 6" />
+            </svg>
+            Move wallets into it
+          </summary>
+          <div className="pt-2">
+            <WalletChecklist
+              wallets={wallets}
+              idPrefix="new-group-wallets"
+              checked={ticked}
+              error={walletsError}
+              label="Wallets to move into the new group"
+            />
+          </div>
+        </details>
+      )}
       {/* The colour of the new group, then Add: the button comes after both choices, on screen and in Tab order.
           After a success the form resets to None. */}
       <div className="flex flex-wrap items-end justify-between gap-x-4 gap-y-3">

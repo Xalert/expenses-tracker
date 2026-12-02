@@ -81,7 +81,8 @@ active wallet). Leave `date`, `category`, `note` and the `to_` columns empty.
 - A wallet without a wallet row starts at a balance of 0, active. The preview says when that happens.
 - The `group` cell on any other row names the group of that row's `wallet` (the sending wallet for a transfer). A
   group that does not exist yet is created. Without a `group`, new wallets go into the group selected in the top bar
-  (or your default group).
+  (or your default group). To sort them afterwards, open a group under Groups on the Wallets page and move several
+  wallets into it at once.
 - A wallet has one group: giving the same wallet two different groups, or two wallet rows, is a problem.
 - A wallet created archived still gets its history from the file (it is a restore), but nothing new can be imported
   into a wallet that is **already archived** in your account, or that is in an **archived group**: unarchive it (or

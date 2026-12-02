@@ -657,6 +657,10 @@ Decided 2026-11-09 with the owner (the design is SPEC "Wallet groups"; steps 1, 
 | *(2026-11-18)* The backup gains an optional top-level `groups: [{ name, color, archived }]` in display order; an import creates every listed group the account lacks (empty ones too), after the account's own groups, and never changes an existing group | Round-trips order, colour and archived state without a version bump; old files still import; "import adds, never changes" | built |
 | *(2026-11-18)* An archived group can be renamed and recoloured without unarchiving it: an Edit toggle in its row of the "Archived groups" section opens the Groups card's form (the service always allowed it) | Unarchiving just to rename showed it in the switcher meanwhile; one form for both lists | planner |
 | *(2026-11-18)* The entry services refuse new entries (and moving an entry) onto a wallet whose group is archived, exactly as onto an archived wallet; an entry already on it keeps it when edited | Before, only the pickers hid such wallets; the rule now holds for every caller | planner |
+| *(2026-12-01)* Several wallets are moved into a group from the Groups card of the Wallets page: "Move wallets here" in an opened group's row, and "Move wallets into it" in the "New group" form, rather than by exporting and re-importing groups in more formats | After an import every new wallet lands in one group, and moving them one Edit dialog at a time was slow; the app's CSV and backup already carry the group, so the gap was in the interface | owner (ask), planner |
+| *(2026-12-01)* Moving several wallets is all or nothing: one id that is not the user's wallet moves none; wallets already in the group are left alone and not counted in the message ("Those wallets are already in X." when none changed) | The message then says what actually changed; a stale page with a deleted wallet should not half-apply | owner (ask), planner |
+| *(2026-12-01)* Archived wallets can be moved, and so can wallets of an archived group; nothing goes into an archived group | The same as moving one wallet through the edit form; tidying old wallets into a group is a reason to move them | owner (ask), planner |
+| *(2026-12-01)* At most 200 wallets per move (after removing duplicates) | Far above any real account, and it keeps one request bounded | owner (ask), planner |
 
 ### Reports
 
@@ -946,6 +950,15 @@ for now, so none of this is queued)
   when it does).
 
 ### Not verified
+
+- **Moving several wallets into a group (2026-12-01).** Checked: service tests (`tests/wallet-groups.test.ts`: several
+  moved, only changed rows counted, all or nothing on a missing or foreign wallet, foreign and archived target group,
+  archived wallet, out of an archived group, empty / bad / duplicate / over-limit ids, `createWalletGroup` with
+  `walletIds` and that a bad id creates no group), the actions (`tests/wallet-actions.test.ts`), a render test of the
+  checklists (`tests/wallet-group-order.test.tsx`) and `e2e/wallets.spec.ts` (create a group with two wallets ticked,
+  move one into it from its row, and the new-group form without JavaScript). Not checked: a screen reader on the
+  checklists and the status line; an account with many wallets (the list scrolls inside a fixed height); "Move wallets
+  here" without JavaScript (a group's row only opens with it).
 
 - **Filters and bulk edit (2026-11-25).** Checked: service tests on PGlite (`tests/transaction-filters.test.ts`,
   `tests/bulk.test.ts`: each filter alone and combined, EUR / JPY / KWD, the search over category and tag names, day

@@ -433,7 +433,7 @@ behaves exactly like a missing row: getters resolve `null`, mutations reject wit
 `ServiceError.field` values used: `name`, `currency`, `initialBalance`, `walletId`, `groupId`, `kind`, `categoryId`, `amount`,
 `receivedAmount`, `fromWalletId`, `toWalletId`, `date`, `note`, `from`, `to`, `month`, `year`, `username`, `email`,
 `firstName`, `lastName`, `password`, `currentPassword`, `newPassword`, `confirmUsername`, `moveToCategoryId`,
-`actualBalance`, `color`, `today`, `balanceOn`, `frequency`, `interval`, `endDate`, `nextDate` (the last four:
+`actualBalance`, `color`, `walletIds` (moving several wallets into a group), `today`, `balanceOn`, `frequency`, `interval`, `endDate`, `nextDate` (the last four:
 repeating entries), `tags` (an entry's tag list), `tagId` (the tag filter), `min` / `max` (the /transactions amount
 range), `ids`, `tagName` (bulk edit, below).
 Name your form inputs the same so `serviceErrorState` lands errors on the right field.
@@ -1283,7 +1283,8 @@ at a time it has a currency switch (`?currency=XXX`, see `pickDefaultCurrency`).
       transactions" + "Clear filters". The chip row shows whenever the user has any transaction.
 - **/wallets** — header with "+ New wallet" (opens the dialog). With a wallet group selected only its wallets show;
   with All and two or more groups the cards sit under one heading per group (by position, with the group's colour
-  dot), and a "Groups" card (order, rename / colour, archive, delete, "New group") plus, with All, a closed "Archived
+  dot), and a "Groups" card (order, rename / colour, moving several wallets in, archive, delete, "New group", which
+  can take wallets too) plus, with All, a closed "Archived
   groups" section close the page. Active wallets grouped by currency: a group heading
   (code, currency name, group total) over a grid of cards — name, entry count, balance today, this month's change
   (coloured), "€… projected after later entries" when future-dated entries change it, and a small line of the
@@ -2449,6 +2450,9 @@ Purpose: keep personal and business money apart in one account and look at each 
   - the Wallets page lists archived groups (with All) in a closed "Archived groups" section, each with its wallets,
     Edit (rename / recolour without unarchiving), Unarchive and, when empty, Delete.
 - A wallet's group can be changed at any time (wallet edit form); it moves the wallet with all its history.
+  Several wallets can be moved at once into one group from the Groups card of the Wallets page, also into a group
+  that is being created (`moveWalletsToGroup`, `createWalletGroup` with `walletIds`). Archived wallets can be moved,
+  and so can wallets of an archived group, but nothing can be moved into an archived group.
   Nothing else about a transaction depends on the group.
 - **Categories stay shared** by all groups. **Transfers between groups are allowed** (a business wallet paying a
   personal one) and are ordinary transfers.
@@ -2502,8 +2506,16 @@ group per user was removed with the SQLite migrations; there is no upgrade path 
 `src/server/wallet-groups.ts`: `WalletGroupView = { id; name; position; color: GroupColor | null; archivedAt: Date |
 null; walletCount; createdAt }`; `listWalletGroups(userId): WalletGroupView[]` (all groups, archived included, by
 position, then id); `getWalletGroup(userId, groupId): WalletGroupView | null` (archived included);
-`getDefaultGroupId(userId, tx?): number` (oldest unarchived); `createWalletGroup(userId, { name, color? })` (last in
-the order); `renameWalletGroup(userId, groupId, { name, color? })` (`color` omitted = unchanged, `null` / `""` =
+`getDefaultGroupId(userId, tx?): number` (oldest unarchived); `createWalletGroup(userId, { name, color?, walletIds? })`
+(last in the order; `walletIds` given and not empty: those wallets are moved into the new group in the same
+transaction with the rules of `moveWalletsToGroup`, and a bad id creates no group; the returned `walletCount` is then
+the number moved); `moveWalletsToGroup(userId, groupId, walletIds): { moved; movedIds }` (all or nothing, in one
+transaction that locks the user's groups first; `groupId` through `getOpenGroupRow`, so NOT_FOUND for a missing or
+foreign group and VALIDATION for an archived one, both on `groupId`; `walletIds` must be an array of positive
+integers, 1 to `MAX_MOVE_WALLETS` = 200 after removing duplicates, else VALIDATION on `walletIds` ("Choose at least
+one wallet." / "Choose at most 200 wallets at a time."); any id that is not one of the user's wallets is NOT_FOUND on
+`walletIds` and nothing moves; archived wallets and wallets of an archived group may be moved; wallets already in the
+group are left alone and not counted: `moved` is the number whose group changed, `movedIds` their ids); `renameWalletGroup(userId, groupId, { name, color? })` (`color` omitted = unchanged, `null` / `""` =
 none); `moveWalletGroup(userId, groupId, "up" | "down")` (swap with the neighbour of the same archived state; a no-op
 at the ends; tied positions from old rows are renumbered 1..n first); `archiveWalletGroup(userId, groupId)` /
 `unarchiveWalletGroup(userId, groupId)` (idempotent; archive is CONFLICT for the last unarchived group);
@@ -2511,7 +2523,7 @@ at the ends; tied positions from old rows are renumbered 1..n first); `archiveWa
 `getOwnedGroupRow(userId, groupId, tx?, field = "groupId")`, `getOpenGroupRow(userId, groupId, tx?, keepGroupId?)`
 (also VALIDATION for an archived group other than `keepGroupId`), `nextGroupPosition(tx, userId)` and the SQL
 fragment `walletInOpenGroupSql`. The mutations that check other groups (create, rename, move, archive, delete) lock
-the user's group rows (`select … for update`) first. Errors use the fields `name`, `color`, `direction` and `groupId`.
+the user's group rows (`select … for update`) first. Errors use the fields `name`, `color`, `direction`, `groupId` and `walletIds`.
 
 Changes to existing services (all `groupId` options are optional; omitted = all groups; a group of another user
 behaves like an empty group — no rows, never an error, except in mutations, which throw NOT_FOUND on `groupId`):
@@ -2595,9 +2607,25 @@ As built (step 2, interface):
   without JavaScript; disabled at the ends). The panel renames in place and picks the colour (`ColorChoice`: radios
   named `color`, "None" plus the palette), offers "Archive <name>" (a `confirm()`) unless it is the last unarchived
   group, and "Delete <name>" (a `confirm()`) only for an empty group that is not the last unarchived one, otherwise
-  it says why not. The "New group" form has the same colour radios: name, then Colour, then Add (on screen and in Tab order). Actions: `createGroupAction(prev, formData)`, `renameGroupAction(groupId, prev, formData)`,
-  `deleteGroupAction(groupId)`, all `revalidatePath("/", "layout")`, success messages "Added the group “X”." /
-  "Renamed to “X”." / "Deleted the group “X”.". No new route, so no new `@modal` page.
+  it says why not. Between the rename form and the archive / delete block, an opened row has a "Move wallets here"
+  form when some wallet is in another group: a checklist (`WalletChecklist`, checkboxes named `walletIds`) of the
+  wallets not in this group, each with its name and, muted, its currency, group and "archived" when it is (by group
+  order, then name; long names truncate), and a "Move here" button (`moveWalletsToGroupAction(groupId, prev,
+  formData)`); a success closes the row and is announced in the card's status line, an error shows under the list.
+  The "New group" form has the same colour radios: name, then a closed `<details>` "Move wallets into it" with the
+  same checklist over every wallet (only when the account has a wallet), then Colour, then Add (on screen and in Tab
+  order); a success resets the form, ticks included. The new-group form posts its Server Action as it is
+  (`useActionState(createGroupAction)`, the status line set from an effect), so it also works without JavaScript.
+  The move form calls its action from a client wrapper, like rename (moving the last outside wallets in unmounts the
+  form with the refreshed page, before an effect could run); a group's row only opens with JavaScript anyway.
+  The page passes the card every wallet of the account (`listWallets` with `includeArchived`, no `groupId`, whatever
+  the top bar selects) as `{ id, name, currency, groupId, groupName, archived }`. Actions: `createGroupAction(prev,
+  formData)`, `renameGroupAction(groupId, prev, formData)`, `deleteGroupAction(groupId)`, `moveWalletsToGroupAction`,
+  all `revalidatePath("/", "layout")`, success messages "Added the group “X”." (with wallets: "Added the group “X”
+  with 2 wallets." / "with 1 wallet.") / "Renamed to “X”." / "Deleted the group “X”." / "Moved Bank to X." / "Moved 4
+  wallets to X." / "Those wallets are already in X.". The ticked ids are parsed with zod (`walletIdsField`; a value
+  that is not an id is "Choose at least one wallet." on `walletIds`) and echoed back in `values.walletIds`
+  (comma-separated) after an error. No new route, so no new `@modal` page.
 - Import: `previewImportAction` / `runImportAction` set `opts.groupId` from the scope. `ImportPanel` takes `groupCount`
   and `targetGroup` (the selected group, else the oldest) and, from two groups, says where created wallets go.
   `PreviewCard` takes `groupCount`: a created wallet is shown "Till · EUR in Business" from two groups or when a group
@@ -2630,8 +2658,9 @@ As built (order, colour, archive):
   group, no field (the service default applies on create; edit leaves it unchanged).
 - **Wallets page**: a "Groups" card below the wallet cards, always shown (this is where the second group is made):
   each unarchived group with its colour dot, wallet count and Move up / Move down, inline rename / colour, archive
-  and delete in the style of the Categories rows (archive and delete only offered when allowed), and a "New group"
-  input with colour radios. With All, below it a closed `<details>` "Archived groups · N" (`ArchivedGroups`, server):
+  and delete in the style of the Categories rows (archive and delete only offered when allowed), "Move wallets here"
+  (tick wallets of other groups and move them in at once), and a "New group" input with colour radios and an
+  optional "Move wallets into it" list. With All, below it a closed `<details>` "Archived groups · N" (`ArchivedGroups`, server):
   each archived group by position with its dot, wallet count, Move up / down among the archived groups, Edit
   (`ArchivedGroupEditor` from `groups-card.tsx`, client: a toggle that mounts the Groups card's rename / colour form on
   a line of its own; focus into the name on open and back to the toggle on Cancel / Save, a save announced next to

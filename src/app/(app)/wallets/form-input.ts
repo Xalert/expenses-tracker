@@ -161,3 +161,22 @@ export function groupColorField(formData: FormData): string | undefined {
   const v = formData.get("color");
   return typeof v === "string" ? v : undefined;
 }
+
+const walletIdsSchema = z.array(z.string().trim().regex(/^[1-9]\d{0,14}$/).transform(Number));
+
+/**
+ * The ticked `walletIds` checkboxes of the Groups card (every value posted under that name): the ids as numbers, or
+ * null when one is not an id. An empty list is passed on (the service says to choose at least one).
+ */
+export function walletIdsField(formData: FormData): number[] | null {
+  const parsed = walletIdsSchema.safeParse(formData.getAll("walletIds"));
+  return parsed.success ? parsed.data : null;
+}
+
+/** The form's `values` with every ticked wallet id (comma-separated), so a failed post can tick them again. */
+export function withWalletIds(values: Record<string, string>, formData: FormData): Record<string, string> {
+  const ids = formData.getAll("walletIds").filter((v): v is string => typeof v === "string");
+  const rest = { ...values };
+  delete rest.walletIds;
+  return ids.length > 0 ? { ...rest, walletIds: ids.join(",") } : rest;
+}

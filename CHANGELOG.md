@@ -6,6 +6,8 @@ the last tag are used instead) and starts a new one. See [`docs/DEVELOPMENT.md`]
 
 ## Unreleased
 
+- Several wallets can be moved into a group at once: open a group under Groups on the Wallets page and tick the
+  wallets to "Move here", or tick them under "Move wallets into it" while adding a new group.
 - The Statement Importer page reads ING Romania and ING Business CSV, Wise CSV and PDF and Revolut statement PDFs
   without Claude, has an "Only from" date, remembers a merchant separately for money going out and coming in, and no longer
   holds the download back when Claude is unsure: it pre-selects a flagged "best guess" instead.
