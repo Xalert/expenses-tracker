@@ -1,8 +1,9 @@
-// Pure helpers for /reports (the year view): the year in the URL, its links, the comparison wording and the compact
-// amounts of the category table. No React, no DB, so they are unit-tested directly.
+// Pure helpers for /reports (the year view and the month view): the period in the URL, its links, the comparison
+// wording and the compact amounts of the category table. No React, no DB, so they are unit-tested directly (and the
+// period dropdown, a client component, builds its links with them).
 
 import { MONTH_LABELS } from "./calendar";
-import { addMonths, formatDate } from "./dates";
+import { addMonths, formatDate, formatMonth, isValidMonth } from "./dates";
 import { currencyDecimals, formatMoney } from "./money";
 import type { OverviewView } from "./overview";
 
@@ -18,6 +19,22 @@ export function isValidYear(value: unknown): value is string {
 export function resolveReportYear(requested: unknown, maxYear: string): string {
   if (!isValidYear(requested)) return maxYear;
   return requested > maxYear ? maxYear : requested;
+}
+
+/** What /reports shows: one year (the default) or one month. */
+export type ReportPeriod = { kind: "year"; year: string } | { kind: "month"; month: string };
+
+/**
+ * The period of /reports from its query: a valid `?month=YYYY-MM` is the month view (a month after the current one,
+ * from the user's `today`, is clamped to the current month) and wins over `?year=`; otherwise the year view of
+ * `resolveReportYear(year)`.
+ */
+export function resolveReportPeriod(params: { month?: unknown; year?: unknown }, today: string): ReportPeriod {
+  const maxMonth = today.slice(0, 7);
+  if (isValidMonth(params.month)) {
+    return { kind: "month", month: params.month > maxMonth ? maxMonth : params.month };
+  }
+  return { kind: "year", year: resolveReportYear(params.year, today.slice(0, 4)) };
 }
 
 /** The twelve `YYYY-MM` months of a year. */
@@ -36,6 +53,41 @@ export function reportsHref(year: string, currency: string | null, maxYear: stri
   if (view === "only") params.set("view", "only");
   const qs = params.toString();
   return qs ? `/reports?${qs}` : "/reports";
+}
+
+/**
+ * `/reports?month=…&currency=…&view=only`, the month view: `month` is always present (without it the page is the year
+ * view), a null currency and the default view `all` are left out.
+ */
+export function reportsMonthHref(month: string, currency: string | null, view: OverviewView = "all"): string {
+  const params = new URLSearchParams({ month });
+  if (currency) params.set("currency", currency);
+  if (view === "only") params.set("view", "only");
+  return `/reports?${params.toString()}`;
+}
+
+/**
+ * The day the month's comparison runs to: `today` for the current month (the previous month then runs to the same
+ * day of the month, clamped to its last day: 31 Mar → 28 Feb), null for a past month (whole months are compared).
+ */
+export function monthComparisonThrough(month: string, today: string): { current: string; previous: string } | null {
+  if (month !== today.slice(0, 7)) return null;
+  return { current: today, previous: addMonths(today, -1) };
+}
+
+/** "1 – 2 Dec" for a day of the month; just "1 Dec" on the 1st. */
+export function monthPeriodLabel(through: string): string {
+  const end = formatDate(through).replace(/ \d{4}$/, "");
+  return Number(through.slice(8, 10)) === 1 ? end : `1 – ${end}`;
+}
+
+/**
+ * How the month view names the month it is compared with: "October", or "December 2025" when it is in another year
+ * than `month` (January against December).
+ */
+export function previousMonthLabel(previous: string, month: string): string {
+  const full = formatMonth(previous);
+  return previous.slice(0, 4) === month.slice(0, 4) ? full.replace(/ \d{4}$/, "") : full;
 }
 
 /**
@@ -64,19 +116,21 @@ export function percentChange(current: number, previous: number): number | null 
 }
 
 /**
- * The line under a year total: "vs €9,100.00 in 2025 · +12%" (net: "vs +€900.00 in 2025", no percentage, a change of
- * a net amount reads badly), "nothing in 2025" when the previous figure is 0. `current` is the figure compared
- * (through the same date for the current year); when it differs from the shown `total` (entries dated after today)
- * the line says so: "€8,800.00 by 25 Nov vs …".
+ * The line under a year or month total: "vs €9,100.00 in 2025 · +12%" (net: "vs +€900.00 in 2025", no percentage, a
+ * change of a net amount reads badly), "nothing in 2025" when the previous figure is 0. `previousLabel` names the
+ * previous period ("2025", "October"). `current` is the figure compared (through the same date for the current
+ * period); when it differs from the shown `total` (entries dated after today) the line says so:
+ * "€8,800.00 by 25 Nov vs …".
  */
 export function comparisonSub(opts: {
   measure: "income" | "expense" | "net";
   total: number;
   current: number;
   previous: number;
-  previousYear: string;
+  /** The previous period as the line names it: "2025" (year view), "October" (month view). */
+  previousLabel: string;
   currency: string;
-  /** The compared period's last day this year (the current year), else null. */
+  /** The compared period's last day (the current year or month), else null. */
   through: string | null;
   /** The previous period had no income and no expense at all (the net then reads "nothing in 2025" too). */
   previousEmpty?: boolean;
@@ -87,10 +141,10 @@ export function comparisonSub(opts: {
     opts.through && opts.current !== opts.total
       ? `${money(opts.current)} by ${formatDate(opts.through).replace(/ \d{4}$/, "")} `
       : "";
-  if (opts.previous === 0 && (opts.measure !== "net" || opts.previousEmpty)) return `${head}${head ? "· " : ""}nothing in ${opts.previousYear}`;
+  if (opts.previous === 0 && (opts.measure !== "net" || opts.previousEmpty)) return `${head}${head ? "· " : ""}nothing in ${opts.previousLabel}`;
   const pct = signed ? null : percentChange(opts.current, opts.previous);
   const pctText = pct === null ? "" : ` · ${pct > 0 ? "+" : pct < 0 ? "−" : "±"}${Math.abs(pct)}%`;
-  return `${head}vs ${money(opts.previous)} in ${opts.previousYear}${pctText}`;
+  return `${head}vs ${money(opts.previous)} in ${opts.previousLabel}${pctText}`;
 }
 
 /**

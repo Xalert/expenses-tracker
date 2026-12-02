@@ -16,8 +16,9 @@ export const pickerNavButton =
 
 /**
  * A year stepper (‹ 2026 ›) over a 3 × 4 grid of months. Used by the dashboard month switcher and the date
- * picker's month view. Keyboard: arrows move between months (wrapping into the neighbouring years), Home / End
- * jump to Jan / Dec, PageUp / PageDown change the year, Enter / Space select; only one month is in the Tab order.
+ * picker's month view (and, with `yearAction`, the /reports period dropdown). Keyboard: arrows move between months
+ * (wrapping into the neighbouring years), Home / End jump to Jan / Dec, PageUp / PageDown change the year, Enter /
+ * Space select; only one month is in the Tab order.
  */
 export function MonthGrid({
   value,
@@ -27,6 +28,7 @@ export function MonthGrid({
   maxMonth = MAX_MONTH,
   focusMonth,
   autoFocus = false,
+  yearAction,
   className,
 }: {
   /** The selected `YYYY-MM`, if any. */
@@ -44,6 +46,11 @@ export function MonthGrid({
   focusMonth?: string;
   /** Move focus into the grid on mount (when it opens in a popover). */
   autoFocus?: boolean;
+  /**
+   * A button for the whole year the grid shows, between the year stepper and the months (the /reports period
+   * dropdown's "Whole year"); a plain button in the Tab order, `aria-pressed` when `isPressed(year)`.
+   */
+  yearAction?: { label: string; isPressed(year: string): boolean; onSelect(year: string): void };
   className?: string;
 }) {
   const [focus, setFocus] = useState(() => clampTo(focusMonth ?? value ?? thisMonth, minMonth, maxMonth));
@@ -92,6 +99,9 @@ export function MonthGrid({
           <ChevronIcon dir="right" />
         </button>
       </div>
+      {yearAction && (
+        <YearActionButton yearAction={yearAction} year={String(year).padStart(4, "0")} />
+      )}
       <div
         role="group"
         aria-label={`Months of ${year}`}
@@ -138,5 +148,32 @@ export function MonthGrid({
         })}
       </div>
     </div>
+  );
+}
+
+function YearActionButton({
+  yearAction,
+  year,
+}: {
+  yearAction: NonNullable<Parameters<typeof MonthGrid>[0]["yearAction"]>;
+  year: string;
+}) {
+  const pressed = yearAction.isPressed(year);
+  return (
+    <button
+      type="button"
+      aria-pressed={pressed}
+      aria-label={`${yearAction.label}, ${year}`}
+      onClick={() => yearAction.onSelect(year)}
+      className={cn(
+        "mb-1 h-10 w-full rounded-lg text-sm font-medium transition-colors",
+        "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
+        pressed
+          ? "bg-accent text-accent-foreground hover:bg-accent-hover"
+          : "border border-border text-foreground hover:bg-surface-muted",
+      )}
+    >
+      {yearAction.label}
+    </button>
   );
 }

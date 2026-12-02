@@ -6,6 +6,9 @@ the last tag are used instead) and starts a new one. See [`docs/DEVELOPMENT.md`]
 
 ## Unreleased
 
+- Reports has a month view: pick a month from the new period dropdown (or a month of the year chart) to see where
+  the month's money went by category, how it compares with the previous month, the income by category and, with
+  several wallet groups, how much each group spent.
 - Several wallets can be moved into a group at once: open a group under Groups on the Wallets page and tick the
   wallets to "Move here", or tick them under "Move wallets into it" while adding a new group.
 - The Statement Importer page reads ING Romania and ING Business CSV, Wise CSV and PDF and Revolut statement PDFs

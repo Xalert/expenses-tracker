@@ -1,7 +1,8 @@
-// The /categories spending split (`lib/category-split.ts`): ramp colours by amount rank, shares, legend percents.
+// The spending split (`lib/category-split.ts`): ramp colours by amount rank, shares, legend percents, the fold.
 import { describe, expect, it } from "vitest";
 import {
   RAMP_BG,
+  foldSegments,
   percentLabel,
   rampFor,
   rowShare,
@@ -94,5 +95,29 @@ describe("percentLabel and rowShare", () => {
     expect(rowShare(first)).toEqual({ swatchClass: RAMP_BG[1], fraction: 0.75, percentLabel: "75%" });
     expect(rowShare(second)).toEqual({ swatchClass: "bg-chart-ramp-2", fraction: 0.25, percentLabel: "25%" });
     expect(rowShare(undefined)).toEqual({ swatchClass: "", fraction: 0, percentLabel: "0%" });
+  });
+});
+
+describe("foldSegments", () => {
+  const many = (n: number) => spendingSplit(Array.from({ length: n }, (_, i) => exp(`C${String(i).padStart(2, "0")}`, (n - i) * 1_000)));
+
+  it("shows every category up to nine (folding a single row away saves nothing)", () => {
+    expect(foldSegments([]).rest).toBeNull();
+    const nine = many(9);
+    const folded = foldSegments(nine.segments, 8);
+    expect(folded.rest).toBeNull();
+    expect(folded.shown).toEqual(nine.segments);
+  });
+
+  it("from ten on, the first eight and the rest folded: their count, combined amount, share and percent", () => {
+    const split = many(14); // 14 000, 13 000, … 1 000: total 105 000
+    const { shown, rest } = foldSegments(split.segments, 8);
+    expect(shown.map((s) => s.name)).toEqual(["C00", "C01", "C02", "C03", "C04", "C05", "C06", "C07"]);
+    expect(rest!.segments.map((s) => s.name)).toEqual(["C08", "C09", "C10", "C11", "C12", "C13"]);
+    expect(rest!.amountMinor).toBe(21_000);
+    expect(rest!.fraction).toBeCloseTo(0.2);
+    expect(rest!.percent).toBe(split.segments.slice(8).reduce((s, c) => s + c.percent, 0));
+    // The shown percents and the rest's still add up to 100.
+    expect(shown.reduce((s, c) => s + c.percent, 0) + rest!.percent).toBe(100);
   });
 });
