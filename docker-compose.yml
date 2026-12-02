@@ -3,8 +3,10 @@
 # Set POSTGRES_PASSWORD in a `.env` file next to this one (URL-safe characters only); the default is `expenses`.
 services:
   db:
-    # Pinned to a major version: moving to another major is a dump and restore (docs/SELF-HOSTING.md).
-    image: postgres:17-alpine
+    # Follows major 17 by default; POSTGRES_VERSION pins an exact release instead (e.g. 17.12-alpine). Stay on the
+    # same major and on -alpine: another major is a dump and restore (docs/SELF-HOSTING.md), and the non-alpine
+    # images sort text differently.
+    image: postgres:${POSTGRES_VERSION:-17-alpine}
     restart: unless-stopped
     environment:
       POSTGRES_USER: expenses
@@ -45,28 +47,28 @@ services:
       # Port the server listens on inside the container (keep the right side of `ports:` in sync).
       PORT: 3000
 
-  # Profile `backup`, so a plain `up` never starts it. `docker compose run --rm backup` writes
-  # ./backups/expenses-<UTC date-time>.dump (pg_dump custom format; restore: docs/SELF-HOSTING.md#restore) and keeps
-  # the newest BACKUP_KEEP of those files (default 10, 0 keeps all). Run it before every upgrade.
-  # Scheduled: set BACKUP_INTERVAL_HOURS (e.g. 24) and run `docker compose --profile backup up -d backup`; it then
-  # dumps, prunes and sleeps in a loop until stopped. The dumps are on the same disk: copy ./backups elsewhere too.
-  backup:
+  # Backups: pg_dump custom-format files named expenses-<UTC date-time>.dump, written to ./backups next to this file
+  # (BACKUP_DIR puts them somewhere else, such as another disk); the newest BACKUP_KEEP are kept (default 10, 0 keeps
+  # all). Restore: docs/SELF-HOSTING.md#restore.
+  #
+  # `backup` takes one dump and exits: `docker compose run --rm backup`. Run it before every upgrade. It has its own
+  # profile, so a plain `up` never starts it.
+  backup: &backup
     # Same image as `db`: pg_dump has to be at least the server's major version.
-    image: postgres:17-alpine
+    image: postgres:${POSTGRES_VERSION:-17-alpine}
     profiles: ["backup"]
     restart: "no"
     depends_on:
       db:
         condition: service_healthy
-    environment:
+    environment: &backup-environment
       PGHOST: db
       PGUSER: expenses
       PGDATABASE: expenses
       PGPASSWORD: ${POSTGRES_PASSWORD:-expenses}
       BACKUP_KEEP: ${BACKUP_KEEP:-10}
-      BACKUP_INTERVAL_HOURS: ${BACKUP_INTERVAL_HOURS:-}
     volumes:
-      - ./backups:/backups
+      - ${BACKUP_DIR:-./backups}:/backups
     entrypoint: ["/bin/sh", "-ec"]
     command:
       - |
@@ -89,12 +91,31 @@ services:
           exit 0
         fi
         trap 'exit 0' TERM INT
-        echo "Backing up every $$BACKUP_INTERVAL_HOURS h (BACKUP_INTERVAL_HOURS); stop with: docker compose --profile backup stop backup"
+        echo "Backing up every $$BACKUP_INTERVAL_HOURS h (BACKUP_INTERVAL_HOURS)."
         while true; do
+          # After a reboot Docker starts this container at the same time as the database: wait up to two minutes for it.
+          tries=0
+          until pg_isready -q || [ "$$tries" -ge 60 ]; do
+            tries=$$((tries + 1))
+            sleep 2 &
+            wait $$!
+          done
           backup || echo "Backup failed; trying again in $$BACKUP_INTERVAL_HOURS h." >&2
           sleep $$((BACKUP_INTERVAL_HOURS * 3600)) &
           wait $$!
         done
+
+  # `backup-scheduled` is the same service on a timer: one dump when it starts, then one every BACKUP_INTERVAL_HOURS
+  # (default 24). Turn it on with COMPOSE_PROFILES=backup-scheduled in `.env`: every `docker compose up -d` then starts
+  # it with the rest, and it comes back after a reboot. The dumps are only as safe as the disk they are on, so point
+  # BACKUP_DIR at another one or copy the folder elsewhere.
+  backup-scheduled:
+    <<: *backup
+    profiles: ["backup-scheduled"]
+    restart: unless-stopped
+    environment:
+      <<: *backup-environment
+      BACKUP_INTERVAL_HOURS: ${BACKUP_INTERVAL_HOURS:-24}
 
 volumes:
   pg-data:

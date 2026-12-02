@@ -2908,7 +2908,8 @@ Vercel or any hosted platform; remove any create-next-app Vercel boilerplate (RE
   runner uses the base image's `node` user (uid/gid 1000), copies `drizzle/` to `/app/drizzle` explicitly
   (`MIGRATIONS_DIR=/app/drizzle`), and the healthcheck is a `node -e` fetch (no curl/wget in the image).
 - `docker-compose.yml` (source build) and `deploy/compose.yaml` (prebuilt image): two services. `db` is
-  `postgres:17-alpine` (pinned major; `restart: unless-stopped`; named volume `pg-data` at
+  `postgres:${POSTGRES_VERSION:-17-alpine}` (follows major 17 unless the Compose variable names an exact release
+  such as `17.12-alpine`; `restart: unless-stopped`; named volume `pg-data` at
   `/var/lib/postgresql/data`; `POSTGRES_USER=expenses`, `POSTGRES_DB=expenses`, `POSTGRES_PASSWORD:
   ${POSTGRES_PASSWORD:-expenses}`; healthcheck `pg_isready -U expenses -d expenses`; **no host port published**,
   so the default password is reachable only from the Compose network). The app service has `depends_on: db:
@@ -2916,29 +2917,40 @@ Vercel or any hosted platform; remove any create-next-app Vercel boilerplate (RE
   (the password must be URL-safe or URL-encoded), the port mapping, the other env vars above with their defaults and
   `restart: unless-stopped`. There is no `expenses-data` volume any more. `docker compose up -d` must be all a user
   needs, with no `.env` (default password).
-- **Backup service** (identical in both Compose files; `tests/ops.test.ts` keeps them in step): `backup`, image
-  `postgres:17-alpine` (always the same as `db`), `profiles: ["backup"]` so `up` never starts it, `depends_on: db`
-  healthy, `PGHOST=db` / `PGUSER` / `PGDATABASE` / `PGPASSWORD` from `POSTGRES_PASSWORD`, bind mount `./backups`.
-  `docker compose run --rm backup` writes `backups/expenses-<YYYYMMDD-HHMMSS UTC>.dump` (`pg_dump -Fc`, written as
-  `.partial` then renamed, mode 0600) and then deletes all but the newest `BACKUP_KEEP` (Compose variable, default
-  10; `0` keeps all; anything not a whole number is refused before dumping) files matching `expenses-*.dump`. Other
-  files in the folder (the upgrade script's `before-postgres-*.dump`) are never pruned. `backups/` is gitignored and
-  dockerignored. **Optional schedule:** `BACKUP_INTERVAL_HOURS` (Compose variable, unset by default; a whole number
-  1–999, anything else refused before dumping). Unset → one backup and exit, as above. Set → the service loops:
-  dump, prune, sleep that many hours; a failed dump logs "Backup failed; trying again in N h." and the loop goes on;
-  SIGTERM ends it at once (`exit 0`). Run continuously with `docker compose --profile backup up -d backup`.
-  `restart: "no"` stays (so a one-shot `up` never repeats), which means a reboot or Docker restart ends the loop
-  until that command is run again.
+- **Backup services** (identical in both Compose files; `tests/ops.test.ts` keeps them in step). Two services share
+  one definition through a YAML anchor (`backup: &backup`, `backup-scheduled: <<: *backup`): image
+  `postgres:${POSTGRES_VERSION:-17-alpine}` (always the same as `db`), `depends_on: db` healthy, `PGHOST=db` /
+  `PGUSER` / `PGDATABASE` / `PGPASSWORD` from `POSTGRES_PASSWORD`, bind mount `${BACKUP_DIR:-./backups}:/backups`,
+  and one `sh` script that the container's `BACKUP_INTERVAL_HOURS` switches between one dump and a loop.
+  - `backup`: `profiles: ["backup"]` so `up` never starts it, `restart: "no"`, **no** `BACKUP_INTERVAL_HOURS` in its
+    environment, so it always takes one dump and exits. `docker compose run --rm backup` writes
+    `expenses-<YYYYMMDD-HHMMSS UTC>.dump` (`pg_dump -Fc`, written as `.partial` then renamed, mode 0600) and then
+    deletes all but the newest `BACKUP_KEEP` (Compose variable, default 10; `0` keeps all; anything not a whole
+    number is refused before dumping) files matching `expenses-*.dump`. Other files in the folder (the upgrade
+    script's `before-postgres-*.dump`) are never pruned. `backups/` is gitignored and dockerignored.
+  - `backup-scheduled`: `profiles: ["backup-scheduled"]`, `restart: unless-stopped`, `BACKUP_INTERVAL_HOURS:
+    ${BACKUP_INTERVAL_HOURS:-24}` (a whole number 1–999, anything else refused; an empty variable is 24, so this
+    service can never run the one-dump branch and be restarted without end). It loops: wait for `pg_isready` (up to
+    60 tries, 2 s apart, because after a reboot Docker starts it alongside the database), dump, prune, sleep the
+    interval; a failed dump logs "Backup failed; trying again in N h." and the loop goes on; SIGTERM ends it at
+    once (`exit 0`), also during the wait. Turned on with `COMPOSE_PROFILES=backup-scheduled` in `.env`, after
+    which every `docker compose up -d` starts it; turned off by removing the line and `docker compose rm -sf
+    backup-scheduled` (an `up` does not stop a container whose profile went away).
 - **Postgres major upgrade** (`deploy/pg-major-upgrade.sh [-C dir] [--yes] <new-major>`, bash): run where the Compose
   file is (`compose.yaml` or `docker-compose.yml`; refuses with `COMPOSE_FILE` set). Refuses when `db` is not
   running, the target is not newer than the server's major, the data is not on a named volume, the target volume
   `<project>_pg-data-<major>` already exists, or an override file exists that it did not write; asks for the word
-  `upgrade` unless `--yes`. Then: stops the app; dumps to `backups/before-postgres-<major>-<time>.dump`, checks it
+  `upgrade` unless `--yes`. Then: stops the app, and a running `backup-scheduled` container (found by its Compose
+  labels, so that it cannot dump a half-restored database); dumps to `backups/before-postgres-<major>-<time>.dump`
+  (always `./backups`, whatever `BACKUP_DIR` says), checks it
   with `pg_restore --list` and records the row count of every `public` table; writes the Compose override
   (`compose.override.yaml` / `docker-compose.override.yml`, first line `# Written by deploy/pg-major-upgrade.sh`)
-  with `db` and `backup` on `postgres:<major>-alpine`, `PGDATA=/var/lib/postgresql/data` (the 18+ images default
+  with `db`, `backup` and (when the Compose file defines it) `backup-scheduled` on `postgres:<major>-alpine`,
+  `PGDATA=/var/lib/postgresql/data` (the 18+ images default
   elsewhere) and `db` on the new volume `pg-data-<major>`; `docker compose up -d --wait db`; `pg_restore
-  --exit-on-error`; compares the row counts and the server major; `docker compose up -d`. Any failure after the app
+  --exit-on-error`; compares the row counts and the server major; `docker compose up -d` (with `--profile
+  backup-scheduled` when that container was running). The override's literal image wins over `POSTGRES_VERSION`,
+  and the script says so at the end when the variable is set. Any failure after the app
   stopped moves the override aside (`.failed-<time>`, restoring a previous one) and starts the old setup again. The
   old volume is never modified or removed; the script prints the `docker volume rm` to run later.
 - **Home-screen install.** `src/app/manifest.ts` is served at `/manifest.webmanifest` (a static route, built once)
@@ -2983,8 +2995,11 @@ Vercel or any hosted platform; remove any create-next-app Vercel boilerplate (RE
 - `deploy/compose.yaml`: the download-and-run file for the prebuilt image (no `build:`). Project `name:
   expenses-tracker` so its volume is the same as the source `docker-compose.yml` in a clone named
   `expenses-tracker`. Image `${EXPENSES_TRACKER_IMAGE:-ghcr.io/xalert/expenses-tracker}:${EXPENSES_TRACKER_VERSION:-latest}`,
-  host port `EXPENSES_TRACKER_PORT` (3000), and `COOKIE_SECURE` / `ALLOW_REGISTRATION` / `EXCHANGE_RATES` taken
-  from the environment or a `.env` file with the app's defaults.
+  host port `EXPENSES_TRACKER_PORT` (3000; the value goes in front of `:3000`, so `127.0.0.1:3000` binds loopback
+  only), and `COOKIE_SECURE` / `TRUST_PROXY` / `ALLOW_REGISTRATION` / `EXCHANGE_RATES` taken
+  from the environment or a `.env` file with the app's defaults. A deployment where nothing moves by itself is this
+  file from a release tag plus a `.env` naming `EXPENSES_TRACKER_VERSION` and `POSTGRES_VERSION` exactly
+  (`docs/SELF-HOSTING.md` → "Pinning every version").
 - The README has the three-line prebuilt-image quick start; the build-from-source alternative and the
   env var tables are in `docs/SELF-HOSTING.md` → Settings. `docs/SELF-HOSTING.md` also documents running behind a
   reverse proxy (HTTPS, forwarded headers), where the data lives, backup/restore with `pg_dump` / `pg_restore`,

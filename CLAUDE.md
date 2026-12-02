@@ -140,8 +140,10 @@ service (volume `pg-data`, port not published, `POSTGRES_PASSWORD` default `expe
 runtime configuration is environment variables (`.env.example`). The image is pure JavaScript, multi-arch.
 `.github/workflows/docker-image.yml` tests and publishes the multi-arch image to `ghcr.io` (`latest` from `main`,
 versions from `vX.Y.Z` tags); `deploy/compose.yaml` runs that image without a clone, `docker-compose.yml` builds
-from source. Keep the two Compose files' environment blocks — and their identical `backup` service (profile
-`backup`, `pg_dump` into `./backups`; a test compares them) — in step. `deploy/pg-major-upgrade.sh` moves the
+from source. Keep the two Compose files' environment blocks — and their identical backup services (`backup`, one
+`pg_dump` into `./backups` per `run`; `backup-scheduled`, the same definition through a YAML anchor on a daily loop
+with `restart: unless-stopped`, turned on by `COMPOSE_PROFILES`; a test compares them) — in step. Both read
+`POSTGRES_VERSION` (the Postgres tag, default `17-alpine`) and `BACKUP_DIR`. `deploy/pg-major-upgrade.sh` moves the
 database to a new Postgres major on a new volume. Operator scripts are copied into `.next/standalone/scripts` in
 the Dockerfile's build stage and may import only what the standalone output ships (e.g. `pg`).
 

@@ -9,15 +9,15 @@ everything else: running without Compose, HTTPS behind a reverse proxy, closing 
 data lives, backup and restore, upgrading, and running without Docker.
 
 - [Settings](#settings)
-- [Prebuilt image](#prebuilt-image) (tags, pinning a version, publishing it from a fork)
+- [Prebuilt image](#prebuilt-image) (tags, [pinning every version](#pinning-every-version), publishing it from a fork)
 - [Plain `docker run`](#plain-docker-run)
-- [Health check and container user](#health-check-and-container-user)
-- [Behind a reverse proxy (HTTPS)](#behind-a-reverse-proxy-https)
+- [Health check and container user](#health-check-and-container-user) (and checking it from a monitor)
+- [Behind a reverse proxy (HTTPS)](#behind-a-reverse-proxy-https) (nginx, Nginx Proxy Manager)
 - [Closing registration](#closing-registration)
 - [Accounts: forgotten passwords, sign-in limits](#accounts-forgotten-passwords-sign-in-limits)
 - [Where the data lives](#where-the-data-lives)
 - [Bind mount instead of a named volume](#bind-mount-instead-of-a-named-volume)
-- [Backup](#backup) ([scheduled](#scheduled-backups)) · [Restore](#restore)
+- [Backup](#backup) ([scheduled](#scheduled-backups)) · [Restore](#restore) ([moving to another machine](#moving-to-another-machine))
 - [Upgrading](#upgrading) (rolling back, [PostgreSQL itself](#upgrading-postgresql-itself), [moving from SQLite](#moving-from-sqlite-older-versions))
 - [Verifying the image](#verifying-the-image) (signature, SBOM, provenance)
 - [Running without Docker (standalone build)](#running-without-docker-standalone-build)
@@ -51,11 +51,14 @@ Both Compose files also read these (they configure Compose, not the app; the `EX
 | variable | default | meaning |
 |---|---|---|
 | `EXPENSES_TRACKER_VERSION` | `latest` | image tag; pin a release (`1.2.3`, or `1.2` for its fixes) or `sha-<commit>` |
-| `EXPENSES_TRACKER_PORT` | `3000` | host port |
+| `EXPENSES_TRACKER_PORT` | `3000` | host port; `127.0.0.1:3000` publishes it to the machine itself only (a reverse proxy on the same host) |
 | `EXPENSES_TRACKER_IMAGE` | `ghcr.io/xalert/expenses-tracker` | image repository, for a fork or a mirror |
-| `BACKUP_KEEP` | `10` | how many `backups/expenses-*.dump` files the [backup service](#backup) keeps (the newest); `0` keeps all |
-| `BACKUP_INTERVAL_HOURS` | — | set (1–999) to make the [backup service](#scheduled-backups) back up every that many hours when started with `up -d`; unset, it backs up once and exits |
+| `POSTGRES_VERSION` | `17-alpine` | PostgreSQL image tag of `db` and the backup services; an exact release (`17.12-alpine`) [pins it](#pinning-every-version). Stay on major 17 and on `-alpine` |
 | `POSTGRES_PASSWORD` | `expenses` | password of the `db` service's `expenses` user, also put into `DATABASE_URL`; use URL-safe characters (or URL-encode). Set it in `.env` before the first start; the port is not published, which is why the default is tolerable |
+| `BACKUP_KEEP` | `10` | how many `expenses-*.dump` files the [backup services](#backup) keep (the newest); `0` keeps all |
+| `BACKUP_DIR` | `./backups` | folder on the host that the backup services write to; an absolute path puts the dumps on another disk |
+| `BACKUP_INTERVAL_HOURS` | `24` | hours (1–999) between the dumps of the [scheduled backup](#scheduled-backups) |
+| `COMPOSE_PROFILES` | — | Compose's own variable; `backup-scheduled` turns the [scheduled backup](#scheduled-backups) on |
 
 ## Prebuilt image
 
@@ -77,6 +80,31 @@ Its variables are in [Settings](#settings).
 The file sets the Compose project name to `expenses-tracker`, the same as a clone of the repository, so both
 use the volume `expenses-tracker_pg-data`: switching between the prebuilt image and a source build keeps
 the data. (Running a second instance on the same machine needs `-p <other-name>`.)
+
+### Pinning every version
+
+By default the stack follows two moving tags: `latest` is the newest commit on `main`, and `17-alpine` the newest
+PostgreSQL 17.x. A `docker compose pull`, or the first start on another machine, brings in whatever is current. To
+have nothing change until you change it, name exact versions in `.env`:
+
+```
+EXPENSES_TRACKER_VERSION=1.2.3
+POSTGRES_VERSION=17.12-alpine
+```
+
+and take `compose.yaml` from that release instead of from `main`:
+
+```bash
+curl -fsSLO https://raw.githubusercontent.com/xalert/expenses-tracker/v1.2.3/deploy/compose.yaml
+```
+
+An upgrade is then a [backup](#backup), the new number in `.env` (with the new release's `compose.yaml`) and
+`docker compose up -d`. Compose pulls a tag the machine does not have yet by itself, so there is no `pull` step and
+nothing else moves. Between releases, `sha-<commit>` pins one commit of `main`.
+
+Keep `POSTGRES_VERSION` on the same major (a new one is a [dump and restore](#upgrading-postgresql-itself)) and on
+the `-alpine` variant: the Debian-based images sort text by different rules, which can leave an existing database's
+indexes on text columns wrong.
 
 **Publishing from a fork.** Push the repository to GitHub; the workflow publishes `ghcr.io/<owner>/<repo>`
 (lowercased) on every push to `main` and every `v*.*.*` tag. The first push creates the package as **private**:
@@ -116,6 +144,18 @@ build time, and a restart applies a change.
 `GET /api/health` returns `200 {"status":"ok"}` after a trivial DB query (`503` otherwise) and needs no auth.
 The image's `HEALTHCHECK` uses it, so `docker ps` shows `healthy` / `unhealthy`.
 
+A monitor (Gatus, Uptime Kuma, a cron `curl`) can ask the same address. It runs one `select 1` and writes nothing,
+so a check every minute costs next to nothing. For Gatus:
+
+```yaml
+- name: Expenses Tracker
+  url: "http://<host>:3000/api/health"
+  interval: 1m
+  conditions:
+    - "[STATUS] == 200"
+    - "[BODY].status == ok"
+```
+
 The app container runs as the unprivileged `node` user (uid/gid `1000`), not root.
 
 ## Behind a reverse proxy (HTTPS)
@@ -153,6 +193,12 @@ on the default port (443 / 80): on any other port the browser's `Origin` carries
 every form is refused with the "Request refused" 403 above. `X-Forwarded-For` with
 `$proxy_add_x_forwarded_for` appends nginx's view of the client to whatever the client sent, which is what
 `TRUST_PROXY=1` expects (it takes the right-most address, so a forged header does not get around the limit).
+
+**Nginx Proxy Manager** needs nothing in a proxy host's Advanced tab. Scheme `http`, the app's address and port, and
+a certificate on the SSL tab are enough: its own template passes the browser's host, sets `X-Forwarded-Proto`,
+appends to `X-Forwarded-For` (so `TRUST_PROXY=1`) and accepts bodies up to 2000 MB. Websockets support is not
+needed. (Read from the 2.17.0 templates and checked against an nginx carrying the same directives, also with
+`proxy_request_buffering off`.)
 
 How `COOKIE_SECURE` plays with this:
 
@@ -251,8 +297,10 @@ so the old requirement that a bind mount be writable by uid 1000 is gone.
 
 ## Backup
 
-Both Compose files have an on-demand `backup` service (it has its own profile, so `docker compose up` never starts
-it). Run it from the folder with your Compose file; the app can stay up:
+Both Compose files have two backup services that write the same files: `backup` takes one dump when you ask, and
+[`backup-scheduled`](#scheduled-backups) takes one every day. Each has its own profile, so a plain
+`docker compose up` starts neither until you turn the schedule on. For one dump now, from the folder with your
+Compose file (the app can stay up):
 
 ```bash
 docker compose run --rm backup
@@ -260,26 +308,43 @@ docker compose run --rm backup
 
 It writes `backups/expenses-<UTC date-time>.dump` next to the Compose file (`pg_dump` custom format: one compressed
 file with the whole database, every account) and then deletes all but the newest `BACKUP_KEEP` (default 10) of
-those files; set `BACKUP_KEEP=0` in `.env` to keep every one. Copy them somewhere else as well: the folder is on
-the same disk as the database. On Linux the files belong to `root` (mode 600), because the container writes them
-as root; read them with `sudo`.
+those files; set `BACKUP_KEEP=0` in `.env` to keep every one.
+
+That folder is on the same disk as the database. `BACKUP_DIR` in `.env` names another one, for example on a second
+disk (`BACKUP_DIR=/mnt/other-disk/expenses-backups`; Docker creates it); otherwise copy the files to another machine
+or storage yourself (rsync, a cloud sync folder, a USB disk).
+
+On Linux the files belong to `root` (mode 600), because the container writes them as root; read them with `sudo`.
+Without root on the host, the service can list them for you:
+
+```bash
+docker compose run --rm --entrypoint ls backup -l /backups
+```
 
 ### Scheduled backups
 
-Either put the one-shot command in the host's cron (`cd /path/to/folder && docker compose run --rm backup`), or
-let the service loop: set `BACKUP_INTERVAL_HOURS` in `.env` (e.g. `BACKUP_INTERVAL_HOURS=24`) and start it in the
-background:
+Put this line in `.env` and run `docker compose up -d`:
 
-```bash
-docker compose --profile backup up -d backup
+```
+COMPOSE_PROFILES=backup-scheduled
 ```
 
-It backs up right away, prunes to `BACKUP_KEEP`, then sleeps that many hours and repeats; `docker compose logs
-backup` shows each run, and a failed dump is logged and retried at the next interval. Stop it with
-`docker compose --profile backup stop backup`. It does not come back by itself after a reboot or a Docker restart
-(its restart policy is `no`, so that a one-shot run never repeats): run the command again, or use cron if that
-matters. Either way the dumps land on the **same disk** as the database; copy `backups/` to another machine or
-storage (rsync, a cloud sync folder, a USB disk) as well.
+From then on the `backup-scheduled` service runs with the rest of the stack, on every `docker compose up -d`. It
+takes a dump when it starts and one every 24 hours after that (`BACKUP_INTERVAL_HOURS` in `.env` sets another
+interval, 1 to 999), prunes to `BACKUP_KEEP` each time, and comes back by itself after a reboot or a Docker restart,
+waiting up to two minutes for the database first. `docker compose logs backup-scheduled` shows each run; a failed
+dump is logged and tried again at the next interval. `docker compose run --rm backup` still takes a single dump
+whenever you want one, before an upgrade for instance.
+
+To turn it off, remove the line from `.env` and remove the container, which a plain `up` would leave running:
+
+```bash
+docker compose rm -sf backup-scheduled
+```
+
+The timer counts from when the service starts, so the dumps are not at a fixed time of day. If that matters, leave
+the schedule off and put the one-shot command in the host's cron instead (`cd /path/to/folder && docker compose run
+--rm backup`).
 
 Without the service (or for a one-off file elsewhere), the same dump straight from the `db` container:
 
@@ -305,10 +370,42 @@ docker compose start expenses-tracker
 ```
 
 `--clean --if-exists` drops and recreates the objects in the dump, so the target can be the live database or an
-empty one. On a new server: start only the database (`docker compose up -d db`), run the `pg_restore` line, then
-`docker compose up -d`. Restore into the same Postgres major version (17), and use the image version that wrote
+empty one. Restore into the same Postgres major version (17), and use the image version that wrote
 the dump or a newer one: a newer app applies its pending migrations on start; an older app cannot read a newer
 schema.
+
+Without root on the host the shell cannot read the dump (it is root's, mode 600). Let the backup service do the
+restore instead; it has the file under `/backups` and already knows the database's address and password:
+
+```bash
+docker compose stop expenses-tracker
+docker compose run --rm --entrypoint pg_restore backup --clean --if-exists -d expenses /backups/expenses-20260131-020000.dump
+docker compose start expenses-tracker
+```
+
+### Moving to another machine
+
+A dump carries everything: accounts, passwords and all their data. Take one on the old machine
+(`docker compose run --rm backup`), copy the file into the new machine's backup folder, and there start only the
+database, restore, then start the rest:
+
+```bash
+docker compose up -d db
+docker compose run --rm --entrypoint pg_restore backup --clean --if-exists -d expenses /backups/expenses-20260131-020000.dump
+docker compose up -d
+```
+
+The data of a development setup moves the same way. From a clone, this writes the dump of the development database
+(`npm run dev`'s, not the demo one):
+
+```bash
+docker compose -f compose.dev.yaml exec -T db pg_dump -U expenses -Fc expenses > expenses-$(date +%F).dump
+```
+
+If the app on the new machine has already run, it has created its own empty tables. Restoring over them is fine
+when both machines run the same version of the app. A dump from an older version has to go into a database the app
+has not touched (as above: the database started alone on a new volume), because the tables that only the newer
+version has would be left in place and its migrations would then fail on them.
 
 ## Upgrading
 
@@ -341,8 +438,9 @@ new version already migrated, [restore](#restore) the dump taken before the upgr
 
 ### Upgrading PostgreSQL itself
 
-The Compose files pin `postgres:17-alpine`, so `docker compose pull` never changes the major version, and minor
-releases (17.x) arrive with it with no extra steps. A new major (18, …) cannot read the old data directory; it is a
+The Compose files follow `postgres:17-alpine`, so `docker compose pull` never changes the major version, and minor
+releases (17.x) arrive with it with no extra steps (or when you raise `POSTGRES_VERSION`, if you
+[pin it](#pinning-every-version)). A new major (18, …) cannot read the old data directory; it is a
 dump and restore into a new volume, which [`deploy/pg-major-upgrade.sh`](../deploy/pg-major-upgrade.sh) does
 safely. With the stack running, in the folder with your Compose file (download the script first if you have no
 clone: `curl -fsSLO https://raw.githubusercontent.com/xalert/expenses-tracker/main/deploy/pg-major-upgrade.sh`):
@@ -353,13 +451,17 @@ bash pg-major-upgrade.sh 18
 
 From a clone, `bash deploy/pg-major-upgrade.sh 18`. It shows the plan and asks you to type `upgrade`, then:
 
-1. stops the app and takes a fresh dump, `backups/before-postgres-18-<time>.dump`, checks it with `pg_restore
-   --list` and counts the rows of every table;
+1. stops the app (and the scheduled backup, if it is running) and takes a fresh dump,
+   `backups/before-postgres-18-<time>.dump` next to the Compose file, checks it with `pg_restore --list` and counts
+   the rows of every table;
 2. writes a Compose override file (`compose.override.yaml` next to `compose.yaml`, `docker-compose.override.yml`
-   next to `docker-compose.yml`; Compose merges it in by itself) that puts `db` and `backup` on
+   next to `docker-compose.yml`; Compose merges it in by itself) that puts `db` and the backup services on
    `postgres:18-alpine` and `db` on a **new** volume, `<project>_pg-data-18`;
 3. starts the new database, restores the dump into it, compares the row counts and the server version, and starts
-   the app.
+   the app and the scheduled backup again.
+
+From then on the override file sets the Postgres image and `POSTGRES_VERSION` no longer applies; to pin an exact
+18.x release, edit the image lines in the override file.
 
 The old volume is never changed or removed. If any step after stopping the app fails, the script moves the
 override aside and starts the old database and the app again. Afterwards: to go back (losing what was written

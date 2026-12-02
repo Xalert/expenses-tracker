@@ -47,22 +47,35 @@ describe("release script", () => {
 });
 
 describe("Compose files", () => {
-  const backupService = (file: string) => {
+  /** From the `backup` service to the top-level `volumes:`: both backup services and the comment between them. */
+  const backupServices = (file: string) => {
     const text = read(file);
-    const start = text.indexOf("\n  backup:\n");
+    const start = text.indexOf("\n  backup: &backup\n");
     const end = text.indexOf("\nvolumes:\n", start);
     expect(start).toBeGreaterThan(0);
     return text.slice(start, end);
   };
 
-  it("deploy/compose.yaml and docker-compose.yml define the same on-demand backup service", () => {
-    const deployed = backupService("deploy/compose.yaml");
-    expect(backupService("docker-compose.yml")).toBe(deployed);
-    expect(deployed).toContain('profiles: ["backup"]');
-    expect(deployed).toContain("pg_dump -Fc");
-    expect(deployed).toContain("./backups:/backups");
-    expect(deployed).toContain("BACKUP_INTERVAL_HOURS: ${BACKUP_INTERVAL_HOURS:-}");
-    expect(deployed).toContain('restart: "no"'); // a one-shot `up` must not repeat; the loop is opt-in
+  it("deploy/compose.yaml and docker-compose.yml define the same two backup services", () => {
+    const deployed = backupServices("deploy/compose.yaml");
+    expect(backupServices("docker-compose.yml")).toBe(deployed);
+    const [onDemand, scheduled, ...rest] = deployed.split("\n  backup-scheduled:\n");
+    expect(rest).toHaveLength(0);
+
+    expect(onDemand).toContain('profiles: ["backup"]');
+    expect(onDemand).toContain("pg_dump -Fc");
+    expect(onDemand).toContain("${BACKUP_DIR:-./backups}:/backups");
+    expect(onDemand).toContain('restart: "no"');
+    // `backup` gets no interval, so `docker compose run --rm backup` is always one dump, whatever `.env` says.
+    expect(onDemand).not.toMatch(/^\s+BACKUP_INTERVAL_HOURS:/m);
+
+    expect(scheduled).toContain("<<: *backup");
+    expect(scheduled).toContain("<<: *backup-environment");
+    expect(scheduled).toContain('profiles: ["backup-scheduled"]');
+    expect(scheduled).toContain("restart: unless-stopped");
+    // Always an interval (an empty variable falls back to 24): without one the script would dump once and exit, and
+    // `unless-stopped` would start it again without end.
+    expect(scheduled).toContain("BACKUP_INTERVAL_HOURS: ${BACKUP_INTERVAL_HOURS:-24}");
   });
 
   it("both Compose files pass TRUST_PROXY to the app, off by default", () => {
@@ -70,12 +83,18 @@ describe("Compose files", () => {
     expect(read("docker-compose.yml")).toContain('TRUST_PROXY: "false"');
   });
 
-  it("the backup service uses the same Postgres image as db", () => {
+  it("the backup services use the same Postgres image as db, and POSTGRES_VERSION can pin it", () => {
     for (const file of ["deploy/compose.yaml", "docker-compose.yml"]) {
+      // Two image lines: `db` and `backup`; `backup-scheduled` takes its image from `backup` through the anchor.
       const images = [...read(file).matchAll(/image: (postgres:\S+)/g)].map((m) => m[1]);
-      expect(images).toHaveLength(2);
-      expect(new Set(images).size).toBe(1);
+      expect(images).toEqual(["postgres:${POSTGRES_VERSION:-17-alpine}", "postgres:${POSTGRES_VERSION:-17-alpine}"]);
     }
+  });
+
+  it("the Postgres upgrade script moves the scheduled backup to the new image too", () => {
+    const script = read("deploy/pg-major-upgrade.sh");
+    expect(script).toContain("grep -qE '^  backup-scheduled:' \"$compose_file\"");
+    expect(script).toMatch(/scheduled_block="  backup-scheduled:\n    image: postgres:\$target-alpine"/);
   });
 });
 

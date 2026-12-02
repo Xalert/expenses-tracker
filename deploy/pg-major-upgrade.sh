@@ -8,11 +8,13 @@
 #
 #   1. checks the running `db`, its current major and its data volume; refuses a downgrade, a bind mount, an
 #      existing target volume or a hand-written override file;
-#   2. stops the app, takes a fresh dump (backups/before-postgres-<new>-<time>.dump), checks it with
-#      `pg_restore --list` and counts the rows of every table;
+#   2. stops the app (and the scheduled backup, if it runs), takes a fresh dump
+#      (backups/before-postgres-<new>-<time>.dump), checks it with `pg_restore --list` and counts the rows of every
+#      table;
 #   3. writes the Compose override file (compose.override.yaml / docker-compose.override.yml), which Compose loads
-#      on its own: `db` and `backup` on postgres:<new>-alpine, `db` on a NEW volume `pg-data-<new>`;
-#   4. starts the new `db` on the empty volume, restores the dump, compares the row counts, starts the app.
+#      on its own: `db` and the backup services on postgres:<new>-alpine, `db` on a NEW volume `pg-data-<new>`;
+#   4. starts the new `db` on the empty volume, restores the dump, compares the row counts, starts the app (and
+#      the scheduled backup again).
 #
 # The old volume is never modified or removed: on any failure after step 2 the override is moved aside and the old
 # database is started again. Once you are happy, remove the old volume yourself (the script prints the command).
@@ -83,16 +85,34 @@ fi
 
 counts_sql="select string_agg(table_name || '=' || (xpath('/row/c/text()', query_to_xml(format('select count(*) as c from %I.%I', table_schema, table_name), false, true, '')))[1]::text, ' ' order by table_name) from information_schema.tables where table_schema = 'public' and table_type = 'BASE TABLE'"
 
+# Compose files since the `backup-scheduled` service: it moves to the new image with `backup`, and while this runs
+# it is stopped, so that it cannot dump a half-restored database. Found by label, because `docker compose ps` does
+# not show a service whose profile is off in this shell.
+scheduled_block=""
+scheduled_ids=""
+if grep -qE '^  backup-scheduled:' "$compose_file"; then
+  scheduled_block="  backup-scheduled:
+    image: postgres:$target-alpine"
+  scheduled_ids=$(docker ps -q --filter "label=com.docker.compose.project=$project" --filter "label=com.docker.compose.service=backup-scheduled")
+fi
+# `up -d` for everything that was running: with the scheduled backup's profile when it was.
+up_all() { dc ${scheduled_ids:+--profile backup-scheduled} up -d; }
+
 # ---- 2. stop the app, fresh dump ----------------------------------------------------------------------------
 say "Stopping the app"
 dc stop expenses-tracker
+if [ -n "$scheduled_ids" ]; then
+  say "Stopping the scheduled backup"
+  # shellcheck disable=SC2086 # one container id per word
+  docker stop $scheduled_ids > /dev/null
+fi
 restart_old() {
   echo "pg-major-upgrade: FAILED - restoring the previous setup (old volume $old_volume untouched)" >&2
   if [ -f "$override" ] && head -n 1 "$override" | grep -qF "$marker" && grep -qF "$new_key" "$override"; then
     mv "$override" "$override.failed-$(date -u +%Y%m%d-%H%M%S)"
   fi
   [ -n "${previous_override:-}" ] && [ -f "$previous_override" ] && mv "$previous_override" "$override"
-  dc up -d >&2 || true
+  up_all >&2 || true
   echo "pg-major-upgrade: the old database is running again. The new volume $new_volume (if created) was left for inspection." >&2
 }
 trap restart_old ERR
@@ -126,7 +146,8 @@ services:
       - $new_key:/var/lib/postgresql/data
   backup:
     image: postgres:$target-alpine
-volumes:
+${scheduled_block:+$scheduled_block
+}volumes:
   $new_key:
 EOF
 
@@ -147,9 +168,13 @@ now=$(( $(psql_db "show server_version_num") / 10000 ))
 say "Row counts match"
 
 say "Starting the app"
-dc up -d
+up_all
 trap - ERR
 [ -n "${previous_override:-}" ] && rm -f "$previous_override"
+pin_note=""
+if [ -n "${POSTGRES_VERSION:-}" ] || grep -qsE '^[[:space:]]*POSTGRES_VERSION=' .env; then
+  pin_note="POSTGRES_VERSION no longer applies: $override sets the image. To pin an exact $target.x release, edit its image lines."
+fi
 
 cat <<EOF
 
@@ -157,4 +182,5 @@ Done: PostgreSQL $target on volume $new_volume, the app is starting (docker comp
 Kept: the dump $dump and the old volume $old_volume.
 Back to $current (loses what was written since): docker compose down && rm $override && docker compose up -d
 Once you are satisfied, free the space of the old volume:  docker volume rm $old_volume
+${pin_note}
 EOF
