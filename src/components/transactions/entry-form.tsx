@@ -623,12 +623,13 @@ export function EntryForm({
                   type="button"
                   aria-pressed={date === d.value}
                   onClick={() => setDate(d.value)}
-                  className={cn(pillClasses({ selected: date === d.value, error: Boolean(err.date) }), focusRing)}
+                  // Without JavaScript they do nothing: the picker's native date input stands in for all three.
+                  className={cn(pillClasses({ selected: date === d.value, error: Boolean(err.date) }), focusRing, "noscript:hidden!")}
                 >
                   {d.label}
                 </button>
               ))}
-              {/* The picker owns the hidden <input name="date">; the pills above set the same value. */}
+              {/* The picker owns the field posting `date` (see DatePicker); the pills above set the same value. */}
               <DatePicker
                 id={pid("date")}
                 name="date"
@@ -637,6 +638,7 @@ export function EntryForm({
                 value={date}
                 onChange={setDate}
                 error={err.date}
+                fieldLabel="Date"
                 aria-label={otherDate ? `Date: ${formatDate(date)}. Choose another date` : "Choose another date"}
                 triggerClassName={cn(pillClasses({ selected: otherDate, error: Boolean(err.date) }), focusRing, "tabular-nums")}
                 display={
@@ -860,6 +862,7 @@ function RepeatFields({
                 error={errors.endDate}
                 placeholder="No end date"
                 aria-label={endDate ? `Until ${formatDate(endDate)}. Choose another end date` : "End date (optional)"}
+                fieldLabel="End date (optional)"
                 className="w-40"
               />
             </span>
