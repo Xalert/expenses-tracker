@@ -10,6 +10,10 @@ import type { TrustProxy } from "./config";
  *
  * A key's window starts at its first failure. Once `limit` failures fall inside one window the key is refused until
  * the window ends; then it starts from zero. Only failures count: a key that never fails is never refused.
+ *
+ * Callers count an attempt as a failure *before* the slow password check (`recordFailure`) and take it back when the
+ * check did not fail (`reset` after a verified password, `undoFailure` when it ended without checking one), so
+ * parallel attempts cannot all pass the limit while their checks are still running.
  */
 export type RateLimiterOptions = {
   limit: number;
@@ -62,6 +66,17 @@ export class RateLimiter {
     }
     if (this.entries.size >= this.maxKeys) this.prune(now);
     this.entries.set(key, { failures: 1, windowEndsAt: now + this.windowMs });
+  }
+
+  /**
+   * Take back one failure counted for `key` ahead of a check that then did not fail (it ended before verifying a
+   * password, or the caller keeps other failures after a success). Nothing happens when the key has none.
+   */
+  undoFailure(key: string): void {
+    const entry = this.live(key, this.now());
+    if (!entry) return;
+    entry.failures -= 1;
+    if (entry.failures <= 0) this.entries.delete(key);
   }
 
   /** Forget `key`'s failures (after a successful check). */

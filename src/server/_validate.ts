@@ -1,14 +1,14 @@
 import "server-only";
 import { isValidDate } from "@/lib/dates";
 import { ServiceError } from "@/lib/errors";
+import { MAX_ID } from "@/lib/ids";
 
 // Internal helpers shared by the services. Not part of the public service API.
 
 export const MAX_NOTE_LENGTH = 500;
 export const MAX_NAME_LENGTH = 60;
 
-/** Largest id a Postgres `integer` column can hold; anything above would make a query fail instead of match nothing. */
-export const MAX_ID = 2147483647;
+export { MAX_ID };
 
 /** True for an id a Postgres `integer` column can hold (queries with anything else would error, not match nothing). */
 export function isPgId(value: unknown): value is number {

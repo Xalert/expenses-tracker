@@ -239,6 +239,9 @@ budgets explicitly, before the wallets and categories they point at.
     needed for it; NOT_FOUND for an unknown user; a unique violation from a
     lost race is mapped to the field by `userConflictFromError(err)` (shared with `registerUser`, keyed on the index
     names `USERNAME_UNIQUE_INDEX` / `EMAIL_UNIQUE_INDEX` exported by `src/db/schema.ts`).
+    `profileChangeChecksPassword(userId, input): Promise<boolean>` says whether `updateProfile` would verify the
+    password (one was given and the user ID or email changes, the same rule; false for input it would refuse first
+    and for an unknown user): the action applies the password limit only then.
   - Action: `updateProfileAction` (`requireUser()`, zod shape, service, `serviceErrorState`); never echoes the
     password; success returns `{ ok: true, message: "Profile saved.", values: <saved values> }` and the form is keyed
     on the result.
@@ -254,7 +257,7 @@ budgets explicitly, before the wallets and categories they point at.
   - Services (`src/server/users.ts`): `listSessions(userId, currentTokenHash, now?): Promise<SessionView[]>`
     (`SessionView = { id, userAgent, createdAt, lastUsedAt, current }`, never the token hash);
     `signOutSession(userId, sessionId, keepTokenHash): Promise<void>` (deletes only a session of that user other
-    than `keepTokenHash`; NOT_FOUND otherwise); `signOutOtherSessions(userId, keepTokenHash): Promise<number>`
+    than `keepTokenHash`; NOT_FOUND otherwise, also for an id a Postgres integer cannot hold); `signOutOtherSessions(userId, keepTokenHash): Promise<number>`
     (`keepTokenHash: string | null`, null = all). Actions: `signOutSessionAction`, `signOutOtherDevicesAction()`.
   - **Recording:** `createSession` stores the request's `User-Agent` (`storedUserAgent`). `getCurrentUser` marks
     the session used when its `lastUsedAt` is at least `SESSION_TOUCH_INTERVAL_MS` (5 minutes) old
@@ -283,11 +286,16 @@ budgets explicitly, before the wallets and categories they point at.
     a trusted proxy a value cannot be told from a forged one); `true` → the first hop; `N` → the Nth hop from the
     right, and no address when the header has fewer hops. No address → only the identifier limit. A refused attempt does not check the password and
     answers "Too many sign-in attempts. Try again in N minutes." (N rounded up), whether or not the account exists.
-    A successful sign-in resets the identifier's counter (not the address's).
+    A successful sign-in resets the identifier's counter (not the address's). An attempt is counted as a failure
+    before its password check, in the same synchronous step as the lockout test, so parallel attempts cannot all be
+    checked (`RateLimiter.recordFailure` first); a success takes it back (`reset` on the identifier, `undoFailure`
+    on the address), as does a check that ends with an error instead of an answer.
   - `/account`: the current-password checks of the password change, the profile change and the deletion share one
     counter per signed-in user (5 failures / 15 minutes, "Too many password attempts. Try again in N minutes.").
-    Only a wrong password counts (`isWrongPasswordError`); a missing one does not. A names-only profile change
-    checks no password and is never refused.
+    Only a wrong password counts (`isWrongPasswordError`); a missing one does not. The attempt is counted before the
+    check and taken back (`undoFailure`) when it ends any other way than with a wrong password, so parallel attempts
+    cannot all be checked. A names-only profile change checks no password and is never refused, even with text in
+    the password field (`profileChangeChecksPassword`); it neither counts nor clears the count.
   - The memory is bounded: at 10 000 keys expired entries are pruned, then the oldest.
 - **Forgotten password.** There is no email-based reset. `/login` says "Forgot your password? Ask the administrator
   of this server to reset it." The administrator runs `scripts/reset-password.mjs <user ID or email>` (in the
@@ -1129,7 +1137,9 @@ at a time it has a currency switch (`?currency=XXX`, see `pickDefaultCurrency`).
       valid bounds), `from`, `to`, `q`, `page`, `currency` (a valid uppercase code; only picks the strip's currency,
       not a filter) and `select` (`1` = selection mode, `page` = selection mode with every shown row ticked; not a filter;
       kept by `listHref`, dropped by `exportCsvHref`). `listHref` writes commas unencoded; `toggleIdHref(params,
-      'categories' | 'tags', id)` adds or removes one id (page 1). Other invalid values are dropped. `resolveView(params, thisMonth)` → `{ type: 'month', month }`,
+      'categories' | 'tags', id)` adds or removes one id (page 1). Other invalid values are dropped, including an id a
+      Postgres integer cannot hold (above 2147483647; every URL and form id goes through `parseIdText` in
+      `src/lib/ids.ts`). `resolveView(params, thisMonth)` → `{ type: 'month', month }`,
       `{ type: 'all' }` or `{ type: 'range', from?, to? }` (any `from`/`to` wins over `month`); `listFilters` turns
       that into `TransactionFilters`. `hasFilters` counts a month only when it differs from the current one
       (`?month=<current>` is not a filter) and ignores `currency` and `page`. `monthHref` / `dayHref` keep the other
@@ -1762,7 +1772,7 @@ per-bank presets) is **out of scope** for the app; the separate Statement Import
   the signed-in user, and answer with `Content-Disposition: attachment` and `Cache-Control: no-store`.
 - The CSV export accepts the same filter query parameters as `/transactions` (wallet, kind, category and tag — one
   id or several, comma-separated —, min, max, from, to, q; an invalid amount bound answers 400 with the reason as
-  `{ error }`, and the list's link leaves such a bound out) and `group` (a wallet group id, ignored when `wallet` is given) and exports **all** matching rows (no pagination). It
+  `{ error }`, and the list's link leaves such a bound out) and `group` (a wallet group id, `parseIdText`, dropped when invalid; ignored when `wallet` is given) and exports **all** matching rows (no pagination). It
   starts with one wallet row per name + currency for every wallet the exported rows use and, when no filter other than
   `wallet` / `group` is given, for every wallet in that scope (unused ones too). Same-named wallets of one currency
   share one wallet row (a CSV merges them): initial balances summed, archived only when all are (latest date), the
