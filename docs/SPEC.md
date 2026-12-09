@@ -1040,7 +1040,10 @@ at a time it has a currency switch (`?currency=XXX`, see `pickDefaultCurrency`).
   again after 6 h. A response with no days is accepted for a weekend-only range, else it is a failure.
 - **Outage**: the request fails → the most recent stored day on or before each date is used (the stored days of
   the range plus the latest stored day before it), the result carries `incomplete: true`, the notes say "rates
-  from <date>", and the next try waits 10 min (in memory, per process). Nothing stored and the provider down →
+  from <date>", and the next try waits 10 min (in memory, per process). A date before every stored day then has no
+  rate (`tableOn` returns null for it): its currencies are left out and named, as with no rates at all. With complete
+  rates a date before the first day uses the first day (only before the provider's first published day, since the
+  range starts a week before `from`). Nothing stored and the provider down →
   null (the currencies are left out with "Exchange rates are not available now").
 - **Rates are exact decimals**: `numeric` columns, read back as strings; a provider rate is stored as JavaScript's
   shortest round-trip decimal of the JSON number (what the provider wrote), a manual one as typed (normalised by
