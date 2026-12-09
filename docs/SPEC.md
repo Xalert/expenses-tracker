@@ -815,7 +815,8 @@ All primitives are exported from `@/components/ui`. They take normal HTML props 
   (capture) and when the panel's own size changes (`ResizeObserver`; the date picker's month view is shorter).
 - `FormError` `{ message? }` — form-level `role="alert"` banner. `Card`, `CardHeader { title; description?; actions? }`,
   `CardBody`. `Badge` `{ tone?: 'neutral'|'accent'|'income'|'expense'|'transfer'|'danger' }`.
-  `EmptyState` `{ title; description?; action?; icon? }`. `PageHeader` `{ title; description?; actions? }` (page `<h1>`).
+  `EmptyState` `{ title; description?; action?; icon? }`. `PageHeader` `{ title; description?; actions? }` (page `<h1>`; title and description `wrap-anywhere`, so a
+  long unbroken wallet name cannot widen the page).
 - `Amount` `{ minor; currency; kind?: TransactionKind; signed?; colorNegative?; className? }` — `tabular-nums`, coloured by kind.
 - `TransactionList` (`@/components/transaction-list`) `{ items: TransactionView[]; renderActions?: (t) => ReactNode;
   showWallet?: boolean = true; emptyMessage?; className? }` — server-safe `<ul>`; also exports `transactionLabel(t)`
@@ -847,7 +848,8 @@ All primitives are exported from `@/components/ui`. They take normal HTML props 
     `fullWidth` shares the width equally between the options.
   - `PillPicker` `{ name; options: { value; label }[]; defaultValue?; error?; id?; 'aria-label'?;
     'aria-labelledby'?; required?; className? }` — radio group drawn as wrapping pills (category and wallet in the
-    Add form, currency in the wallet form). Uncontrolled (remount with `key` to reset). A `<label for>` cannot name
+    Add form, currency in the wallet form); a pill is at most as wide as its container and wraps a long unbroken name
+    (`max-w-full wrap-anywhere`). Uncontrolled (remount with `key` to reset). A `<label for>` cannot name
     a group: label it with `aria-labelledby` pointing at a visible heading. With `id` and `error` it renders the
     error as `<id>-error` (same convention as `Field`) and sets `aria-invalid` / `aria-describedby` on the group.
     Step 6 added `onChange?(value)` (it stays uncontrolled; the Add form mirrors the wallet choice to show its
@@ -1011,7 +1013,8 @@ at a time it has a currency switch (`?currency=XXX`, see `pickDefaultCurrency`).
   to the heading ("November 2026 · EUR · Business"). Otherwise, top to bottom:
   1. **Month chart card** — heading "November 2026 · EUR" with the month switcher (existing `MonthSwitcher`, the
      month in `?month=`) and the currency switch; the big number is the month's expenses in that currency
-     ("€1,401.39 spent so far" for the current month, "spent" for a past one). The chart: one bar per calendar day
+     ("€1,401.39 spent so far" for the current month, "spent" for a past one; `headlineAmountClass`: a figure longer
+     than 16 characters is 26px below `sm`, and any may wrap, never truncated). The chart: one bar per calendar day
      (that day's expenses, accent colour; days after today in `--chart-future`), a solid line for the running total
      of expenses through the month, and a dashed line for the previous month's running total. One very large day
      (more than ~3× the median of the month's non-zero days) is capped at the top of the chart and labelled
@@ -1153,7 +1156,8 @@ at a time it has a currency switch (`?currency=XXX`, see `pickDefaultCurrency`).
     (`from=to=<date>`); the selected day's bar is in the accent colour. `role="group"` of buttons with labels like
     "3 November: €64.20 spent".
   - **List**: entries grouped by day, newest first. Each day has a header ("Today · Sunday 8", "Tuesday 3") and
-    the day's net per currency on the right (over all matches of the filters, not only the page). Rows: a dot
+    the day's net per currency on the right (over all matches of the filters, not only the page; each signed amount
+    is a `whitespace-nowrap` unit, the line wraps only between them). Rows: a dot
     coloured by kind, category (or "Transfer → Savings"), note · wallet, signed amount (income in `--income`,
     expenses in the text colour, transfers muted; a cross-currency transfer also shows the other leg's amount). An
     entry made by a repeating rule has a small loop marker after its category (see "Recurring entries"); the page
@@ -1382,7 +1386,8 @@ at a time it has a currency switch (`?currency=XXX`, see `pickDefaultCurrency`).
     `<nav aria-label="Breadcrumb"><ol>` "Wallets / <name>" (`aria-current="page"`). The header card (20px radius):
     `<h1>` name (22px/800), the currency pill (`bg-surface-raised`, `title` = currency name), an "Archived" pill
     when archived; the balance at the end of today (`getWallet(…, { balanceOn: today })`: entries dated later left
-    out, the same number as on /wallets and the Overview; 36px, 44px from `sm`, /800, `text-expense` when negative);
+    out, the same number as on /wallets and the Overview; 36px, 44px from `sm`, /800, `text-expense` when negative;
+    `headlineAmountClass` as on the Overview);
     "Balance today · started with <initial balance>", and, when entries dated after today change it, "€… projected
     after the entries dated later" (`balanceMinor + laterChangeMinor`). On the right: Expense / Income / Transfer secondary pills with the kind dot
     (`bg-expense-dot` / `bg-income` / `bg-transfer`) linking to `/transactions/new?wallet=<id>&kind=…&returnTo=<this
@@ -2670,7 +2675,7 @@ As built (step 2, interface):
   id with `getWalletGroup`, sets the cookie (`maxAge` one year) or deletes it, revalidates, redirects.
 - `GroupSwitcher` is a client component (it needs `usePathname` / `useSearchParams` for `returnTo`); the layout
   passes plain `{ id, name }` objects. Before hydration the submit button ("Go") is visible; after it the button is
-  `sr-only` and a change submits via `requestSubmit()` (`useSyncExternalStore` tells the two apart). The select is
+  not rendered (a hidden one would still take a Tab stop) and a change submits via `requestSubmit()` (`useSyncExternalStore` tells the two apart). The select is
   keyed on the selection. `returnTo` drops the `page` and `wallet` query parameters: a new group starts on page 1,
   and a `wallet` filter would override the new group (an explicit wallet wins).
 - Overview: the group name is appended to the small heading ("November 2026 · EUR · Business"); with a group that has

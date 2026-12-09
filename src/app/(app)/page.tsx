@@ -5,7 +5,8 @@ import { ConversionNotes, ConvertSwitch } from "@/components/dashboard/conversio
 import { LatestCard, WalletsCard } from "@/components/dashboard/overview-lists";
 import { PlusIcon, WalletIcon } from "@/components/shell/icons";
 import { TransactionList } from "@/components/transaction-list";
-import { Card, CardHeader, CurrencySwitch, EmptyState, InsightCard, LinkButton, PageHeader } from "@/components/ui";
+import { Card, CardHeader, CurrencySwitch, EmptyState, InsightCard, LinkButton, PageHeader, headlineAmountClass } from "@/components/ui";
+import { cn } from "@/lib/cn";
 import { requireUser } from "@/lib/auth";
 import { budgetsNeedConversion } from "@/lib/budgets";
 import { exchangeRatesEnabled } from "@/lib/config";
@@ -192,7 +193,12 @@ export default async function OverviewPage({ searchParams }: Props) {
               {formatMonth(month)} · {currency}
               {selected && ` · ${selected.name}`}
             </h1>
-            <p className="mt-1.5 text-[34px] leading-none font-extrabold tracking-[-0.03em] text-foreground tabular-nums sm:text-[42px]">
+            <p
+              className={cn(
+                "mt-1.5 text-[34px] leading-none font-extrabold tracking-[-0.03em] text-foreground tabular-nums sm:text-[42px]",
+                headlineAmountClass(money(insights.expenseMinor)),
+              )}
+            >
               {money(insights.expenseMinor)}{" "}
               <span className="text-base font-semibold tracking-normal text-muted-foreground sm:text-lg">
                 {isCurrentMonth ? "spent so far" : "spent"}

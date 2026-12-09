@@ -1,10 +1,11 @@
 import Link from "next/link";
+import { Fragment } from "react";
 import { RepeatIcon } from "@/components/shell/icons";
 import { transactionLabel } from "@/components/transaction-list";
 import { ExpandableList, ExpandableRow } from "@/components/ui/expandable-row";
 import { GroupDot } from "@/components/wallets/group-dot";
 import { cn } from "@/lib/cn";
-import { dayHeaderLabel, dayNetLabel, groupByDate } from "@/lib/day-labels";
+import { dayHeaderLabel, groupByDate } from "@/lib/day-labels";
 import { formatMoney, minorToInputValue } from "@/lib/money";
 import { withReturnTo } from "@/lib/return-to";
 import { joinTags } from "@/lib/tags";
@@ -177,7 +178,14 @@ export function DayList({
     return net.length > 0 ? (
       <>
         <span className="sr-only">Net for the day: </span>
-        {dayNetLabel(net)}
+        {/* Each signed amount is one unbreakable unit ("-KWD 12.345" never splits after the minus); the line wraps
+            between them. The text reads as `dayNetLabel(net)`. */}
+        {net.map((t, i) => (
+          <Fragment key={t.currency}>
+            {i > 0 && " · "}
+            <span className="whitespace-nowrap">{formatMoney(t.netMinor, t.currency, { signed: true })}</span>
+          </Fragment>
+        ))}
       </>
     ) : null;
   };

@@ -5,7 +5,7 @@ import { MonthSwitcher } from "@/components/dashboard/month-switcher";
 import { AddButton } from "@/components/shell/add-button";
 import { DayList } from "@/components/transactions/day-list";
 import { InlineEditProvider } from "@/components/transactions/inline-edit";
-import { InsightCard, LinkButton } from "@/components/ui";
+import { InsightCard, LinkButton, headlineAmountClass } from "@/components/ui";
 import { ReconcileForm } from "@/components/wallets/reconcile-form";
 import { WalletMenu } from "@/components/wallets/wallet-menu";
 import { WalletMonthChart } from "@/components/wallets/wallet-month-chart";
@@ -140,6 +140,7 @@ export default async function WalletPage({ params, searchParams }: Props) {
               <p
                 className={cn(
                   "mt-2 text-[36px] leading-none font-extrabold tracking-[-0.03em] tabular-nums sm:text-[44px]",
+                  headlineAmountClass(money(balanceToday)),
                   balanceToday < 0 ? "text-expense" : "text-foreground",
                 )}
               >

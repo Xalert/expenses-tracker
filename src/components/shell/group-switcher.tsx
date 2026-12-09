@@ -18,7 +18,7 @@ const noop = () => () => {};
 /**
  * The top bar's wallet-group switcher: "All groups" plus each group. A plain form posting to `selectGroupAction`, so
  * it works without JavaScript (a visible "Go" button); with JavaScript the select submits on change and the button
- * is visually hidden. Renders nothing for fewer than two groups. The current path and query go along as `returnTo`.
+ * is not rendered. Renders nothing for fewer than two groups. The current path and query go along as `returnTo`.
  * The selected group's colour shows as a dot in front of the select (an <option> cannot hold one).
  */
 export function GroupSwitcher({ groups, selectedId }: GroupSwitcherProps) {
@@ -60,16 +60,16 @@ export function GroupSwitcher({ groups, selectedId }: GroupSwitcherProps) {
           </option>
         ))}
       </Select>
-      <button
-        type="submit"
-        className={
-          hydrated
-            ? "sr-only"
-            : "h-10 rounded-full border border-border px-3 text-[13px] font-semibold text-foreground hover:bg-surface-muted"
-        }
-      >
-        Go
-      </button>
+      {/* Without JavaScript only: once hydrated the select submits on change, and a hidden button would still take a
+          Tab stop with no visible focus. */}
+      {!hydrated && (
+        <button
+          type="submit"
+          className="h-10 rounded-full border border-border px-3 text-[13px] font-semibold text-foreground hover:bg-surface-muted"
+        >
+          Go
+        </button>
+      )}
     </form>
   );
 }
