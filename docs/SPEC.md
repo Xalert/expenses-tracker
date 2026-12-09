@@ -826,9 +826,13 @@ All primitives are exported from `@/components/ui`. They take normal HTML props 
   measured against the viewport narrowed by every ancestor that clips overflow, e.g. the dialog's scrolling body,
   with the 8px gap and 8px gutter). Measured before paint on open and again on window resize, on any scroll
   (capture) and when the panel's own size changes (`ResizeObserver`; the date picker's month view is shorter).
-- `FormError` `{ message? }` — form-level `role="alert"` banner. `Card`, `CardHeader { title; description?; actions? }`,
-  `CardBody`. `Badge` `{ tone?: 'neutral'|'accent'|'income'|'expense'|'transfer'|'danger' }`.
-  `EmptyState` `{ title; description?; action?; icon? }`. `PageHeader` `{ title; description?; actions? }` (page `<h1>`; title and description `wrap-anywhere`, so a
+- `FormError` `{ message? }` — form-level `role="alert"` banner. `Card`, `CardHeader { title; description?; actions? }`
+  (title and description `wrap-anywhere`), `CardBody`. `Badge` `{ tone?: 'neutral'|'accent'|'income'|'expense'|'transfer'|'danger' }`
+  (`accent` = `bg-accent-soft text-accent-soft-foreground`, 6.0:1; the accent itself is 3.8:1 on its soft fill).
+  `EmptyState` `{ title; description?; action?; icon?; headingLevel?: 2 | 3 }` — the title is an `<h2>` by default (every
+  empty state today sits right under the page's `<h1>`), `headingLevel={3}` inside a section with its own `<h2>`; same
+  look either way; title and description `wrap-anywhere`. `Label` is `wrap-anywhere` too (a label may quote a name:
+  "Monthly budget for “…”"). `PageHeader` `{ title; description?; actions? }` (page `<h1>`; title and description `wrap-anywhere`, so a
   long unbroken wallet name cannot widen the page).
 - `Amount` `{ minor; currency; kind?: TransactionKind; signed?; colorNegative?; className? }` — `tabular-nums`, coloured by kind.
 - `TransactionList` (`@/components/transaction-list`) `{ items: TransactionView[]; renderActions?: (t) => ReactNode;
@@ -896,10 +900,17 @@ All primitives are exported from `@/components/ui`. They take normal HTML props 
     (2 and `5 5` dashes when `dashed`), `vector-effect="non-scaling-stroke"`. Points (`linePoints(values, max, days)`):
     a start at 0 on the left edge, then day i at x = i·20 + 10 (the middle of its column), y = 200 − value/max·200;
     values past `days` are dropped.
-  - `InsightCard` `{ title; value; sub?; tone? }`.
+  - `InsightCard` `{ title; value; sub?; tone?; truncateValue? }`.
     As built (step 3): `tone?: 'default'|'income'|'expense'` colours the value (`text-income` / `text-expense`);
-    a `<section>` card (18px radius), title an `<h2>` 13px/600 muted, value 22px (26px from `sm`)/800 tabular and
-    truncated, sub 13px muted.
+    a `<section>` card (18px radius), title an `<h2>` 13px/600 muted, value 22px (26px from `sm`)/800 tabular, sub
+    13px muted (`wrap-anywhere`). A money figure is never cut (audit LIVE2-8): the card is an `@container`, and the value's
+    font size is `clamp(14px, 100cqi / var(--figure-ems), 22px | 26px)`, where `--figure-ems` is the text's width in
+    ems estimated per character by `figureEms` (`src/components/ui/fit-figure.ts`, measured against Plus Jakarta Sans
+    800 with a 3% margin; set inline by `figureStyle`). So an ordinary amount keeps the full size, a longer one
+    ("+lei 29,463.17" in a phone's half-width card) shrinks to fit one line, and below 14px it wraps anywhere; the
+    value's line box keeps the full size's height (`min-h`), so cards in a row stay level. A text value (the
+    Overview's "Top category") passes `truncateValue`: full size, ellipsis, and the whole text as its `title`. The
+    wallet cards on /wallets size their balance the same way (16px to 28px).
   - `ExpandableRow` (client) — a row button + an in-place panel with one-open-at-a-time behaviour per list.
     As built (step 4, `components/ui/expandable-row.tsx`): `ExpandableList { children; defaultOpenId? }` holds the
     open row id (one open row across everything inside it, e.g. every day group of a page) and renders a visually
@@ -959,7 +970,9 @@ All primitives are exported from `@/components/ui`. They take normal HTML props 
 Theme tokens (`src/app/globals.css`, light + dark via `prefers-color-scheme`) — use these utilities, not raw palette
 colours: `bg-background`, `bg-surface`, `bg-surface-muted`, `bg-surface-raised`, `bg-surface-open`, `bg-field`,
 `border-border`, `border-border-strong`, `text-foreground`, `text-muted-foreground`,
-`bg-accent`/`text-accent`/`bg-accent-soft`/`text-accent-soft-foreground`/`text-accent-foreground`/`hover:bg-accent-hover`,
+`bg-accent`/`bg-accent-soft`/`text-accent-soft-foreground`/`text-accent-foreground`/`hover:bg-accent-hover`,
+`text-accent-hover` (link text: the accent itself is 4.19:1 on Sand, too low for small text; `text-accent` only inside
+a popover on `--surface`, 4.68:1),
 `text-income`/`bg-income-soft`, `text-expense`/`bg-expense-soft`/`bg-expense-dot`, `text-transfer`/`bg-transfer-soft`,
 `text-danger`/`bg-danger`/`bg-danger-soft`, `bg-chart-future`, `bg-chart-ramp-1`…`5`, `bg-scrim`, `outline-ring`. The
 values (Sand light, Graphite dark) are in "UI direction".
@@ -2724,7 +2737,9 @@ As built (step 2, interface):
 - `GroupSwitcher` is a client component (it needs `usePathname` / `useSearchParams` for `returnTo`); the layout
   passes plain `{ id, name }` objects. Before hydration the submit button ("Go") is visible; after it the button is
   not rendered (a hidden one would still take a Tab stop) and a change submits via `requestSubmit()` (`useSyncExternalStore` tells the two apart). The select is
-  keyed on the selection. `returnTo` drops the `page` and `wallet` query parameters: a new group starts on page 1,
+  keyed on the selection, so a change remounts it; when the page shows the group a change in the switcher asked for
+  (keyboard or pointer) and focus fell to the document, focus goes back to the select (`noteSwitcherChange` /
+  `focusSwitcherAfterChange`, a one-shot; a page load, a navigation or a group pill on /reports never takes focus). `returnTo` drops the `page` and `wallet` query parameters: a new group starts on page 1,
   and a `wallet` filter would override the new group (an explicit wallet wins).
 - Overview: the group name is appended to the small heading ("November 2026 · EUR · Business"); with a group that has
   no wallets the empty state reads "No wallets in <name>" under the group's name as the title. Wallets and Transactions
@@ -3206,7 +3221,7 @@ titles 13px/600 muted; body 14px; small 12–13px.
 | `--foreground` | `#2B241F` | `#EDEDEF` | text, expense amounts, running-total line |
 | `--muted-foreground` | `#6E6257` | `#A3A5AC` | secondary text |
 | `--accent` | `#BC522C` | `#FF7A59` | primary buttons, Add, chart bars, focus ring, selected pill border |
-| `--accent-hover` | `#A8461F` | `#FF9B80` | hover; also link text on Sand (`--link`) |
+| `--accent-hover` | `#A8461F` | `#FF9B80` | hover; also link text (`--link`, `text-accent-hover`: 5.15:1 on Sand) |
 | `--accent-foreground` | `#FFFFFF` | `#141518` | text on accent |
 | `--accent-soft` | `#F6E1D6` | `#3A2620` | selected pill fill |
 | `--accent-soft-foreground` *(new)* | `#8E3A1B` | `#FFB8A3` | selected pill text |

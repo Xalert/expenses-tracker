@@ -1,7 +1,7 @@
 "use client";
 
 import { usePathname, useSearchParams } from "next/navigation";
-import { useRef, useSyncExternalStore } from "react";
+import { useEffect, useRef, useSyncExternalStore } from "react";
 import { selectGroupAction } from "@/app/(app)/actions";
 import { Select } from "@/components/ui";
 import { GroupDot } from "@/components/wallets/group-dot";
@@ -14,6 +14,36 @@ export type GroupSwitcherProps = {
 };
 
 const noop = () => () => {};
+
+/**
+ * The group a change in the switcher asked for (`""` = All), until the page shows it. Module state, not component
+ * state: it has to outlive the select, which is remounted with the new selection. Only for focus.
+ */
+let pendingChange: string | null = null;
+
+/** Called when the select changes (keyboard or mouse), just before the form is submitted. Exported for tests. */
+export function noteSwitcherChange(value: string): void {
+  pendingChange = value;
+}
+
+/**
+ * After the selection shown changed: put focus back on the (remounted) select when the change came from it and focus
+ * fell to the document, so the next Tab does not start over at the logo. A one-shot; an ordinary page load or a group
+ * change made elsewhere never takes focus, and neither does a change after the user has moved on to another control.
+ * Exported for tests.
+ */
+export function focusSwitcherAfterChange(
+  select: { focus(): void } | null,
+  doc: { activeElement: unknown; body: unknown },
+  selected: string,
+): boolean {
+  const asked = pendingChange;
+  pendingChange = null;
+  if (asked === null || asked !== selected || !select) return false;
+  if (doc.activeElement !== null && doc.activeElement !== doc.body) return false;
+  select.focus();
+  return true;
+}
 
 /**
  * The top bar's wallet-group switcher: "All groups" plus each group. A plain form posting to `selectGroupAction`, so
@@ -29,6 +59,12 @@ export function GroupSwitcher({ groups, selectedId }: GroupSwitcherProps) {
   params.delete("wallet");
   const search = params.toString();
   const formRef = useRef<HTMLFormElement>(null);
+  const selectRef = useRef<HTMLSelectElement>(null);
+  const selectedValue = selectedId === null ? "" : String(selectedId);
+  // The select is keyed on the selection (below), so a change remounts it and focus falls to <body>: give it back.
+  useEffect(() => {
+    focusSwitcherAfterChange(selectRef.current, document, selectedValue);
+  }, [selectedValue]);
   const hydrated = useSyncExternalStore(
     noop,
     () => true,
@@ -49,8 +85,12 @@ export function GroupSwitcher({ groups, selectedId }: GroupSwitcherProps) {
         name="groupId"
         // Uncontrolled and keyed on the selection: the page behind re-renders with the new cookie.
         key={selectedId ?? "all"}
-        defaultValue={selectedId === null ? "" : String(selectedId)}
-        onChange={() => formRef.current?.requestSubmit()}
+        ref={selectRef}
+        defaultValue={selectedValue}
+        onChange={(e) => {
+          noteSwitcherChange(e.currentTarget.value);
+          formRef.current?.requestSubmit();
+        }}
         className="h-10! max-w-44 rounded-full! pl-3.5 text-[13px]! font-semibold"
       >
         <option value="">All groups</option>

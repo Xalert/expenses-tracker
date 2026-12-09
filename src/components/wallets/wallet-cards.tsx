@@ -5,6 +5,7 @@ import { formatMoney } from "@/lib/money";
 import { changeLabel, entryCountLabel, isFlat, sparklinePoints } from "@/lib/wallet-chart";
 import type { WalletWithBalance } from "@/server/wallets";
 import { unarchiveWalletAction } from "@/app/(app)/wallets/actions";
+import { figureStyle } from "@/components/ui/fit-figure";
 import { ActionButton } from "./action-button";
 
 /** This month's figures for one wallet card (from `getWalletMonth`). */
@@ -60,12 +61,13 @@ export function projectedLabel(wallet: WalletWithBalance): string | null {
 export function WalletTile({ wallet, month }: { wallet: WalletWithBalance; month: WalletCardMonth }) {
   const change = month.changeMinor;
   const projected = projectedLabel(wallet);
+  const balance = formatMoney(wallet.balanceMinor, wallet.currency);
   return (
     <li className="min-w-0">
       <Link
         href={`/wallets/${wallet.id}`}
         className={cn(
-          "flex h-full flex-col gap-3 rounded-[18px] border border-border bg-surface p-4 transition-colors sm:p-5",
+          "@container flex h-full flex-col gap-3 rounded-[18px] border border-border bg-surface p-4 transition-colors sm:p-5",
           "hover:border-border-strong focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
         )}
       >
@@ -77,14 +79,17 @@ export function WalletTile({ wallet, month }: { wallet: WalletWithBalance; month
           <BalanceSparkline month={month} />
         </span>
         <span className="flex flex-col gap-1">
+          {/* Never cut: shrinks to fit the card (an @container) down to 16px, then wraps (as InsightCard). */}
           <span
+            style={figureStyle(balance)}
             className={cn(
-              "truncate text-[28px] leading-none font-extrabold tracking-[-0.03em] tabular-nums",
+              "block min-h-7 wrap-anywhere text-[length:clamp(16px,calc(100cqi/var(--figure-ems)),28px)] leading-none",
+              "font-extrabold tracking-[-0.03em] tabular-nums",
               wallet.balanceMinor < 0 ? "text-expense" : "text-foreground",
             )}
           >
             <span className="sr-only">Balance </span>
-            {formatMoney(wallet.balanceMinor, wallet.currency)}
+            {balance}
           </span>
           <span
             className={cn(

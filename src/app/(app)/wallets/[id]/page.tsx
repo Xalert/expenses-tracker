@@ -122,7 +122,7 @@ export default async function WalletPage({ params, searchParams }: Props) {
           <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-4">
             <div className="min-w-0">
               <div className="flex min-w-0 flex-wrap items-center gap-2">
-                <h1 id="wallet-heading" className="min-w-0 truncate text-[22px] font-extrabold text-foreground">
+                <h1 id="wallet-heading" className="min-w-0 text-[22px] font-extrabold wrap-anywhere text-foreground">
                   {wallet.name}
                 </h1>
                 <span

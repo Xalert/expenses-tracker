@@ -141,10 +141,11 @@ function CurrencySections({
       <section key={g.id} aria-labelledby={`wallets-group-${g.id}`} className="flex flex-col gap-5">
         <h2
           id={`wallets-group-${g.id}`}
-          className="flex items-center gap-2 border-b border-border px-1 pb-2 text-lg font-extrabold tracking-tight text-foreground"
+          className="flex min-w-0 items-center gap-2 border-b border-border px-1 pb-2 text-lg font-extrabold tracking-tight text-foreground"
         >
           <GroupDot color={g.color} />
-          {g.name}
+          {/* A heading: a long unbroken name wraps rather than widening the page (DECISIONS, audit sweep). */}
+          <span className="min-w-0 wrap-anywhere">{g.name}</span>
         </h2>
         {own.length === 0 ? (
           <p className="px-1 text-sm text-muted-foreground">No active wallets in this group.</p>

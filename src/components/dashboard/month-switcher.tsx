@@ -48,7 +48,7 @@ export function MonthSwitcher({
   return (
     <div className="flex flex-wrap items-center justify-end gap-x-3 gap-y-1">
       {month !== maxMonth && (
-        <Link href={href(maxMonth)} scroll={false} className="text-xs font-medium text-accent hover:underline">
+        <Link href={href(maxMonth)} scroll={false} className="text-xs font-medium text-accent-hover hover:underline">
           This month
         </Link>
       )}

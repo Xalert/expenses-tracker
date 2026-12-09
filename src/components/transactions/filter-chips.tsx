@@ -572,7 +572,7 @@ export function FilterChips({
             scroll={false}
             title="This month (T)"
             className={cn(
-              "inline-flex min-h-11 items-center rounded-full px-2 text-sm font-semibold text-accent hover:underline sm:min-h-10",
+              "inline-flex min-h-11 items-center rounded-full px-2 text-sm font-semibold text-accent-hover hover:underline sm:min-h-10",
               focusRing,
             )}
           >

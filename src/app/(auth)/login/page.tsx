@@ -29,7 +29,7 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
         {isRegistrationAllowed() && (
           <p className="text-center text-sm text-muted-foreground">
             No account yet?{" "}
-            <Link href="/register" className="font-medium text-accent hover:underline">
+            <Link href="/register" className="font-medium text-accent-hover hover:underline">
               Create one
             </Link>
           </p>
