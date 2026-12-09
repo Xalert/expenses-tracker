@@ -1798,7 +1798,7 @@ per-bank presets) is **out of scope** for the app; the separate Statement Import
   gets "The backup is 70.2 MB; a backup can be at most 64 MB." (no advice to split it). Raise the Server Action /
   request body limit accordingly and reject anything larger with a clear message.
 - CSV reading is tolerant of what spreadsheets do to files: optional BOM, `,` / `;` / tab delimiter (auto-detected
-  from the header line), CRLF or LF, quoted cells with embedded newlines, header names case-insensitive and in
+  from the header line, the first non-empty one), CRLF or LF, quoted cells with embedded newlines, header names case-insensitive and in
   any order, unknown columns ignored, blank lines skipped. Broken quoting (a quote never closed, text after a closing
   quote) is a problem at that line; the reader then drops that record and resyncs on the next physical line, so the
   rows after it are still checked and every problem shows in one preview (a broken header stops there). Amounts go through `parseAmount` with the wallet's

@@ -58,7 +58,7 @@ date,type,wallet,currency,amount,category,note,to_wallet,to_currency,to_amount,g
 
 - Required columns: `date`, `type`, `wallet`, `currency`, `amount`. The others are optional, header names are not
   case-sensitive, columns can be in any order and unknown columns are ignored.
-- **Separators**: comma, semicolon or tab (detected from the first line). Decimal commas (`12,50`) are fine.
+- **Separators**: comma, semicolon or tab (detected from the first non-empty line). Decimal commas (`12,50`) are fine.
 - **Dates**: `2026-03-31` or `31.03.2026`. Slashed dates (`03/04/2026`) are refused, because they are ambiguous.
 - **Types**: `expense`, `income`, `transfer`, `wallet` and `category`.
 - **Amounts** are positive, in the wallet's currency, with no more decimals than the currency has (JPY none, EUR 2,
