@@ -12,7 +12,7 @@
 
 import { isValidCurrency } from "@/lib/currencies";
 import { MAX_BOUND_LENGTH, parseAmountRange, type AmountRangeErrors } from "@/lib/amount-filter";
-import { formatDate, formatMonth, isValidDate, isValidMonth } from "@/lib/dates";
+import { formatDate, formatMonth, isValidDate, isValidPeriodMonth } from "@/lib/dates";
 // Type-only: this module also runs in the browser (the chip row).
 import type { TransactionFilters } from "@/server/transactions";
 
@@ -79,7 +79,7 @@ export function parseListParams(sp: SearchParams): ListParams {
   const pageRaw = first(sp.page);
   const page = pageRaw && /^[1-9]\d{0,6}$/.test(pageRaw) ? Number(pageRaw) : 1;
   return {
-    month: month === "all" || isValidMonth(month) ? month : undefined,
+    month: month === "all" || isValidPeriodMonth(month) ? month : undefined,
     wallet: id(first(sp.wallet)),
     kind: kind === "expense" || kind === "income" || kind === "transfer" ? kind : undefined,
     categories: ids(sp.category),
@@ -257,7 +257,8 @@ export function viewLabel(view: ListView, thisMonth: string): string {
 /** The month the day strip shows: the month in view, or the month of a single selected day. Else null. */
 export function stripMonth(view: ListView): { month: string; selectedDate?: string } | null {
   if (view.type === "month") return { month: view.month };
-  if (view.type === "range" && view.from && view.from === view.to) {
+  // A day before the first period month (an entry in 1900) has no strip: its month has no month before it.
+  if (view.type === "range" && view.from && view.from === view.to && isValidPeriodMonth(view.from.slice(0, 7))) {
     return { month: view.from.slice(0, 7), selectedDate: view.from };
   }
   return null;

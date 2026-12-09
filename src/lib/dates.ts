@@ -53,6 +53,23 @@ export function isValidMonth(value: unknown): value is string {
   return y >= 1900 && y <= 2999 && mo >= 1 && mo <= 12;
 }
 
+/** The first date `isValidDate` accepts (entries may be dated from it on). */
+export const FIRST_DATE = "1900-01-01";
+
+/**
+ * The first month a period view (Overview, /transactions, /categories, /reports, a wallet's page) shows. Entries may be
+ * dated from 1900-01-01, but a month view also reads the month before it (comparisons, a week of rates before the
+ * month), which must itself be a valid month: so January 1900 is reachable only under "All time".
+ */
+export const FIRST_PERIOD_MONTH = "1901-01";
+/** The first year /reports shows (its year view also reads the year before). */
+export const FIRST_PERIOD_YEAR = FIRST_PERIOD_MONTH.slice(0, 4);
+
+/** True for a `YYYY-MM` a period view can show: `isValidMonth` and not before `FIRST_PERIOD_MONTH`. */
+export function isValidPeriodMonth(value: unknown): value is string {
+  return isValidMonth(value) && value >= FIRST_PERIOD_MONTH;
+}
+
 function daysInMonth(year: number, month: number): number {
   return new Date(Date.UTC(year, month, 0)).getUTCDate();
 }

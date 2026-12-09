@@ -7,10 +7,11 @@ import { ConversionNotes, ConvertSwitch } from "@/components/dashboard/conversio
 import { MonthSwitcher } from "@/components/dashboard/month-switcher";
 import { CurrencySwitch, PageHeader } from "@/components/ui";
 import { requireUser } from "@/lib/auth";
+import { budgetsNeedConversion } from "@/lib/budgets";
 import { exchangeRatesEnabled } from "@/lib/config";
 import { getGroupScope } from "@/lib/group-scope";
 import { spendingSplit } from "@/lib/category-split";
-import { isValidMonth, monthRange, todayInZone } from "@/lib/dates";
+import { isValidPeriodMonth, monthRange, todayInZone } from "@/lib/dates";
 import {
   monthConversionNotes,
   overviewHref,
@@ -36,7 +37,7 @@ export default async function CategoriesPage({ searchParams }: Props) {
   const groupId = selected?.id;
   const today = todayInZone(user.timeZone);
   const maxMonth = today.slice(0, 7);
-  const requested = typeof params.month === "string" && isValidMonth(params.month) ? params.month : maxMonth;
+  const requested = typeof params.month === "string" && isValidPeriodMonth(params.month) ? params.month : maxMonth;
   const month = requested > maxMonth ? maxMonth : requested;
 
   // Same rule as the Overview: a held `?currency=` wins, else the month's default. With only archived wallets there
@@ -81,14 +82,15 @@ export default async function CategoriesPage({ searchParams }: Props) {
   // Budgets are account-wide and measured in their own currency over every wallet, whatever the switches above say;
   // in a group scope their progress is not shown.
   const budgetList = await listBudgets(user.id);
-  const allHeld = [...new Set((await listWallets(user.id, { includeArchived: true })).map((w) => w.currency))].sort();
+  const allHeld = (await listWallets(user.id, { includeArchived: true })).map((w) => w.currency);
   const budgetProgress =
     budgetList.length > 0 && !selected
       ? await getMonthBudgets(user.id, {
           month,
           today,
-          convert:
-            allHeld.length > 1 ? (convert ?? (await getConversion(user.id, monthRange(month).from, monthRange(month).to))) : undefined,
+          convert: budgetsNeedConversion(allHeld, budgetList)
+            ? (convert ?? (await getConversion(user.id, monthRange(month).from, monthRange(month).to)))
+            : undefined,
         })
       : null;
 

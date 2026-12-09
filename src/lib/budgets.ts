@@ -15,6 +15,15 @@ export type BudgetFigures = {
 /** How far through the current month today is (`MonthBudgets.elapsed`). */
 export type Elapsed = { day: number; days: number } | null;
 
+/**
+ * Whether the pages pass a conversion to `getMonthBudgets`: when the currencies held (archived wallets included) and
+ * the budgets' own currencies are more than one in all. A budget in a currency no wallet holds any more still counts
+ * the spending of the other currencies, converted.
+ */
+export function budgetsNeedConversion(held: Iterable<string>, budgets: readonly { currency: string }[]): boolean {
+  return new Set([...held, ...budgets.map((b) => b.currency)]).size > 1;
+}
+
 /** Spent ÷ budget: 0 when nothing was spent, above 1 when over. */
 export function budgetShare(b: Pick<BudgetFigures, "spentMinor" | "amountMinor">): number {
   return b.amountMinor > 0 ? b.spentMinor / b.amountMinor : 0;
@@ -22,7 +31,8 @@ export function budgetShare(b: Pick<BudgetFigures, "spentMinor" | "amountMinor">
 
 /** Whole percent spent, rounded down so "100%" means the limit is reached ("<1%" never shows: 0 is 0). */
 export function budgetPercent(b: Pick<BudgetFigures, "spentMinor" | "amountMinor">): number {
-  return Math.floor(budgetShare(b) * 100);
+  // × 100 before ÷, so 145 of 500 is exactly 29 (14500 / 50000 * 100 is 28.999…).
+  return b.amountMinor > 0 ? Math.floor((b.spentMinor * 100) / b.amountMinor) : 0;
 }
 
 /** True once the month's spending is above the limit (reaching it exactly is not over). */

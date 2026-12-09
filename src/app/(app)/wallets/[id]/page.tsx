@@ -12,7 +12,7 @@ import { WalletMonthChart } from "@/components/wallets/wallet-month-chart";
 import { getCurrentUser, requireUser } from "@/lib/auth";
 import { cn } from "@/lib/cn";
 import { currencyName } from "@/lib/currencies";
-import { formatMonth, isValidMonth, todayInZone } from "@/lib/dates";
+import { formatMonth, isValidPeriodMonth, todayInZone } from "@/lib/dates";
 import { walletDayAside } from "@/lib/day-labels";
 import { formatMoney } from "@/lib/money";
 import { monthName } from "@/lib/overview";
@@ -59,7 +59,7 @@ export default async function WalletPage({ params, searchParams }: Props) {
 
   const sp = await searchParams;
   const maxMonth = today.slice(0, 7);
-  const requested = typeof sp.month === "string" && isValidMonth(sp.month) ? sp.month : maxMonth;
+  const requested = typeof sp.month === "string" && isValidPeriodMonth(sp.month) ? sp.month : maxMonth;
   const month = requested > maxMonth ? maxMonth : requested;
   const isCurrentMonth = month === maxMonth;
   const data = await getWalletMonth(user.id, wallet.id, month, { today });

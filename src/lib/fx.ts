@@ -31,9 +31,14 @@ export function convertMinor(minor: number, from: string, to: string, table: Rat
   const rFrom = rateOf(table, from);
   const rTo = rateOf(table, to);
   if (rFrom === null || rTo === null) return null;
-  const major = (minor / 10 ** currencyDecimals(from)) * (rTo / rFrom);
-  const scaled = major * 10 ** currencyDecimals(to);
-  return Math.sign(scaled) * Math.round(Math.abs(scaled));
+  // Multiply before dividing, and scale by the decimals difference, so an exact half (29 US cents at 1 EUR = 2 USD is
+  // 14.5 euro cents) stays exact and rounds away from zero.
+  const shift = currencyDecimals(to) - currencyDecimals(from);
+  const ratio = (minor * rTo) / rFrom;
+  const scaled = shift >= 0 ? ratio * 10 ** shift : ratio / 10 ** -shift;
+  const rounded = Math.round(Math.abs(scaled));
+  // Never -0: a tiny negative amount converts to 0, which formatMoney would print as "-€0.00".
+  return scaled < 0 && rounded !== 0 ? -rounded : rounded;
 }
 
 export type ConvertedTotal = {
@@ -91,10 +96,12 @@ export type DailyRates = { base: string; days: { date: string; rates: Record<str
 
 /**
  * The rate table that applies on `date`: the latest day on or before it (a Saturday uses Friday's rates); a date
- * before the first day uses the first day. Null when there are no days.
+ * before the first day uses the first day, unless the rates are `incomplete` (an outage: the stored days need not
+ * reach back to the date, so there is no rate for it and its currencies are left out). Null when there are no days.
  */
 export function tableOn(daily: DailyRates | null, date: string): RateTable | null {
   if (!daily || daily.days.length === 0) return null;
+  if (daily.incomplete && date < daily.days[0].date) return null;
   let lo = 0;
   let hi = daily.days.length - 1;
   let found = 0;

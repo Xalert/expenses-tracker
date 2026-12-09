@@ -109,7 +109,7 @@ export function formatMoney(
     minimumFractionDigits: decimals,
     maximumFractionDigits: decimals,
     signDisplay: opts.signed ? "exceptZero" : "auto",
-  }).format(minor / 10 ** decimals);
+  }).format(minor / 10 ** decimals + 0); // + 0 turns -0 into 0 ("€0.00", not "-€0.00")
 }
 
 /** Minor units → plain input value (no grouping, `.` decimal), e.g. 123450 EUR → "1234.50", -5 JPY → "-5". */

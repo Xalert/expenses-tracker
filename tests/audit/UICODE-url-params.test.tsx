@@ -1,18 +1,20 @@
 // Audit UICODE: hostile URL values that the pages pass straight into services. Each `it` asserts the correct
 // behaviour (no crash: an empty result), so it fails today.
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { DB } from "@/db";
 import { listFilters, parseListParams } from "@/components/transactions/list-params";
 import { listTransactions } from "@/server/transactions";
 import { getMonthInsights, getMonthTimeline } from "@/server/insights";
 import { createWallet } from "@/server/wallets";
-import { monthRange, shiftMonth } from "@/lib/dates";
-import { getDailyRates } from "@/server/exchange-rates";
+import { isValidPeriodMonth, monthRange, shiftMonth } from "@/lib/dates";
+import { resolveReportPeriod } from "@/lib/reports";
+import { getDailyRates, resetExchangeRatesCache } from "@/server/exchange-rates";
 import { makeUser, useFreshDb } from "../helpers";
 
 let db: DB;
 beforeEach(async () => {
   db = await useFreshDb();
+  resetExchangeRatesCache();
 });
 
 describe("UICODE: URL ids and months", () => {
@@ -31,29 +33,40 @@ describe("UICODE: URL ids and months", () => {
     await expect(listTransactions(u.id, { ...filters, limit: 50, offset: 0 })).resolves.toMatchObject({ total: 0 });
   });
 
-  it("UICODE-2: /?month=1900-01 (a valid month) does not crash the Overview's insights", async () => {
+  it("UICODE-2: /?month=1900-01 is treated as an invalid month; the first period month's insights work", async () => {
     const u = await makeUser(db, "a@example.com");
     await createWallet(u.id, { name: "Cash", currency: "EUR", initialBalanceMinor: 0 });
-    // src/app/(app)/page.tsx accepts any isValidMonth (1900-01 .. 2999-12) and calls these for that month.
-    await expect(getMonthInsights(u.id, { month: "1900-01", currency: "EUR", today: "2026-12-09" })).resolves.toBeTruthy();
+    // src/app/(app)/page.tsx parses ?month with isValidPeriodMonth (an earlier month falls back to the current one).
+    expect(isValidPeriodMonth("1900-01")).toBe(false);
+    await expect(getMonthInsights(u.id, { month: "1901-01", currency: "EUR", today: "2026-12-09" })).resolves.toBeTruthy();
   });
 
-  it("UICODE-2b: the month chart for 1900-01 does not crash", async () => {
+  it("UICODE-2b: the month chart for the first period month (1901-01) does not crash", async () => {
     const u = await makeUser(db, "a@example.com");
-    await expect(getMonthTimeline(u.id, { month: "1900-01", currency: "EUR" })).resolves.toBeTruthy();
+    await expect(getMonthTimeline(u.id, { month: "1901-01", currency: "EUR" })).resolves.toBeTruthy();
   });
 });
 
 
-describe("UICODE: /reports at the 1900 edge", () => {
-  it("UICODE-2d: reports page line 163, the conversion start for ?month=1900-01, does not throw", () => {
-    // src/app/(app)/reports/page.tsx:163, run whenever the user holds two currencies and the view is "All in".
-    expect(() => monthRange(shiftMonth("1900-01", -1)).from).not.toThrow();
+describe("UICODE: /reports at the first period", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+    vi.restoreAllMocks();
   });
 
-  it("UICODE-2e: /reports?year=1900 (the year stepper goes down to 1900): the conversion range does not throw", async () => {
-    // src/app/(app)/reports/page.tsx:163 → convertFrom "1899-01-01" → getConversion → getDailyRates → addDays throws
-    // before any fetch (src/server/exchange-rates.ts:176). EXCHANGE_RATES is on by default.
-    await expect(getDailyRates("1899-01-01", "1900-12-31", Date.parse("2026-12-09T12:00:00Z"))).resolves.not.toThrow();
+  it("UICODE-2d: ?month=1900-01 falls back to the year view; the conversion start for ?month=1901-01 does not throw", () => {
+    expect(resolveReportPeriod({ month: "1900-01" }, "2026-12-09")).toEqual({ kind: "year", year: "2026" });
+    // src/app/(app)/reports/page.tsx, run whenever the user holds two currencies and the view is "All in".
+    expect(() => monthRange(shiftMonth("1901-01", -1)).from).not.toThrow();
+  });
+
+  it("UICODE-2e: ?year=1900 falls back to the current year; the conversion range of 1901 (from 1900-01-01) does not throw", async () => {
+    expect(resolveReportPeriod({ year: "1900" }, "2026-12-09")).toEqual({ kind: "year", year: "2026" });
+    vi.stubEnv("EXCHANGE_RATES", "true");
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ base: "EUR", rates: {} }), { status: 200 })));
+    // The week of rates before `from` stops at 1900-01-01 instead of reaching an invalid 1899 date.
+    await expect(getDailyRates("1900-01-01", "1901-12-31", Date.parse("2026-12-09T12:00:00Z"))).resolves.not.toThrow();
   });
 });
