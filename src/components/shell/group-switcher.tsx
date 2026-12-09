@@ -51,7 +51,7 @@ export function GroupSwitcher({ groups, selectedId }: GroupSwitcherProps) {
         key={selectedId ?? "all"}
         defaultValue={selectedId === null ? "" : String(selectedId)}
         onChange={() => formRef.current?.requestSubmit()}
-        className="h-10 max-w-44 rounded-full! pl-3.5 text-[13px] font-semibold"
+        className="h-10! max-w-44 rounded-full! pl-3.5 text-[13px]! font-semibold"
       >
         <option value="">All groups</option>
         {groups.map((g) => (
