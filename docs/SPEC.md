@@ -52,8 +52,15 @@ this file in the same change and call the deviation out in your final report.
   against a database with data unless confirmed; there is no file to copy any more, so before confirming they print
   a hint to take a backup with the app's JSON export or `pg_dump`. `--no-backup` is accepted and ignored. **`--yes` is
   honoured only when `DATABASE_URL` is set explicitly on that command** (scratch databases); the default dev
-  database (`DEFAULT_DEV_DATABASE_URL`, or an unset `DATABASE_URL`) always asks, and the answer must be the word
-  `reset` — a stray `--yes` or `y` can never wipe it. Not a terminal and no usable `--yes` → refuse. They refuse
+  database (an unset `DATABASE_URL`, or any spelling of `DEFAULT_DEV_DATABASE_URL`) always asks, and the answer must
+  be the word `reset` — a stray `--yes` or `y` can never wipe it. "Any spelling" is decided by
+  `mayBeDefaultDevDatabase` in `scripts/reset-password.mjs` (shared with the password reset below): it resolves the
+  URL the way `pg` does (`?host=` / `?port=` override the URL's own, the database is the path, an empty path falls
+  back to `PGDATABASE` then the user, a missing host or port to `PGHOST` / `PGPORT` then localhost:5432) and treats
+  as the default any `postgres:` / `postgresql:` URL that lands on a loopback host (`localhost` in any case,
+  `127.x.x.x`, `::1`, `0.0.0.0`) at port 5433 and database `expenses` (percent-decoded), whatever the credentials and
+  other query parameters; a URL it cannot read counts as the default too. Another port (5432) or database
+  (`expenses_demo`) is a scratch database. Not a terminal and no usable `--yes` → refuse. They refuse
   outright when `NODE_ENV=production`. Without `--demo`/`--clean` they print usage and exit 1.
 - **Demo mode on its own database.** `npm run dev:demo` runs the seed and then `next dev`, `npm run demo:reset` the
   reset with `--demo --yes`, each step through `node scripts/with-demo-db.mjs <command…>`, which sets
@@ -63,7 +70,8 @@ this file in the same change and call the deviation out in your final report.
   the real database. Scratch databases: put `DATABASE_URL=postgres://…/<scratch>` inline on the same command.
 - **Password reset in development.** `DATABASE_URL=<url> npm run user:reset-password -- <user ID or email>
   [--stdin]` or `make reset-password ID=<user>` (always `expenses_demo`) run `scripts/reset-password.mjs` (Auth →
-  "Forgotten password"). It needs `DATABASE_URL` and refuses `DEFAULT_DEV_DATABASE_URL` outside production;
+  "Forgotten password"). It needs `DATABASE_URL` and, outside production, refuses any spelling of `DEFAULT_DEV_DATABASE_URL` (or a URL it
+  cannot read; the same check as `db:reset --yes`);
   `tests/reset-password.test.ts` keeps its copy of that URL and of the minimum password length in step.
 - **Demo login in the terminal.** When the dev server (`next dev`) opens the database and a user with user ID
   `demo` exists, it logs one line: `[demo] Sign in with user ID demo / password demo-password (if unchanged)`.
