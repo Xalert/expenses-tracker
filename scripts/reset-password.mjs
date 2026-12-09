@@ -13,8 +13,8 @@
  * checks that a hash written here verifies there.
  *
  * DATABASE_URL is required (the container has it). Outside production it refuses the development default database
- * (`expenses` on localhost:5433, the owner's real data) under any spelling of its URL, and a URL it cannot read, like
- * `npm run db:reset -- --yes` does (both use `mayBeDefaultDevDatabase` below).
+ * (`expenses` on port 5433, the owner's real data) on any host and under any spelling of its URL, and a URL it cannot
+ * read, like `npm run db:reset -- --yes` does (both use `mayBeDefaultDevDatabase` below).
  */
 import { randomBytes, scrypt } from "node:crypto";
 import { pathToFileURL } from "node:url";
@@ -89,9 +89,6 @@ export async function resetPassword(client, identifier, password) {
   }
 }
 
-// Hosts that reach this machine's own Postgres port (where the development database is published).
-const LOOPBACK_HOSTS = new Set(["localhost", "::1", "0.0.0.0", "::", "::ffff:127.0.0.1"]);
-
 /**
  * The host, port and database `url` connects to, resolved the way `pg` (pg-connection-string + its defaults) does:
  * `?host=` and `?port=` override the URL's own; the database comes from the path (a `?dbname=` / `?database=`
@@ -128,10 +125,13 @@ export function databaseTarget(url, env = process.env) {
 }
 
 /**
- * Whether `url` may be the development default database (`expenses` on localhost:5433, the owner's real data), however
- * it is spelled: `postgresql://`, 127.0.0.1 / [::1] / LOCALHOST, other credentials, extra query parameters, a
- * percent-encoded name, `?host=` / `?port=` overrides. A URL that cannot be read counts as "may be" (callers ask or
- * refuse). Used by this script and by `npm run db:reset` (scripts/reset.ts).
+ * Whether `url` may be the development default database (`expenses` on port 5433, the owner's real data), however it
+ * is spelled: `postgresql://`, other credentials, extra query parameters, a percent-encoded name, `?host=` / `?port=`
+ * overrides, PG* variables. The host is not looked at: 127.1, `localhost.`, 2130706433, a name in /etc/hosts or this
+ * machine's own name all reach the same server, and no list of loopback spellings is complete, so port 5433 with
+ * database `expenses` on any host "may be" it (a remote one of that name and port is treated the same way). A URL
+ * that cannot be read counts as "may be" too (callers ask or refuse). Used by this script and by `npm run db:reset`
+ * (scripts/reset.ts).
  * @param {string | undefined} url
  * @param {Record<string, string | undefined>} [env]
  */
@@ -139,8 +139,7 @@ export function mayBeDefaultDevDatabase(url, env = process.env) {
   const target = databaseTarget(url, env);
   if (!target) return true;
   const dev = /** @type {{ host: string, port: number, database: string }} */ (databaseTarget(DEFAULT_DEV_DATABASE_URL, {}));
-  const loopback = LOOPBACK_HOSTS.has(target.host) || /^127(\.\d{1,3}){3}$/.test(target.host);
-  return loopback && target.port === dev.port && target.database === dev.database;
+  return target.port === dev.port && target.database === dev.database;
 }
 
 /**
@@ -152,7 +151,7 @@ export function mayBeDefaultDevDatabase(url, env = process.env) {
 export function databaseUrlProblem(url, nodeEnv, env = process.env) {
   if (!url) return "DATABASE_URL is not set. Pass it on the same command, e.g. DATABASE_URL=postgres://… node scripts/reset-password.mjs demo";
   if (nodeEnv !== "production" && mayBeDefaultDevDatabase(url, env)) {
-    return "Refusing the default development database (expenses on localhost:5433: real data), or a DATABASE_URL that cannot be read. Use expenses_demo or a scratch database.";
+    return "Refusing the default development database (database expenses on port 5433, on any host: real data), or a DATABASE_URL that cannot be read. Use expenses_demo or a scratch database.";
   }
   return null;
 }

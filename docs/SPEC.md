@@ -57,9 +57,10 @@ this file in the same change and call the deviation out in your final report.
   `mayBeDefaultDevDatabase` in `scripts/reset-password.mjs` (shared with the password reset below): it resolves the
   URL the way `pg` does (`?host=` / `?port=` override the URL's own, the database is the path, an empty path falls
   back to `PGDATABASE` then the user, a missing host or port to `PGHOST` / `PGPORT` then localhost:5432) and treats
-  as the default any `postgres:` / `postgresql:` URL that lands on a loopback host (`localhost` in any case,
-  `127.x.x.x`, `::1`, `0.0.0.0`) at port 5433 and database `expenses` (percent-decoded), whatever the credentials and
-  other query parameters; a URL it cannot read counts as the default too. Another port (5432) or database
+  as the default any `postgres:` / `postgresql:` URL that lands on port 5433 and database `expenses`
+  (percent-decoded) **on any host**, whatever the credentials and other query parameters: no list of loopback
+  spellings is complete (`127.1`, `localhost.`, `2130706433`, a name in /etc/hosts, the machine's own name), so the
+  host is not looked at; a URL it cannot read counts as the default too. Another port (5432) or database
   (`expenses_demo`) is a scratch database. Not a terminal and no usable `--yes` → refuse. They refuse
   outright when `NODE_ENV=production`. Without `--demo`/`--clean` they print usage and exit 1.
 - **Demo mode on its own database.** `npm run dev:demo` runs the seed and then `next dev`, `npm run demo:reset` the
@@ -322,7 +323,7 @@ budgets explicitly, before the wallets and categories they point at.
   20-character password and prints it, or with `--stdin` reads one (at least 8 characters, one trailing newline
   dropped), and deletes all of that user's sessions, in one transaction. The identifier is looked up like the
   sign-in field. `DATABASE_URL` is required; outside `NODE_ENV=production` it refuses the development default
-  database (`expenses` on localhost:5433). Shipped in the image (`/app/scripts/`, copied by the Dockerfile and
+  database (`expenses` on port 5433, on any host). Shipped in the image (`/app/scripts/`, copied by the Dockerfile and
   traced by `outputFileTracingIncludes`); `pg` comes from the standalone output. In development:
   `DATABASE_URL=<url> npm run user:reset-password -- <user>` or `make reset-password ID=<user>` (demo database).
 - **Changing the password (`/account`).** A signed-in user changes their password by giving the current one and

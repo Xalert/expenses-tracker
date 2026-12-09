@@ -199,7 +199,7 @@ the Dockerfile's build stage and may import only what the standalone output ship
   (what `dev:demo` / `demo:reset` do) or a throwaway database, with `DATABASE_URL=<url>` inline on the
   same command every time (`DATABASE_URL=postgres://expenses:expenses@localhost:5433/expenses_demo npm run db:reset
   -- --demo --yes`), never via `export` or earlier in a `&&` chain: a failed step before it silently leaves the
-  default database as the target. `db:reset --yes` refuses the default database (any spelling of `DEFAULT_DEV_DATABASE_URL`,
-  a URL it cannot read, or an unset `DATABASE_URL`; `mayBeDefaultDevDatabase` in `scripts/reset-password.mjs`) for
+  default database as the target. `db:reset --yes` refuses the default database (database `expenses` on port 5433 on any host,
+  however spelled; a URL it cannot read; or an unset `DATABASE_URL`; `mayBeDefaultDevDatabase` in `scripts/reset-password.mjs`) for
   this reason. There is no file to copy before a reset: take a `pg_dump` or the JSON
   export first.
