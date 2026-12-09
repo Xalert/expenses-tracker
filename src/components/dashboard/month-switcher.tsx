@@ -7,14 +7,15 @@ import { MonthGrid } from "@/components/ui/month-grid";
 import { ChevronIcon } from "@/components/ui/picker-icons";
 import { Popover } from "@/components/ui/popover";
 import { cn } from "@/lib/cn";
-import { formatMonth, shiftMonth } from "@/lib/dates";
+import { FIRST_PERIOD_MONTH, formatMonth, shiftMonth } from "@/lib/dates";
 
 const arrow =
   "inline-flex size-8 items-center justify-center rounded-lg text-muted-foreground transition-colors " +
   "hover:bg-surface-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring";
 
 /**
- * "‹ November 2026 ›" — the month lives in the URL (`?month=YYYY-MM`); no navigating past `maxMonth`. The arrows are
+ * "‹ November 2026 ›" — the month lives in the URL (`?month=YYYY-MM`); no navigating past `maxMonth` or before
+ * `FIRST_PERIOD_MONTH`. The arrows are
  * plain links (they work without JS); the label opens a month picker to jump anywhere, and "This month" goes back.
  * `extraParams` are kept on every link (e.g. `{ currency: "EUR" }` → `/?month=2026-10&currency=EUR`).
  * `maxMonth` is the current month (the user's today, `todayInZone`): "This month" goes there and the grid marks it.
@@ -41,6 +42,7 @@ export function MonthSwitcher({
     const qs = params.toString();
     return qs ? `${basePath}?${qs}` : basePath;
   };
+  const hasPrev = prev >= FIRST_PERIOD_MONTH;
   const hasNext = next <= maxMonth;
 
   return (
@@ -52,9 +54,15 @@ export function MonthSwitcher({
       )}
       <div ref={anchor} className="relative">
         <div className="flex items-center gap-1 rounded-xl border border-border bg-surface p-1 shadow-xs">
-          <Link href={href(prev)} className={arrow} aria-label={`Previous month, ${formatMonth(prev)}`} scroll={false}>
-            <ChevronIcon dir="left" />
-          </Link>
+          {hasPrev ? (
+            <Link href={href(prev)} className={arrow} aria-label={`Previous month, ${formatMonth(prev)}`} scroll={false}>
+              <ChevronIcon dir="left" />
+            </Link>
+          ) : (
+            <span className={cn(arrow, "pointer-events-none opacity-40")} aria-hidden="true">
+              <ChevronIcon dir="left" />
+            </span>
+          )}
           <button
             ref={trigger}
             type="button"

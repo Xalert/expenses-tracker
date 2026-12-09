@@ -3,7 +3,7 @@ import { and, asc, desc, eq, gte, lt, lte, max, sql } from "drizzle-orm";
 import { getDb } from "@/db";
 import { exchangeRateDays, exchangeRates } from "@/db/schema";
 import { exchangeRatesEnabled } from "@/lib/config";
-import { addDays, todayISO } from "@/lib/dates";
+import { FIRST_DATE, addDays, isValidDate, todayISO } from "@/lib/dates";
 import { RATES_BASE, type Conversion, type DailyRates, type RateTable } from "@/lib/fx";
 import { manualRatesFor } from "./manual-rates";
 
@@ -173,7 +173,9 @@ export async function getDailyRates(from: string, to: string, now: number = Date
   if (!exchangeRatesEnabled()) return null;
   const today = todayISO(new Date(now));
   const end = to > today ? today : to;
-  const start = addDays(from, -LOOKBACK_DAYS);
+  // The week before `from` stops at the first supported date (a /reports year view of 1901 reads all of 1900).
+  const lookback = addDays(from, -LOOKBACK_DAYS);
+  const start = isValidDate(lookback) ? lookback : FIRST_DATE;
   if (start > end) return null;
   const missing = await daysToFetch(start, end, now);
   let incomplete = false;

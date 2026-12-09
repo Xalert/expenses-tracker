@@ -10,7 +10,7 @@ import { requireUser } from "@/lib/auth";
 import { exchangeRatesEnabled } from "@/lib/config";
 import { getGroupScope } from "@/lib/group-scope";
 import { spendingSplit } from "@/lib/category-split";
-import { isValidMonth, monthRange, todayInZone } from "@/lib/dates";
+import { isValidPeriodMonth, monthRange, todayInZone } from "@/lib/dates";
 import {
   monthConversionNotes,
   overviewHref,
@@ -36,7 +36,7 @@ export default async function CategoriesPage({ searchParams }: Props) {
   const groupId = selected?.id;
   const today = todayInZone(user.timeZone);
   const maxMonth = today.slice(0, 7);
-  const requested = typeof params.month === "string" && isValidMonth(params.month) ? params.month : maxMonth;
+  const requested = typeof params.month === "string" && isValidPeriodMonth(params.month) ? params.month : maxMonth;
   const month = requested > maxMonth ? maxMonth : requested;
 
   // Same rule as the Overview: a held `?currency=` wins, else the month's default. With only archived wallets there

@@ -10,7 +10,7 @@ import { ChevronIcon } from "@/components/ui/picker-icons";
 import { Popover } from "@/components/ui/popover";
 import { cn } from "@/lib/cn";
 import { amountRangeLabel, type AmountRangeErrors } from "@/lib/amount-filter";
-import { formatMonth, shiftMonth } from "@/lib/dates";
+import { FIRST_PERIOD_MONTH, formatMonth, shiftMonth } from "@/lib/dates";
 import { GroupDot } from "@/components/wallets/group-dot";
 import { listHref, monthHref, resolveView, toggleIdHref, viewLabel, type ListParams } from "./list-params";
 import { NO_SCRIPT_AMOUNT_ID, NO_SCRIPT_MONTH_ID } from "./no-script-filters";
@@ -265,16 +265,20 @@ function MonthPanel({
         }}
       />
       <div className="flex items-center justify-between gap-1 border-t border-surface-muted pt-2">
-        <Link
-          href={monthHref(params, prev, thisMonth)}
-          scroll={false}
-          onClick={onDone}
-          className={cn(link, "text-muted-foreground hover:bg-surface-muted hover:text-foreground")}
-          aria-label={`Previous month, ${formatMonth(prev)}`}
-        >
-          <ChevronIcon dir="left" className="size-4" />
-          {formatMonth(prev).split(" ")[0].slice(0, 3)}
-        </Link>
+        {prev >= FIRST_PERIOD_MONTH ? (
+          <Link
+            href={monthHref(params, prev, thisMonth)}
+            scroll={false}
+            onClick={onDone}
+            className={cn(link, "text-muted-foreground hover:bg-surface-muted hover:text-foreground")}
+            aria-label={`Previous month, ${formatMonth(prev)}`}
+          >
+            <ChevronIcon dir="left" className="size-4" />
+            {formatMonth(prev).split(" ")[0].slice(0, 3)}
+          </Link>
+        ) : (
+          <span />
+        )}
         <Link
           href={monthHref(params, "all", thisMonth)}
           scroll={false}

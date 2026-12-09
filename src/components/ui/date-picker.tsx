@@ -234,6 +234,7 @@ export function CalendarPanel({
           value={value ? monthOf(value) : null}
           thisMonth={monthOf(today)}
           focusMonth={viewMonth}
+          minMonth={MIN_MONTH}
           maxMonth={maxMonth}
           autoFocus
           onSelect={(month) => {

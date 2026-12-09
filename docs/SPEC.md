@@ -714,6 +714,15 @@ returns `0` for zero — callers that need > 0 must check), `formatMoney(minor, 
 names, common ones (EUR, USD, GBP, RON, CHF, JPY, CAD, AUD, SEK, NOK, DKK, PLN, HUF, CZK) pinned first;
 `PINNED_CURRENCIES`, `currencyName(code)`, `isValidCurrency(code)` (uppercase 3-letter code only).
 `src/lib/dates.ts`: `todayInZone(timeZone, now?)` (the user's today, see Auth → "Today"), `todayISO()`, `currentMonth()` (server local time: the fallback, scripts and tests), `isValidDate`, `isValidMonth`,
+`FIRST_DATE` (`"1900-01-01"`, the first date `isValidDate` accepts), `FIRST_PERIOD_MONTH` (`"1901-01"`) /
+`FIRST_PERIOD_YEAR` (`"1901"`) and `isValidPeriodMonth(value)` (`isValidMonth` from `FIRST_PERIOD_MONTH` on): **the
+first month and year a period view shows.** A month view also reads the month before it (the comparison line, the
+previous month's dashed line, a week of rates before it) and the /reports year view the year before, so January
+1900 and the year 1900 have no period view; entries dated in 1900 are still valid and listed under "All time". Every
+page that takes `?month=` (`/`, `/transactions`, `/categories`, `/wallets/<id>`, `/reports`) parses it with
+`isValidPeriodMonth`: an earlier month is treated as an invalid one (the page's usual fallback), the month and period
+switchers and the period `MonthGrid`s do not step before it, and `getMonthTimeline` / `getMonthInsights` /
+`getMonthReport` reject an earlier month as VALIDATION. `getDailyRates`' week before `from` stops at `FIRST_DATE`.
 `monthRange(month) → { from, to }` (inclusive), `shiftMonth(month, delta)`, `addDays(date, n)`, `addMonths(date, n)`
 (day clamped to the target month: `"2026-01-31"` + 1 → `"2026-02-28"`), `formatDate(date)`
 (`"5 Nov 2026"`), `formatMonth(month)` (`"November 2026"`).
@@ -758,7 +767,8 @@ All primitives are exported from `@/components/ui`. They take normal HTML props 
   grid: see `moveDate`; one day is in the Tab order (roving tabindex); moving past the shown month changes month.
 - `MonthGrid` (client) `{ value: 'YYYY-MM' | null; thisMonth: 'YYYY-MM' /* the user's, from the server */; onSelect(month); minMonth?; maxMonth?; focusMonth?; autoFocus?; yearAction?: { label; isPressed(year); onSelect(year) } }` —
   year stepper (‹ 2026 ›) over a 3 × 4 grid of `aria-pressed` month buttons; months outside the bounds are
-  disabled; the current month has a ring when not selected. Keyboard: see `moveMonth`; roving tabindex. With
+  disabled (`minMonth` defaults to `FIRST_PERIOD_MONTH`, the date picker's month view passes `"1900-01"`); the
+  current month has a ring when not selected. Keyboard: see `moveMonth`; roving tabindex. With
   `yearAction` (only the /reports period dropdown), a full-width button for the shown year sits between the stepper
   and the months: its `label` ("Whole year", accessible name "Whole year, 2026"), `aria-pressed` from `isPressed`,
   in the Tab order; the other users pass nothing and are unchanged.
@@ -2683,7 +2693,7 @@ by category. The year view was added 2026-11-25, the month view 2026-12-02.
 
 ### Rules
 
-- **Period**: `?month=YYYY-MM` (valid, `isValidMonth`) → the month view of that month; a month after the current
+- **Period**: `?month=YYYY-MM` (valid, `isValidPeriodMonth`: from 1901-01) → the month view of that month; a month after the current
   month (the account's today, `todayInZone`) is clamped to it. A valid `month` wins over `year`. Otherwise the year
   view (`?year=`, below); `/reports` with no parameters is the current year. `resolveReportPeriod`.
 - **What counts**: expenses and income only (transfers never count, as everywhere), dated in the year (or month), on every
@@ -2708,9 +2718,9 @@ by category. The year view was added 2026-11-25, the month view 2026-12-02.
   of the previous month: the 1st to today against the 1st to `addMonths(today, -1)` (the day clamped to the previous
   month's last day: 31 Mar → 28/29 Feb). January compares with December of the previous year (named "December
   2025"; a month of the same year is named alone, "October"). Future-dated entries: as for the year.
-- **Year**: `?year=YYYY` (four digits, 1900 or later), default the current year in the account's time zone
-  (`todayInZone`); a later year is clamped to the current one, anything invalid is the current year. No stepping
-  into the future or before 1900.
+- **Year**: `?year=YYYY` (four digits, `FIRST_PERIOD_YEAR` = 1901 or later: the view also reads the year before),
+  default the current year in the account's time zone (`todayInZone`); a later year is clamped to the current one,
+  anything invalid (1900 included) is the current year. No stepping into the future or before 1901.
 - **Currency**: `resolveOverviewCurrency` — a held `?currency=` (archived wallets included) wins, else the currency
   with the most expense + income entries in the year (`pickDefaultCurrencyBetween`, the same rule as
   `pickDefaultCurrency` over a date range), else (only archived wallets) their first currency by code. The month
@@ -2783,8 +2793,9 @@ fraction; percent } | null }`: with `limit + 1` or fewer all are shown; with mor
   entries in March 2024" (no chart, no tables, no cards).
 - **Period dropdown** (`components/reports/period-switcher.tsx`, client; props are plain data: `period`, `maxMonth`,
   `currency` (only when it came from the URL), `view`): a bordered control — previous arrow (plain link, 44px), the
-  label button, next arrow (inert at the current year / month). Year view: "2026", the arrows step years (1900 to the
-  current year). Month view: "November 2026", the arrows step months (not past the current month). The label is a
+  label button, next arrow (inert at the current year / month). Year view: "2026", the arrows step years (1901 to the
+  current year). Month view: "November 2026", the arrows step months (not past the current month, not before
+  1901-01). The label is a
   button with a small down `ChevronIcon` (`aria-haspopup="dialog"`, `aria-expanded`, named "2026, choose a
   period" by `aria-label`: a visually hidden span gave "2026 , choose a period" in a flex button) opening a `Popover` (`role="dialog"`, "Choose a period") with a `MonthGrid` (max the current month; the
   month view's month selected) and its `yearAction` "Whole year" for the shown year (pressed when the year view

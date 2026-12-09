@@ -9,7 +9,7 @@ import { Card, CardHeader, CurrencySwitch, EmptyState, InsightCard, LinkButton, 
 import { requireUser } from "@/lib/auth";
 import { exchangeRatesEnabled } from "@/lib/config";
 import { getGroupScope } from "@/lib/group-scope";
-import { formatMonth, isValidMonth, monthRange, shiftMonth, todayInZone } from "@/lib/dates";
+import { formatMonth, isValidPeriodMonth, monthRange, shiftMonth, todayInZone } from "@/lib/dates";
 import { convertedTotal, tableFor, tableOn } from "@/lib/fx";
 import { formatMoney } from "@/lib/money";
 import {
@@ -47,7 +47,7 @@ export default async function OverviewPage({ searchParams }: Props) {
   const params = await searchParams;
   const today = todayInZone(user.timeZone);
   const maxMonth = today.slice(0, 7);
-  const requested = typeof params.month === "string" && isValidMonth(params.month) ? params.month : maxMonth;
+  const requested = typeof params.month === "string" && isValidPeriodMonth(params.month) ? params.month : maxMonth;
   const month = requested > maxMonth ? maxMonth : requested;
   const { selected } = await getGroupScope();
   const groupId = selected?.id;

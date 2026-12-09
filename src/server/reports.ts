@@ -4,7 +4,7 @@ import { getDb } from "@/db";
 import { categories, transactions, wallets } from "@/db/schema";
 import { compareCategoryNames } from "@/lib/category-order";
 import { isValidCurrency } from "@/lib/currencies";
-import { isValidDate, isValidMonth, monthRange, shiftMonth } from "@/lib/dates";
+import { isValidDate, isValidPeriodMonth, monthRange, shiftMonth } from "@/lib/dates";
 import { ServiceError } from "@/lib/errors";
 import { isGroupColor, type GroupColor } from "@/lib/group-colors";
 import { comparisonThrough, isValidYear, monthComparisonThrough, yearMonths } from "@/lib/reports";
@@ -201,7 +201,7 @@ export async function getMonthReport(
   userId: number,
   opts: { month: string; currency: string; today: string; groupId?: number; convert?: ConvertOption },
 ): Promise<MonthReport> {
-  if (!isValidMonth(opts.month)) throw new ServiceError("VALIDATION", "Invalid month.", "month");
+  if (!isValidPeriodMonth(opts.month)) throw new ServiceError("VALIDATION", "Invalid month.", "month");
   if (typeof opts.currency !== "string" || !isValidCurrency(opts.currency)) {
     throw new ServiceError("VALIDATION", "Choose a valid currency.", "currency");
   }
