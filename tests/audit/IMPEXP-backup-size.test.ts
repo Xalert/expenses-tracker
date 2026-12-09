@@ -86,9 +86,11 @@ describe("IMPEXP backup size", () => {
       ok: false,
       error: "The files in “two.zip” are larger than 5 MB in total once unpacked. Import them in smaller groups.",
     });
+    // REVIEW-6: the lone zipped .json gets the backup limit only when its first bytes start like a backup.
     const renamed = zipSync({ "data.json": strToU8(csv) });
-    const expanded = expandUploads([upload("data.zip", renamed)]);
-    if (!expanded.ok) throw new Error(expanded.error);
-    expect((await previewImport(u.id, expanded.files)).problems[0].message).toMatch(/larger than 5 MB/);
+    expect(expandUploads([upload("data.zip", renamed)])).toEqual({
+      ok: false,
+      error: "The files in “data.zip” are larger than 5 MB in total once unpacked. Import them in smaller groups.",
+    });
   });
 });

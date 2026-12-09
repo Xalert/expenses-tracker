@@ -57,9 +57,10 @@ this file in the same change and call the deviation out in your final report.
   `mayBeDefaultDevDatabase` in `scripts/reset-password.mjs` (shared with the password reset below): it resolves the
   URL the way `pg` does (`?host=` / `?port=` override the URL's own, the database is the path, an empty path falls
   back to `PGDATABASE` then the user, a missing host or port to `PGHOST` / `PGPORT` then localhost:5432) and treats
-  as the default any `postgres:` / `postgresql:` URL that lands on a loopback host (`localhost` in any case,
-  `127.x.x.x`, `::1`, `0.0.0.0`) at port 5433 and database `expenses` (percent-decoded), whatever the credentials and
-  other query parameters; a URL it cannot read counts as the default too. Another port (5432) or database
+  as the default any `postgres:` / `postgresql:` URL that lands on port 5433 and database `expenses`
+  (percent-decoded) **on any host**, whatever the credentials and other query parameters: no list of loopback
+  spellings is complete (`127.1`, `localhost.`, `2130706433`, a name in /etc/hosts, the machine's own name), so the
+  host is not looked at; a URL it cannot read counts as the default too. Another port (5432) or database
   (`expenses_demo`) is a scratch database. Not a terminal and no usable `--yes` → refuse. They refuse
   outright when `NODE_ENV=production`. Without `--demo`/`--clean` they print usage and exit 1.
 - **Demo mode on its own database.** `npm run dev:demo` runs the seed and then `next dev`, `npm run demo:reset` the
@@ -192,8 +193,10 @@ budgets explicitly, before the wallets and categories they point at.
   - User ID rules: 3–32 characters from `a–z`, `0–9`, `.`, `_`, `-`; must start with a letter or digit; compared
     and stored lowercased (so `Alex` and `alex` are the same account); never contains `@`, which is what keeps it
     distinguishable from an email. Unique.
-  - Email, when given: valid, stored lowercased, unique among accounts that have one. An empty field means "no
-    email" (stored as NULL, never as an empty string).
+  - Email, when given: valid, at most 320 characters (`EMAIL_MAX`), stored lowercased, unique among accounts that
+    have one. An empty field means "no email" (stored as NULL, never as an empty string).
+  - Password: 8–1024 characters (`MIN_PASSWORD_LENGTH`, `MAX_PASSWORD_LENGTH` in `src/lib/constants.ts`), at
+    registration, on a change and in `scripts/reset-password.mjs`; over the maximum → "Use at most 1024 characters."
   - First name / surname, when given: trimmed, at most 80 characters each; empty → NULL.
   - **Sign-in takes one identifier field, "User ID or email"**: a value containing `@` is looked up as an email,
     anything else as a user ID. Both are case-insensitive. 
@@ -320,7 +323,7 @@ budgets explicitly, before the wallets and categories they point at.
   20-character password and prints it, or with `--stdin` reads one (at least 8 characters, one trailing newline
   dropped), and deletes all of that user's sessions, in one transaction. The identifier is looked up like the
   sign-in field. `DATABASE_URL` is required; outside `NODE_ENV=production` it refuses the development default
-  database (`expenses` on localhost:5433). Shipped in the image (`/app/scripts/`, copied by the Dockerfile and
+  database (`expenses` on port 5433, on any host). Shipped in the image (`/app/scripts/`, copied by the Dockerfile and
   traced by `outputFileTracingIncludes`); `pg` comes from the standalone output. In development:
   `DATABASE_URL=<url> npm run user:reset-password -- <user>` or `make reset-password ID=<user>` (demo database).
 - **Changing the password (`/account`).** A signed-in user changes their password by giving the current one and
@@ -380,7 +383,10 @@ budgets explicitly, before the wallets and categories they point at.
   Sign-out is `signOutAction` in `src/app/(app)/actions.ts`.
 - Login failures return one generic message ("Invalid user ID, email or password"), taking similar time whether
   or not the account exists (see "Rate limiting" for repeated failures). The login form field is named `identifier`; an empty or blank identifier never
-  matches an account (also not one without email).
+  matches an account (also not one without email). An identifier longer than `SIGN_IN_IDENTIFIER_MAX` (320, the
+  longest email; `src/lib/user-id.ts`) or a password longer than `MAX_PASSWORD_LENGTH` gets the same generic message
+  at once (the over-long identifier is not echoed back): it never becomes a rate-limiter key and is never hashed. On
+  `/account`, a current password over the maximum is answered "That is not your current password." without a check.
 
 ## Layout
 
@@ -1071,7 +1077,10 @@ at a time it has a currency switch (`?currency=XXX`, see `pickDefaultCurrency`).
   each calendar day asked about in `exchange_rate_days`. The database is looked up first and only the days it has
   no current answer for are fetched (one request for the span from the first to the last such day). A day's answer
   is final once it was fetched after that day ended (UTC); a day fetched on or before itself (today) is fetched
-  again after 6 h. A response with no days is accepted for a weekend-only range, else it is a failure.
+  again after 6 h. A response with no days is accepted for a weekend-only range, else it is a failure. Days before
+  the provider's first day (`PROVIDER_FIRST_DATE`, 1999-01-04, the start of the ECB series; Frankfurter answers 404
+  for a range entirely before it) are never asked for: the fetch range is clamped to start there, a range entirely
+  before it fetches nothing and is neither a failure nor `incomplete` (those days simply have no provider rate).
 - **Outage**: the request fails → the most recent stored day on or before each date is used (the stored days of
   the range plus the latest stored day before it), the result carries `incomplete: true`, the notes say "rates
   from <date>", and the next try waits 10 min (in memory, per process). A date before every stored day then has no
@@ -2028,8 +2037,12 @@ Date,Wallet,Type,Category name,Amount,Currency,Note,Labels,Author
   nested zips are skipped. The zip itself counts towards the 5 MB upload limit, and its unpacked files count towards
   the same 5 MB (checked against the sizes the zip declares before inflating, so a zip bomb is refused cheaply, then on
   the inflated data, then by the service on the text) and towards the 50 files. A zip that is the whole selection and
-  holds exactly one importable file, named `.json`, gets the backup limit (64 MB unpacked) in these checks; the
-  service then checks that the text really starts like a backup and applies 5 MB otherwise. Errors: "The files in
+  holds exactly one importable file, named `.json`, whose first 256 bytes start like a backup gets the backup limit
+  (64 MB unpacked) in these checks; only those first bytes are inflated to tell (`zipEntryHead`: fflate's streaming
+  `Unzip` fed 1 KiB at a time and stopped once it has them), so a `.json` that is not a backup keeps 5 MB and is
+  refused from its declared size before it is inflated. When the head cannot be read that way the file is inflated
+  and its first 256 bytes decide before it is decoded. The service then checks the text again and applies 5 MB to
+  anything that is not a backup. Errors: "The files in
   “x.zip” are larger than 5 MB in total once unpacked…", "The backup in “x.zip” is 70.2 MB once unpacked; a backup can
   be at most 64 MB.", "“x.zip” could not be read as a zip file (…)", "“x.zip” contains no CSV or JSON files to
   import.", "51 files were selected (counting the files inside zips)…". Zips and plain files can be mixed; the
@@ -2141,7 +2154,8 @@ escapeFormula(v) / unescapeFormula(v)
 //   backup, unpacked); IMPORT_MAX_REQUEST_BYTES = 65 MiB (= bodySizeLimit = proxyClientMaxBodySize),
 //   IMPORT_TOO_LARGE_MESSAGE (src/proxy.ts → the panel), importTooLargeMessage(fileCount), backupTooLargeMessage(bytes,
 //   zipName?), mayBeBackupFile(files) /* the browser's check: one .json or .zip */
-// src/server/import-upload.ts: isZip(bytes), expandUploads({ name, bytes }[]) → { ok: true; files: ImportFileInput[] } | { ok: false; error }
+//   ACTION_MAX_REQUEST_BYTES = 1 MiB + REQUEST_TOO_LARGE_MESSAGE (src/proxy.ts: every other action / form post)
+// src/server/import-upload.ts: isZip(bytes), zipEntryHead(zip, name) → first 256 bytes | null, expandUploads({ name, bytes }[]) → { ok: true; files: ImportFileInput[] } | { ok: false; error }
 // src/lib/dates.ts: resolveTimeZone(value) → { timeZone /* canonical IANA or "UTC" */; fallback }, dateInTimeZone(instantMs, zone)
 
 // src/server/export.ts
@@ -2230,7 +2244,11 @@ type BrokenTransferRow = { direction; walletKey | null; currency | null; amountM
   `next-action` header) answers a POST whose `Content-Length` exceeds `IMPORT_MAX_REQUEST_BYTES` (= the body limit, 65 MiB)
   with a 413 `text/plain` body `IMPORT_TOO_LARGE_MESSAGE` ("The upload is too large: the selected files can be at most
   5 MB in total, or 64 MB for a single backup…"); the Next.js client turns exactly that content type into an Error carrying the body, and the panel
-  shows it. Anything else that makes the action call fail shows "The upload failed. Check your connection (and any
+  shows it. Because the body limit is global, the same proxy holds every other Server Action / form post (any path
+  but a `/data` action, the sign-in and register forms included) to `ACTION_MAX_REQUEST_BYTES` (1 MiB, Next's
+  default; no other form posts a file or long text): a larger declared `Content-Length` gets a 413 `text/plain`
+  `REQUEST_TOO_LARGE_MESSAGE` ("The request is too large."). Requests without a `Content-Length` are left to Next's
+  limit (a reverse proxy may re-chunk a body). Anything else that makes the action call fail shows "The upload failed. Check your connection (and any
   proxy upload limit)…". The panel's file input accepts `.zip` too, and the "What can be imported" disclosure links
   to the user guide `docs/IMPORTING.md` (on GitHub: the app does not serve its docs).
 - Rules settled while building:

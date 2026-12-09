@@ -10,7 +10,7 @@ import { PGlite } from "@electric-sql/pglite";
 import { sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/pglite";
 import { migrate } from "drizzle-orm/pglite/migrator";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import {
   DEFAULT_DEV_DATABASE_URL,
   describeDatabase,
@@ -47,8 +47,13 @@ async function sqlState(run: () => PromiseLike<unknown>): Promise<string | null>
 afterEach(() => setDb(undefined));
 
 describe("migrations on an empty database", () => {
+  // A new, freshly migrated PGlite for each test, made in the hook so its start-up does not count against the test.
+  let db: DB;
+  beforeEach(async () => {
+    db = await createTestDatabase();
+  }, 30_000);
+
   it("create the app tables and record themselves in drizzle's own schema", async () => {
-    const db = await createTestDatabase();
     const tables = await rows<{ table_name: string }>(
       db,
       sql`select table_name from information_schema.tables where table_schema = 'public' order by table_name`,
@@ -71,19 +76,24 @@ describe("migrations on an empty database", () => {
     ]);
     const applied = await rows<{ n: string }>(db, sql`select count(*) as n from drizzle.__drizzle_migrations`);
     expect(Number(applied[0].n)).toBeGreaterThan(0);
-  }, 30_000); // a new PGlite in the test body: slow while the whole suite starts its databases in parallel
+  });
 
   it("are a no-op the second time", async () => {
-    const db = await createTestDatabase();
     const count = async () =>
       Number((await rows<{ n: string }>(db, sql`select count(*) as n from drizzle.__drizzle_migrations`))[0].n);
     const before = await count();
     await migrate(db as never, { migrationsFolder: resolveMigrationsDir() });
     expect(await count()).toBe(before);
-  }, 30_000);
+  });
 });
 
 describe("pending migrations (the line logged before migrating)", () => {
+  // One migrated database for the tests that only read its status, made in a hook (see above).
+  let migrated: DB;
+  beforeAll(async () => {
+    migrated = await createTestDatabase();
+  }, 30_000);
+
   it("an empty database: every migration is pending, announced as a plain line", async () => {
     const db = drizzle({ client: new PGlite() }) as unknown as DB;
     const status = await migrationStatus(db);
@@ -96,14 +106,12 @@ describe("pending migrations (the line logged before migrating)", () => {
   });
 
   it("a migrated database: nothing pending, no line", async () => {
-    const db = await createTestDatabase();
-    const status = await migrationStatus(db);
+    const status = await migrationStatus(migrated);
     expect(status).toEqual({ existing: true, pending: [] });
     expect(migrationNotice(status)).toBeNull();
   });
 
   it("an existing database with a newer migration in the folder: a warning naming it", async () => {
-    const db = await createTestDatabase();
     const dir = mkdtempSync(path.join(tmpdir(), "migrations-"));
     try {
       cpSync(resolveMigrationsDir(), dir, { recursive: true });
@@ -113,7 +121,7 @@ describe("pending migrations (the line logged before migrating)", () => {
       journal.entries.push({ idx: journal.entries.length, version: "7", when: lastWhen + 1000, tag: "9999_next", breakpoints: true });
       writeFileSync(journalPath, JSON.stringify(journal));
       writeFileSync(path.join(dir, "9999_next.sql"), "select 1;");
-      const status = await migrationStatus(db, dir);
+      const status = await migrationStatus(migrated, dir);
       expect(status).toEqual({ existing: true, pending: ["9999_next"] });
       const notice = migrationNotice(status);
       expect(notice?.warn).toBe(true);

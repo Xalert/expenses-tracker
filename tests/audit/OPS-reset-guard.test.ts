@@ -124,6 +124,9 @@ describe("OPS-1 mayBeDefaultDevDatabase (shared by db:reset and reset-password.m
     "postgres://expenses:expenses@localhost:5433",
     "postgres://expenses:expenses@localhost:5433/",
     "  postgres://expenses:expenses@localhost:5433/expenses  ",
+    // REVIEW-4: the host is not looked at (127.1, a hostname or a LAN address reach the same server).
+    "postgres://expenses:expenses@db.example:5433/expenses",
+    "postgres://expenses:expenses@localhost:5433/expenses?host=db.example",
   ])("OPS-1: %s may be the default dev database", async (url) => {
     const { mayBeDefaultDevDatabase } = await import("../../scripts/reset-password.mjs");
     expect(mayBeDefaultDevDatabase(url, env)).toBe(true);
@@ -143,9 +146,7 @@ describe("OPS-1 mayBeDefaultDevDatabase (shared by db:reset and reset-password.m
     "postgres://expenses:expenses@localhost:5433/expenses_demo",
     "postgres://expenses:expenses@localhost:5433/expenses2",
     "postgres://expenses:expenses@localhost:5433/scratch?sslmode=disable",
-    "postgres://expenses:expenses@db.example:5433/expenses",
     "postgres://expenses:expenses@localhost:5433/expenses?port=5434",
-    "postgres://expenses:expenses@localhost:5433/expenses?host=db.example",
     "postgres://other@localhost:5433",
   ])("OPS-1: %s is another database (usable with --yes)", async (url) => {
     const { mayBeDefaultDevDatabase } = await import("../../scripts/reset-password.mjs");
@@ -155,7 +156,7 @@ describe("OPS-1 mayBeDefaultDevDatabase (shared by db:reset and reset-password.m
   it("OPS-1: PG* variables fill in what the URL leaves out, as pg does", async () => {
     const { mayBeDefaultDevDatabase } = await import("../../scripts/reset-password.mjs");
     expect(mayBeDefaultDevDatabase("postgres://u@localhost/expenses", { PGPORT: "5433" })).toBe(true);
-    expect(mayBeDefaultDevDatabase("postgres:///expenses?port=5433", { PGHOST: "db.example" })).toBe(false);
+    expect(mayBeDefaultDevDatabase("postgres:///expenses?port=5433", { PGHOST: "db.example" })).toBe(true); // REVIEW-4: any host
     expect(mayBeDefaultDevDatabase("postgres:///expenses?port=5433", {})).toBe(true);
     expect(mayBeDefaultDevDatabase("postgres://u@localhost:5433", { PGDATABASE: "expenses" })).toBe(true);
     expect(mayBeDefaultDevDatabase("postgres://u@localhost:5433", { PGDATABASE: "expenses_demo" })).toBe(false);

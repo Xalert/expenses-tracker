@@ -16,9 +16,10 @@ import {
   wallets,
 } from "@/db/schema";
 import { ServiceError } from "@/lib/errors";
+import { MAX_PASSWORD_LENGTH } from "@/lib/constants";
 import { MIN_PASSWORD_LENGTH, getDummyPasswordHash, hashPassword, verifyPassword } from "@/lib/password";
 import { canonicalTimeZone } from "@/lib/time-zone";
-import { NAME_MAX, displayName, normalizeUserId, userIdProblem } from "@/lib/user-id";
+import { EMAIL_MAX, NAME_MAX, displayName, normalizeUserId, userIdProblem } from "@/lib/user-id";
 import { isPgId, pgError } from "./_validate";
 import { seedDefaultCategories } from "./categories";
 import { seedDefaultGroup } from "./wallet-groups";
@@ -78,6 +79,7 @@ function parseUsername(value: string | null | undefined): string {
 
 function parseEmail(value: string | null | undefined): string | null {
   const email = normalizeEmail(value ?? "") || null;
+  if (email !== null && email.length > EMAIL_MAX) throw new ServiceError("VALIDATION", `Use at most ${EMAIL_MAX} characters.`, "email");
   if (email !== null && !EMAIL_RE.test(email)) {
     throw new ServiceError("VALIDATION", "Enter a valid email address, or leave it empty.", "email");
   }
@@ -119,6 +121,9 @@ export async function registerUser(input: RegisterInput): Promise<UserView> {
   const timeZone = canonicalTimeZone(input.timeZone);
   if ((input.password ?? "").length < MIN_PASSWORD_LENGTH) {
     throw new ServiceError("VALIDATION", `Use at least ${MIN_PASSWORD_LENGTH} characters.`, "password");
+  }
+  if (input.password.length > MAX_PASSWORD_LENGTH) {
+    throw new ServiceError("VALIDATION", `Use at most ${MAX_PASSWORD_LENGTH} characters.`, "password");
   }
 
   const db = await getDb();
@@ -232,6 +237,9 @@ export async function changePassword(
   await verifyCurrentPassword(userId, input.currentPassword);
   if ((input.newPassword ?? "").length < MIN_PASSWORD_LENGTH) {
     throw new ServiceError("VALIDATION", `Use at least ${MIN_PASSWORD_LENGTH} characters.`, "newPassword");
+  }
+  if (input.newPassword.length > MAX_PASSWORD_LENGTH) {
+    throw new ServiceError("VALIDATION", `Use at most ${MAX_PASSWORD_LENGTH} characters.`, "newPassword");
   }
 
   const passwordHash = await hashPassword(input.newPassword); // slow: outside the transaction

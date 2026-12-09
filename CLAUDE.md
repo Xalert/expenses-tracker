@@ -78,8 +78,9 @@ inherited `DATABASE_URL` is replaced; a `DEMO_DATABASE_URL` naming any other dat
 mutations are Server Actions. The only route handlers are `GET /api/health` and the three `GET /api/export/*`
 downloads — route handlers are not covered by the `(app)` layout, so they check the session themselves.
 `src/proxy.ts` (Next 16's middleware) does only two things: it explains a reverse proxy that drops `Host` (the
-Server Action origin check, `src/lib/origin-check.ts`) and answers an over-limit import upload with the app's
-message. It is not an auth layer.
+Server Action origin check, `src/lib/origin-check.ts`) and answers an over-limit post with the app's message (an
+import upload to `/data` over 65 MB; any other action or form post over 1 MB, since the raised body limit is global).
+It is not an auth layer.
 
 ```
 page.tsx (Server Component) ──────────────► src/server/*.ts ──► Drizzle ──► PostgreSQL
@@ -198,7 +199,7 @@ the Dockerfile's build stage and may import only what the standalone output ship
   (what `dev:demo` / `demo:reset` do) or a throwaway database, with `DATABASE_URL=<url>` inline on the
   same command every time (`DATABASE_URL=postgres://expenses:expenses@localhost:5433/expenses_demo npm run db:reset
   -- --demo --yes`), never via `export` or earlier in a `&&` chain: a failed step before it silently leaves the
-  default database as the target. `db:reset --yes` refuses the default database (any spelling of `DEFAULT_DEV_DATABASE_URL`,
-  a URL it cannot read, or an unset `DATABASE_URL`; `mayBeDefaultDevDatabase` in `scripts/reset-password.mjs`) for
+  default database as the target. `db:reset --yes` refuses the default database (database `expenses` on port 5433 on any host,
+  however spelled; a URL it cannot read; or an unset `DATABASE_URL`; `mayBeDefaultDevDatabase` in `scripts/reset-password.mjs`) for
   this reason. There is no file to copy before a reset: take a `pg_dump` or the JSON
   export first.

@@ -3,6 +3,10 @@
 export const USER_ID_MIN = 3;
 export const USER_ID_MAX = 32;
 export const NAME_MAX = 80;
+/** The longest email address (the ceiling of the address format). */
+export const EMAIL_MAX = 320;
+/** The longest sign-in identifier that can name an account: a user ID or an email. */
+export const SIGN_IN_IDENTIFIER_MAX = Math.max(USER_ID_MAX, EMAIL_MAX);
 /** 3–32 of a–z 0–9 . _ -, starting with a letter or digit. Applied to the lowercased value. */
 export const USER_ID_RE = /^[a-z0-9][a-z0-9._-]{2,31}$/;
 export const USER_ID_HINT = `${USER_ID_MIN}–${USER_ID_MAX} characters: letters, digits, dots, dashes and underscores; start with a letter or digit.`;
