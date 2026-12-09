@@ -15,7 +15,8 @@ const arrow =
   "inline-flex size-11 items-center justify-center rounded-[11px] text-muted-foreground transition-colors " +
   "hover:bg-surface-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring";
 
-const quickLink = "py-1 text-xs font-medium text-accent hover:underline";
+// Link text on the page background takes the link colour (`--accent-hover`): the accent is 4.19:1 on Sand.
+const quickLink = "py-1 text-xs font-medium text-accent-hover hover:underline";
 
 export type PeriodSwitcherProps = {
   period: ReportPeriod;

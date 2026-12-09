@@ -189,7 +189,7 @@ export default async function OverviewPage({ searchParams }: Props) {
       >
         <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
           <div className="min-w-0">
-            <h1 id="overview-heading" className="text-sm font-semibold text-muted-foreground">
+            <h1 id="overview-heading" className="text-sm font-semibold wrap-anywhere text-muted-foreground">
               {formatMonth(month)} · {currency}
               {selected && ` · ${selected.name}`}
             </h1>
@@ -251,6 +251,7 @@ export default async function OverviewPage({ searchParams }: Props) {
         <InsightCard
           title="Top category"
           value={topCategory ? topCategory.categoryName : "—"}
+          truncateValue
           sub={
             topCategory
               ? `${topCategory.sharePercent}% of spending · ${money(topCategory.amountMinor)}`

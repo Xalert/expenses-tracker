@@ -59,7 +59,7 @@ function RuleRow({ rule }: { rule: RecurringView }) {
         />
         <div className="min-w-0 flex-1">
           <h2 className="truncate font-semibold text-foreground">{rule.categoryName}</h2>
-          <p className="text-[13px] text-muted-foreground">{meta}</p>
+          <p className="text-[13px] wrap-anywhere text-muted-foreground">{meta}</p>
         </div>
         <p
           className={cn(

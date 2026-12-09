@@ -180,6 +180,7 @@ function GroupPanel({
               action={archiveGroupAction.bind(null, group.id)}
               label={`Archive ${group.name}`}
               pendingLabel="Archiving…"
+              buttonClassName="max-w-full"
               confirmMessage={`Archive the group “${group.name}”? Its wallets will be hidden until you unarchive it.`}
               onDone={() => {
                 row.close({ restoreFocus: false });
@@ -202,7 +203,7 @@ function GroupPanel({
           />
         ) : (
           canArchive && (
-            <p className="text-sm text-muted-foreground">
+            <p className="text-sm wrap-anywhere text-muted-foreground">
               “{group.name}” has {walletsLabel(group.walletCount)}. Move or delete them first to delete the group.
             </p>
           )
