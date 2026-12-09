@@ -2963,21 +2963,23 @@ Vercel or any hosted platform; remove any create-next-app Vercel boilerplate (RE
     removing the line and `docker compose rm -sf backup-scheduled` (an `up` does not stop a container whose profile
     went away). `BACKUP_DIR` must start with `/` or `./`: Compose reads a bare name as a named volume.
 - **Postgres major upgrade** (`deploy/pg-major-upgrade.sh [-C dir] [--yes] <new-major>`, bash): run where the Compose
-  file is (`compose.yaml` or `docker-compose.yml`; refuses with `COMPOSE_FILE` set). Refuses when `db` is not
-  running, the target is not newer than the server's major, the data is not on a named volume, the target volume
+  file is (`compose.yaml` or `docker-compose.yml`; refuses with `COMPOSE_FILE` set). Refuses when the Compose file has no `backup`
+  service, `db` is not running, the target is not newer than the server's major, the data is not on a named volume, the target volume
   `<project>_pg-data-<major>` already exists, or an override file exists that it did not write; asks for the word
   `upgrade` unless `--yes`. Then, with the recovery armed (an `EXIT` trap behind an `armed` flag, not an `ERR` trap:
   under `set -e` a failure inside a function or a subshell exits without running an `ERR` trap, and the `EXIT` trap
   runs once however the script ends, an interrupt included): stops the app, and a running
   `backup-scheduled` container (found by its Compose labels, so that it cannot dump a half-restored database; one
-  that has gone meanwhile is fine, one still running afterwards is a failure); dumps to `backups/before-postgres-<major>-<time>.dump`
-  (always `./backups`, whatever `BACKUP_DIR` says), checks it
-  with `pg_restore --list` and records the row count of every `public` table; writes the Compose override
+  that has gone meanwhile is fine, one still running afterwards is a failure); dumps to `before-postgres-<major>-<time>.dump` in the
+  backup folder (`BACKUP_DIR`, default `./backups`): `docker compose exec -T db pg_dump` piped into a one-off
+  `docker compose run --rm --no-deps -T backup` container that writes `<name>.partial` (umask 077), then a second one
+  that checks it is not empty, runs `pg_restore --list` on it and renames it, so the file is written by root in the
+  container like the backups and an operator without `sudo` (in the `docker` group) can run the script; records the row count of every `public` table; writes the Compose override
   (`compose.override.yaml` / `docker-compose.override.yml`, first line `# Written by deploy/pg-major-upgrade.sh`)
   with `db`, `backup` and (when the Compose file defines it) `backup-scheduled` on `postgres:<major>-alpine`,
   `PGDATA=/var/lib/postgresql/data` (the 18+ images default
   elsewhere) and `db` on the new volume `pg-data-<major>`; `docker compose up -d --wait db`; `pg_restore
-  --exit-on-error`; compares the row counts and the server major; `docker compose up -d` (with `--profile
+  --exit-on-error` in `db`, fed by a `backup` container that reads the dump; compares the row counts and the server major; `docker compose up -d` (with `--profile
   backup-scheduled` when that container was running). The override's literal image wins over `POSTGRES_VERSION`,
   and the script says so at the end when the variable is set. Any failure from the stopping of the app on moves
   the override aside (`.failed-<time>`, restoring a previous one), starts the old setup again and exits non-zero; if

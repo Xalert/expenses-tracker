@@ -500,8 +500,10 @@ bash pg-major-upgrade.sh 18
 From a clone, `bash deploy/pg-major-upgrade.sh 18`. It shows the plan and asks you to type `upgrade`, then:
 
 1. stops the app (and the scheduled backup, if it is running) and takes a fresh dump,
-   `backups/before-postgres-18-<time>.dump` next to the Compose file, checks it with `pg_restore --list` and counts
-   the rows of every table;
+   `before-postgres-18-<time>.dump` in the [backup folder](#backup) (`./backups` next to the Compose file, or
+   `BACKUP_DIR`), checks it with `pg_restore --list` and counts the rows of every table. The file is written through
+   a one-off `backup` container, like the backups themselves, so it belongs to `root` like them and the script needs
+   no `sudo`: an account in the `docker` group is enough;
 2. writes a Compose override file (`compose.override.yaml` next to `compose.yaml`, `docker-compose.override.yml`
    next to `docker-compose.yml`; Compose merges it in by itself) that puts `db` and the backup services on
    `postgres:18-alpine` and `db` on a **new** volume, `<project>_pg-data-18`;
@@ -516,7 +518,8 @@ override aside and starts the old database and the app again. Afterwards: to go 
 since), `docker compose down`, delete the override file, `docker compose up -d`; once you are satisfied, remove the
 old volume yourself with the `docker volume rm` line the script prints. Keep running `docker compose` from that
 folder without `-f`, or the override is not loaded and the old database comes back. It refuses to start when the
-database is on a bind mount or the override file already exists and was not written by it; then do it by hand: take
+database is on a bind mount, the Compose file has no `backup` service (a copy older than the backup services: download
+the current one first), or the override file already exists and was not written by it; then do it by hand: take
 a [backup](#backup), stop everything, point `db` at an empty volume or folder with the new image, start `db`,
 [restore](#restore), start the app.
 

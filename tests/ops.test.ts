@@ -221,6 +221,18 @@ describe("Compose files", () => {
     expect(script).toMatch(/scheduled_block="  backup-scheduled:\n    image: postgres:\$target-alpine"/);
   });
 
+  it("OPS-2: the Postgres upgrade script writes and reads its dump through a backup container, not as the caller", () => {
+    const script = read("deploy/pg-major-upgrade.sh");
+    expect(script).toContain('backup_run() { dc run --rm --no-deps -T backup "$1"; }');
+    // Nothing in the backup folder is touched by the calling user (root owns it on Linux).
+    expect(script).not.toMatch(/mkdir -p backups|> "\$dump|< "\$dump|mv "\$dump/);
+    expect(script).toMatch(/dc exec -T db pg_dump -U expenses -Fc expenses \|\n\s+backup_run "umask 077; cat > /);
+    expect(script).toMatch(/backup_run "cat '\/backups\/\$dump_name'" < \/dev\/null \|\n\s+dc exec -T db pg_restore /);
+    // Refused before anything is stopped when there is no backup service to run.
+    expect(script.indexOf("has no backup service")).toBeLessThan(script.indexOf("armed=1\n"));
+    for (const file of ["deploy/compose.yaml", "docker-compose.yml"]) expect(read(file)).toMatch(/^ {2}backup:/m);
+  });
+
   it("the Postgres upgrade script recovers through an EXIT trap, armed before anything is stopped", () => {
     const script = read("deploy/pg-major-upgrade.sh");
     // Not an ERR trap: under `set -e` a failure inside a function (dc, psql_db) exits without running it.
