@@ -20,44 +20,49 @@ task on a realistic path; **low** = an edge case, a cosmetic fault, or a documen
 
 | ID | Severity | Finding | Status |
 | --- | --- | --- | --- |
-| OPS-1 | high | `db:reset --yes` and `reset-password.mjs` reach the real dev database through another spelling of its URL | STATUS |
-| AUTH-1 | medium | A names-only profile save resets the /account password-guess counter | STATUS |
-| CORE-1 | medium | In a group scope, /categories offers Remove and the kind switch for a category used in another group | STATUS |
-| TIME-4 | medium | During a rates outage, a date before every stored rate is converted at a later day's rate | STATUS |
-| TIME-5 | medium | A budget in a currency no wallet holds counts no spending | STATUS |
-| IMPEXP-4 | medium | The app's own backup cannot be imported past about 25,000 entries | STATUS |
-| UICODE-3 | medium | `?wallet=` outside the selected group: the list is filtered, the chip and day strip are not | STATUS |
-| UICODE-5 | medium | The Add dialog over an edit page repeats every field id | STATUS |
-| OPS-2 | medium | `pg-major-upgrade.sh` cannot write its dump into a Docker-created `./backups` | STATUS |
-| IMPORTER-1 | medium | A move left out as "same wallet" stays left out after the wallets are changed | STATUS |
-| IMPORTER-3 | medium | Removing the earlier of two overlapping exports leaves the later one's rows unticked | STATUS |
-| AUTH-1b | low | A names-only profile save is refused while locked if the password field is filled | STATUS |
-| AUTH-2 | low | Parallel sign-in attempts all get past the five-failure limit | STATUS |
-| AUTH-3 | low | Signing out a device with an id above 2147483647 answers 500 | STATUS |
-| AUTH-4 / UICODE-1 | low | Ids above 2147483647 in `?wallet=`, `?category=`, `?tag=`, `?group=` answer 500 | STATUS |
-| CORE-2 | low | A transfer's two wallets cannot be swapped when one is archived | STATUS |
-| CORE-3 | low | Tags sort by UTF-16 code unit, not by code point as SPEC says | STATUS |
-| CORE-4 | low | Amounts near 2^53 minor units are accepted and then lose precision | STATUS |
-| CORE-5 | low | "1,500" in a three-decimal currency is read as 1.500 | STATUS |
-| TIME-1 | low | Converted amounts round exact halves down | STATUS |
-| TIME-2 | low | Whole-percent figures lose a percent to floating point | STATUS |
-| TIME-3 / UICODE-2 | low | January 1900, which the pickers offer, answers 500 | STATUS |
-| TIME-6 | low | One converted month shows two totals (Overview and /reports) | STATUS |
-| UICODE-4 | low | A tiny negative converted balance shows "-€0.00" | STATUS |
-| UICODE-6 | low | Two class overrides on shared controls have no effect | STATUS |
-| IMPEXP-1 | low | A CSV export filtered by category, tag or amount writes rows for unused wallets | STATUS |
-| IMPEXP-2 | low | The CSV of an account with a transfer between two same-named wallets cannot be imported back | STATUS |
-| IMPEXP-3 | low | A semicolon CSV that starts with a blank line is refused | STATUS |
-| OPS-3 | low | A backup written while the clock is behind is pruned by the run that wrote it | STATUS |
-| OPS-4 | low | Five statements in SPEC about the build and the database module are out of date | STATUS |
-| OPS-5 | low | `.env.example`, SELF-HOSTING and a DECISIONS row are out of step with the code | STATUS |
-| IMPORTER-2 | low | Remembered wallets bring back wallets the context file left out as archived | STATUS |
-| IMPORTER-4 | low | "Use these" does not re-check pairs, so a hidden row blocks the download | STATUS |
-| IMPORTER-5 | low | A Wise conversion with a zero-decimal currency is not recognised | STATUS |
-| IMPORTER-6 | low | `chunkText` can return a piece longer than its limit | STATUS |
-| IMPORTER-7 | low | STATEMENT-IMPORTER.md describes the old rule for own-account transfers | STATUS |
+| OPS-1 | high | `db:reset --yes` and `reset-password.mjs` reach the real dev database through another spelling of its URL | Fixed |
+| AUTH-1 | medium | A names-only profile save resets the /account password-guess counter | Fixed |
+| CORE-1 | medium | In a group scope, /categories offers Remove and the kind switch for a category used in another group | Fixed |
+| TIME-4 | medium | During a rates outage, a date before every stored rate is converted at a later day's rate | Fixed |
+| TIME-5 | medium | A budget in a currency no wallet holds counts no spending | Fixed |
+| IMPEXP-4 | medium | The app's own backup cannot be imported past about 25,000 entries | Fixed |
+| UICODE-3 | medium | `?wallet=` outside the selected group: the list is filtered, the chip and day strip are not | Fixed |
+| UICODE-5 | medium | The Add dialog over an edit page repeats every field id | Fixed |
+| OPS-2 | medium | `pg-major-upgrade.sh` cannot write its dump into a Docker-created `./backups` | Fixed |
+| IMPORTER-1 | medium | A move left out as "same wallet" stays left out after the wallets are changed | Fixed |
+| IMPORTER-3 | medium | Removing the earlier of two overlapping exports leaves the later one's rows unticked | Fixed |
+| UILIVE-1 | medium | On a phone, any past month of /transactions scrolls sideways | Fixed |
+| AUTH-1b | low | A names-only profile save is refused while locked if the password field is filled | Fixed |
+| AUTH-2 | low | Parallel sign-in attempts all get past the five-failure limit | Fixed |
+| AUTH-3 | low | Signing out a device with an id above 2147483647 answers 500 | Fixed |
+| AUTH-4 / UICODE-1 | low | Ids above 2147483647 in `?wallet=`, `?category=`, `?tag=`, `?group=` answer 500 | Fixed |
+| CORE-2 | low | A transfer's two wallets cannot be swapped when one is archived | Fixed |
+| CORE-3 | low | Tags sort by UTF-16 code unit, not by code point as SPEC says | Fixed |
+| CORE-4 | low | Amounts near 2^53 minor units are accepted and then lose precision | Fixed |
+| CORE-5 | low | "1,500" in a three-decimal currency is read as 1.500 | Recorded |
+| TIME-1 | low | Converted amounts round exact halves down | Fixed |
+| TIME-2 | low | Whole-percent figures lose a percent to floating point | Fixed |
+| TIME-3 / UICODE-2 | low | January 1900, which the pickers offer, answers 500 | Fixed |
+| TIME-6 | low | One converted month shows two totals (Overview and /reports) | Fixed |
+| UICODE-4 | low | A tiny negative converted balance shows "-€0.00" | Fixed |
+| UICODE-6 | low | Two class overrides on shared controls have no effect | Fixed |
+| UILIVE-2 | low | A name at its maximum length without spaces pushes the Add form and the wallet edit header off a phone screen | Fixed |
+| UILIVE-3 | low | The group switcher's hidden "Go" button is a Tab stop | Fixed |
+| UILIVE-5 | low | Very large amounts widen the page at 375px, and a day total can wrap after its minus sign | Fixed |
+| IMPEXP-1 | low | A CSV export filtered by category, tag or amount writes rows for unused wallets | Fixed |
+| IMPEXP-2 | low | The CSV of an account with a transfer between two same-named wallets cannot be imported back | Recorded |
+| IMPEXP-3 | low | A semicolon CSV that starts with a blank line is refused | Fixed |
+| OPS-3 | low | A backup written while the clock is behind is pruned by the run that wrote it | Fixed |
+| OPS-4 | low | Five statements in SPEC about the build and the database module are out of date | Fixed |
+| OPS-5 | low | `.env.example`, SELF-HOSTING and a DECISIONS row are out of step with the code | Fixed |
+| IMPORTER-2 | low | Remembered wallets bring back wallets the context file left out as archived | Fixed |
+| IMPORTER-4 | low | "Use these" does not re-check pairs, so a hidden row blocks the download | Fixed |
+| IMPORTER-5 | low | A Wise conversion with a zero-decimal currency is not recognised | Fixed |
+| IMPORTER-6 | low | `chunkText` can return a piece longer than its limit | Fixed |
+| IMPORTER-7 | low | STATEMENT-IMPORTER.md describes the old rule for own-account transfers | Fixed |
 
-No finding lets one user reach another user's rows, and none stores a wrong amount on a realistic path.
+Forty findings: one high, eleven medium, twenty-eight low. Thirty-eight are fixed in this pull request and two are
+recorded. No finding lets one user reach another user's rows, and none stores a wrong amount on a realistic path.
 
 ## Operations and documents (OPS)
 
@@ -252,7 +257,43 @@ currency select, `h-10` on the group switcher) lost to the shared control's own 
 
 ## Interface, in a browser (UILIVE)
 
-UILIVE_SECTION
+A production build on a throwaway database, driven with Playwright and the system Chrome: every route at 1440,
+1024, 768 and 375 pixels wide, light and dark, as the demo account, as a new account with nothing in it, and as an
+account filled through the interface with edge data (names at their maximum length without spaces, emoji and
+right-to-left text, amounts from 0.01 to the largest the form took, a yen and a dinar wallet, entries in 1971 and
+2030, a cross-currency transfer, archived rows). The proofs are browser scripts and screenshots, kept outside the
+repository; the fixes were checked by running the same scripts against a new build.
+
+### UILIVE-1 (medium): the month links under the list do not wrap
+
+On `/transactions` for any month but the current one, the row "‹ October 2026 · This month · December 2026 ›" is
+482 pixels wide and does not wrap, so at 320 to 414 pixels the whole page scrolls sideways and the last link is cut
+off. The current month has no "This month" link, which is why the 375-pixel layout test (current month only) passed.
+
+### UILIVE-2 (low): unbroken names at their maximum length
+
+A wallet name of 60 characters or a category name of 40, without a space, made its pill run out of the card on
+`/transactions/new` and in the Add dialog, and the wallet edit page's header did not wrap. Everywhere else such
+names are cut with an ellipsis.
+
+### UILIVE-3 (low): an invisible Tab stop
+
+With scripts on, the group switcher keeps its no-JavaScript "Go" button for screen readers only, but it stayed in
+the Tab order: focus landed on a one-pixel control and nothing on screen showed it.
+
+### UILIVE-5 (low): very large amounts at 375 pixels
+
+The Overview's headline and a wallet page's balance ran out of their card for amounts in the billions, and the
+joined day total "-€1,000,000,000.00 · +¥1,234,567 · -KWD 12.345" could break right after the last minus sign, so
+the next line read as a positive amount.
+
+The sweep also confirmed CORE-4 on screen: an entry typed as €90,071,992,547,409.91 was listed as …409.90.
+
+Found sound in the browser: no overflow, console error or 5xx on any route for the demo and the empty account; the
+floating Add button never covers the last row; dialog buttons stay reachable down to 375×600; a refused save keeps
+the dialog open with everything typed; Escape, back and forward, reload and a double-click on submit behave; 65
+hostile URLs each give a clean 404, an ignored parameter or a clear message, and `returnTo=//example.com` never
+leaves the site; Tab order, pill pickers, the date picker and popovers work from the keyboard.
 
 ## Statement Importer (IMPORTER)
 
@@ -288,7 +329,28 @@ its limit. STATEMENT-IMPORTER.md still said the model returns no category for an
 
 Not counted above. Each is a place a reviewer believed was wrong and could not show.
 
-UNPROVEN_SECTION
+- `safeReturnTo("/..//evil.com")` is accepted and normalises to a path starting `//`. How the client router follows
+  a redirect to it was not checked; `returnTo=//example.com` itself is refused.
+- `ALLOW_REGISTRATION` keeps registration open for any value that is not `false`, `0`, `no` or `off`, a typo such as
+  `disabled` included.
+- `updateTransfer` reads the transfer outside its database transaction and returns it afterwards; a delete landing
+  in between would return nothing where the type promises a transfer.
+- An entry created while its wallet or category is being deleted can end in a foreign-key error (a 500). The delete
+  side now locks its row; the insert side does not. Recorded in DECISIONS.
+- `getDailyRates` takes "today" from the server's clock while stored days are judged in UTC, and one failed range
+  marks every converted view incomplete for ten minutes. Recorded in DECISIONS.
+- The CSV row limit also counts wallet and category rows, so an account of exactly 50,000 entries may export a CSV
+  it cannot import in one piece.
+- Bulk edit's "Select all N matching" stays ticked across a page or filter change (the count and the confirmation
+  are redrawn). Without JavaScript, "Select all shown" is carried into the next filter change, and the category
+  filter drops an unknown id where the tag filter keeps it.
+- Opening another row on /transactions discards unsaved edits in the open one without asking.
+- `pg-major-upgrade.sh`: if the last `up -d` fails after the app has started on the new database, the rollback
+  leaves what the app wrote in that moment in the new volume only. Recorded in DECISIONS.
+- Statement Importer: a Wise PDF that repeats its header on every page may add header text to a row split across a
+  page break; Wise and Revolut PDF amounts without decimals are not read; the ING Business foreign amount may be
+  read a hundred times too large if printed with a decimal point; nothing warns when the CSV passes the app's import
+  limits. Recorded in DECISIONS.
 
 ## Checked and found sound
 

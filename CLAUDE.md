@@ -30,6 +30,9 @@ shipped as a Docker image (run with a Postgres container by the Compose files).
 - `docs/IMPORTING.md` — the user guide to import and export (linked from /data). Keep it in line with SPEC's
   "Import / export" when an import rule changes.
 - `CHANGELOG.md` — `## Unreleased` collects user-visible changes; `make release` turns it into a version section.
+- `docs/audits/` — dated review reports (first: `2026-12-09-project-sweep.md`). A report is a record of what was found
+  on its date, not a living document: do not edit one to match later code. The tests in `tests/audit/` are the proofs
+  of its findings, one `it` per finding named by its ID (`CORE-1`, `TIME-4`, …); keep the ID when changing one.
 - `docs/STATEMENT-IMPORTER.md` — the claude.ai Artifact in `tools/statement-importer/` that turns bank statements
   into this app's CSV (prompts, memory, harness). Not part of the Next.js app; eslint ignores `tools/**`, and
   `tests/statement-importer-csv.test.ts` keeps its CSV writer in line with `src/lib/csv.ts`.

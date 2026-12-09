@@ -6,6 +6,56 @@ the last tag are used instead) and starts a new one. See [`docs/DEVELOPMENT.md`]
 
 ## Unreleased
 
+- Fixes from a review of the whole project ([report](docs/audits/2026-12-09-project-sweep.md)):
+  - Import: a full backup (JSON) can be imported up to 64 MB, plain or zipped, so the backup of a large account (over
+    about 25,000 entries) can be read back; other imports keep the 5 MB limit. Upgrade note: behind a reverse proxy,
+    allow request bodies of 65 MB (nginx `client_max_body_size 65m`).
+  - Import: a semicolon- or tab-separated CSV that starts with a blank line is read instead of being refused with
+    "Missing columns"; refusing a CSV transfer between two wallets with the same name and currency now says why and
+    points to the JSON backup.
+  - Export: a transactions CSV filtered by category, tag or amount no longer adds wallet rows for wallets none of its
+    rows use.
+  - Converted amounts that fall exactly half-way round away from zero (29 US cents at 2 USD per EUR is €0.15, not
+    €0.14); a tiny negative converted balance shows €0.00, not -€0.00; budget percentages and the Reports "+N%" no
+    longer lose a percent (€145 of €500 is 29%); Reports and the Overview show the same converted total for a month.
+  - During an exchange-rate outage a date earlier than every stored rate is no longer converted at a later day's
+    rate: its currency is left out and named.
+  - A budget in a currency no wallet holds any more counts the spending in the other currencies again, converted.
+  - Month and year views start at January 1901; `?month=1900-01` and `?year=1900` used to end in a server error.
+    Entries dated in 1900 are still listed under "All time".
+  - Categories with a wallet group selected no longer offer plain Remove or the kind change for a category that is
+    used in another group.
+  - A transfer can be edited to swap its two wallets when one of them is archived; tags sort like categories (by code
+    point).
+  - Amounts and initial balances are limited to 10^13 minor units (€100,000,000,000.00), in forms and every import.
+  - Account: saving only your names no longer resets the password-attempt limit, and is no longer refused while
+    that limit is reached, when a password manager fills the current-password field; parallel sign-in attempts
+    count against the limit.
+  - Links with an id too large for the database (`/transactions?wallet=3000000000`, the CSV export, signing out a
+    device) no longer end in a server error.
+  - The app gives up connecting to the database after 10 seconds instead of waiting for the system's timeout.
+  - `npm run db:reset -- --yes` and `scripts/reset-password.mjs` recognise the development database under any
+    spelling of its URL (`postgresql://`, `127.0.0.1`, other credentials, extra parameters) and treat a URL they
+    cannot read the same way.
+  - `deploy/pg-major-upgrade.sh` writes its dump through a `backup` container into the backup folder (`BACKUP_DIR`),
+    so it works without `sudo` for an account in the `docker` group; it needs a Compose file with the `backup`
+    service.
+  - Backups: a run whose clock is behind (a Raspberry Pi before time sync) no longer prunes the dump it has just
+    written.
+  - Statement Importer: a move left out because both statements were in one wallet counts again as a transfer once
+    the statements are in different wallets; removing or re-reading one of two overlapping exports brings back the
+    rows left out as "also in" that file; a remembered wallet that is no longer in your lists is not added back (the
+    row asks for a choice instead of the CSV being refused on import); "Use these" re-checks paired transfers; Wise
+    conversions with a zero-decimal currency are recognised; a statement that finishes while categories are being
+    suggested is categorised too.
+  - Transactions: opening a wallet's entries while another wallet group is selected shows that wallet in the Wallet
+    filter, and the day strip uses its totals and currency instead of the group's.
+  - The Add dialog's fields no longer share ids with an edit page behind it, so its labels focus its own fields.
+  - Phones: the month links under the transactions list wrap instead of widening the page; long wallet and category
+    names wrap inside their pills and page headers; a day's totals never split after a minus sign; very large
+    balances and month totals stay inside their card.
+  - With JavaScript on, the group switcher no longer has an invisible "Go" button that takes a Tab stop; the budget
+    currency select, the group switcher and the account menu's entries have their intended size and alignment.
 - Scheduled backups are now their own Compose service, `backup-scheduled`: put `COMPOSE_PROFILES=backup-scheduled`
   in `.env` and every `docker compose up -d` runs it. It dumps every 24 hours (`BACKUP_INTERVAL_HOURS`), comes back
   after a reboot without taking an extra dump, and tries a failed dump again after 10 minutes.

@@ -360,7 +360,7 @@ Decided 2026-11-09.
 | **Not done from the review:** an override written by the older `pg-major-upgrade.sh` (before `backup-scheduled`) is not refreshed, so on such an instance the scheduled backup would stay on the old major | The owner said the deployment is a fresh install and no backward compatibility is needed (2026-12-02). An instance in that state adds `backup-scheduled: image: postgres:<major>-alpine` to its override file by hand | owner |
 | The guide calls `17.12-alpine` a pin of the PostgreSQL version, not of the image, and names `17.12-alpine3.24` and a digest for stricter pins | The official image rebuilds a version's `-alpine` tag when the Alpine base moves; the earlier text promised that nothing changes | review finding |
 | **`POSTGRES_VERSION`** (default `17-alpine`) is the image tag of `db` and both backup services, in both Compose files | A deployment that pins every image exactly (the homelab's rule: no floating tags, not even a bare major) had to edit the file, which is what "configured from `.env`, not edited" is there to avoid. The objection of 2026-11-18 was to a variable in the volume's *name*; a tag has no such failure. After `pg-major-upgrade.sh` the override's literal image wins, and the script says so | planner (2026-12-02) |
-| **`BACKUP_DIR`** (default `./backups`) is the host folder of the dumps | Dumps on the database's own disk do not survive that disk; a variable puts them on another one without editing the file. `pg-major-upgrade.sh` still writes its own dump to `./backups` | planner (2026-12-02) |
+| **`BACKUP_DIR`** (default `./backups`) is the host folder of the dumps | Dumps on the database's own disk do not survive that disk; a variable puts them on another one without editing the file. `pg-major-upgrade.sh` writes its own dump there too, through a `backup` container (since 2026-12-09; before that it wrote to `./backups` from the host shell) | planner (2026-12-02) |
 | Listing and restoring dumps is also documented through the backup service (`docker compose run --rm --entrypoint pg_restore backup …`) | The dumps stay root's, mode 600. An operator without root on the Docker host (the homelab's containers are run by an unprivileged user) cannot read them from the shell; the service has the folder mounted and the connection settings in its environment | planner (2026-12-02) |
 | **Deliberate: no `container_name`, no variable for a bind-mounted data folder, no health check tuning** in the Compose files | A fixed container name breaks a second instance (`-p`), and `name: expenses-tracker` already makes the names predictable. A named volume is covered by the dumps. The 5-second `pg_isready` probe was suspected of writing container state to disk on every run (the homelab counts SSD writes); Docker 28's `daemon/health.go` keeps probe results in memory (`CommitInMemory`), so it was left alone | planner (2026-12-02) |
 | Before migrating, the app logs the pending migrations, as a `console.warn` `[db] WARNING: ...` when the database already has migrations; it does not refuse to start without a backup | The app cannot tell whether a backup was taken; refusing would block every first start after `docker compose pull`. The line makes the step visible in `docker compose logs`, and the upgrade docs put the backup before the pull | planner (2026-11-18) |
@@ -396,7 +396,7 @@ Added 2026-11-08.
 | README cut to a five-minute path (run, debug, scripts, compose quick start, env vars, pointers); long-form operations moved to `docs/SELF-HOSTING.md` | The README had grown to 368 lines, mostly operations detail most readers never need | planner |
 | In "Run it" and "Debugging", every command is its own one-line `bash` code block with the explanation in a sentence above, no trailing `# comments` | The owner reads the README in an app that puts a Run button on each single-line block; multi-line blocks with comments render badly there. This took the README to about 170 lines instead of the ~120 aimed for | owner (format), built (length) |
 | The README has a short "Development" section with the everyday `make` commands (dev, check, test, test-e2e, watch, demo-reset, down), one-line blocks; everything else stays in `docs/DEVELOPMENT.md` | The owner wants them runnable straight from the README (2026-11-17); this relaxes the earlier "no dev commands in the README" rule for these only | owner |
-| The env var table lives only in the README; `docs/SELF-HOSTING.md` links to it | One table cannot drift from another | built |
+| The env var table lives only in `docs/SELF-HOSTING.md` → Settings; the README links to it *(corrected 2026-12-09: this row named the README, where the table was before the README became a landing page)* | One table cannot drift from another | built |
 | The user-facing import details (Spendee pairing, time zones, labels, rounding, limits) are no longer repeated in the README; it links to `docs/SPEC.md` → Import / export, which already held every one of them | Avoids a third copy; the nginx upload-limit note moved to the reverse-proxy section of `docs/SELF-HOSTING.md` | built |
 | **End-to-end browser tests (2026-11-18): Playwright, Chromium only, against a production build (`.next/standalone/server.js`) on a throwaway Postgres** (`compose.e2e.yaml`, port 5434, tmpfs, torn down after every run; CI: a service container, `.github/workflows/e2e.yml`). Seeding calls the services in the test process, one user per test; `EXCHANGE_RATES=false`; desktop 1280px + phone 375px projects; any console error fails a test | The "Not verified" list had grown to mostly UI behaviour only a real browser shows (focus, popover placement, form resets, overflow). A production build is what self-hosters run (dev mode differs: StrictMode double effects, no minification). Chromium only keeps CI fast and the install small; Safari / Firefox and real touch / screen readers stay manual. The e2e database is never the dev one: the config refuses a name without `e2e` and port 5433. *(Extended 2026-11-25 to Firefox and WebKit, next row.)* | planner (ask), built |
 | **The e2e suite in Firefox and WebKit too (2026-11-25)**: projects `desktop-firefox` and `desktop-webkit` (the desktop tests at 1280px) and `phone-webkit` (the phone tests at 375px with touch, the nearest Playwright has to iOS Safari); `desktop` and `phone` stay Chromium under their old names. No Firefox phone project: Playwright's Firefox does not support `isMobile`. CI installs all three browsers (`--with-deps`) and runs every project | Headless Chromium alone had left Safari and Firefox unchecked. A test that has to tell the layouts apart reads the viewport width (the app's own `sm` breakpoint), not the project name. In WebKit the `consoleErrors` fixture ignores one message: "Fetch API cannot load …?_rsc=… due to access control checks.", WebKit's rejection of a Next.js link prefetch that a `page.goto` cancels while the old page is still alive (Chromium and Firefox stay silent; soft navigations between pages logged none, checked with a throwaway probe test). Only that same-origin `_rsc` form is ignored, and only in WebKit. `e2e/wallets.spec.ts` reads the group names through the region found by its heading: in Playwright 1.65's Firefox a multi-element query under a region located by its accessible name makes the next query crash the content process (SIGSEGV), also on a one-section static page, so it is the test tool, not the app | planner (ask), built |
@@ -715,6 +715,30 @@ Built 2026-11-25 (SPEC "Reports").
 | *(2026-12-02)* `getMonthReport` is one SQL query over the previous and the shown month, grouped by date, kind, currency, category and wallet group; the per-group sums come from the same rows | The year report's pattern; the group line costs no extra query | built |
 | *(2026-12-02)* The segmented bar of /categories' "Spending split" is a shared `SplitBar` component used by both pages, rendering the same markup as before | One bar, not a copy | built |
 
+### Audit sweep (2026-12-09)
+
+The report is `docs/audits/2026-12-09-project-sweep.md`; the proof of each finding is a test in `tests/audit/`, named by
+the finding's ID. The rows below are the decisions the fixes needed.
+
+| Decision | Why | Decided by |
+|---|---|---|
+| **Amounts are capped at `MAX_AMOUNT_MINOR` = 10^13 minor units** (an entry, a received amount, a budget, the absolute value of an initial or reconciled balance), in `parseAmount`, the services and every import format | Up to `Number.MAX_SAFE_INTEGER` was accepted, where formatting lost the last digit and a balance could be rounded silently (CORE-4). 10^13 is €100 billion, or about 6 million US dollars in a two-decimal currency worth 1/16,000 of a dollar, and leaves three orders of magnitude before sums stop being exact | planner |
+| **`transactionCount` of `listCategoriesWithUsage` is always account-wide**; the figure for the selected wallet group is the separate `scopeCount` | The row decides what to offer (plain Remove, move-and-remove, the kind switch) from the same use the services check, which is account-wide; scoped, it offered actions that were then refused (CORE-1) | planner |
+| **Period views start at January 1901** (`FIRST_PERIOD_MONTH`, `FIRST_PERIOD_YEAR`): the Overview, /transactions, /categories, wallet pages and /reports treat an earlier month or year in the URL like an invalid one. Entry dates stay valid from 1900-01-01 and such entries are listed under "All time" | Every month view reads the month before it, the year view the year before, and conversion a week of rates before the range; in January 1900 all three were invalid dates and the page answered 500 (TIME-3). Guarding each computation was the alternative; one bound is less code to get wrong | planner |
+| **During a rates outage a date before every stored day has no rate**: its currency is left out and named. With complete rates the first stored day still stands in for earlier dates (dates before the provider's data begins) | SPEC's outage rule is "the most recent stored day on or before each date"; a later day's rate was being used without a note (TIME-4) | planner |
+| **Budgets get a conversion when the held currencies and the budgets' own currencies are more than one in all** (`budgetsNeedConversion`) | A budget may be in a currency no wallet holds; counting only held currencies left such a budget with nothing spent (TIME-5) | planner |
+| **/reports totals round a converted sum once per date, kind and currency, as the Overview does**; category and group rows round their own sums, so converted they can differ from the total by a minor unit | The two pages showed different totals for one converted month (TIME-6). A difference inside one page, between a total and its rows, is the smaller surprise | planner |
+| **A selection that is one JSON backup may be up to 64 MB** (`IMPORT_MAX_BACKUP_BYTES`, on the unpacked size); every other selection keeps 5 MB, checked before parsing. A file counts as a backup when it starts the way the app writes one (`{` then `"app": "expenses-tracker"`). The request limit (`IMPORT_MAX_REQUEST_BYTES` = `serverActions.bodySizeLimit` = `proxyClientMaxBodySize`) is 65 MiB, for every Server Action | The app could not read back its own backup past about 25,000 entries, and a backup cannot be split (IMPEXP-4). The format stays indented JSON. Trade-offs: a hand-made backup whose `app` key is not first is accepted only up to 5 MB; a zip over 64 MB gets the general 5 MB message; a reverse proxy in front must allow 65 MB bodies | planner |
+| **The sign-in and /account limiters count an attempt before the password check** and take it back when the check did not fail (`RateLimiter.undoFailure`); a profile save goes through the limiter only when it will really check the password (`profileChangeChecksPassword`) | Parallel attempts all passed the limit while their checks ran (AUTH-2); a names-only save cleared the counter, and was refused while locked (AUTH-1) | planner |
+| **The development-database guard resolves a URL the way `pg` does** (`mayBeDefaultDevDatabase` in `scripts/reset-password.mjs`, used by `db:reset` too): any loopback host, port 5433, database `expenses`, whatever the scheme, credentials or query; a URL it cannot read counts as that database | It compared strings, so `postgresql://…` or `127.0.0.1` let `db:reset --yes` wipe the real data without asking (OPS-1) | planner |
+| **`pg-major-upgrade.sh` writes, checks and reads its dump through a container of the `backup` service**, into `BACKUP_DIR`; it refuses a Compose file without that service before stopping anything | On Linux the backup folder is created by Docker and owned by root, so an operator in the `docker` group could not write the dump from the host shell (OPS-2) | planner |
+| **The pool gives up connecting after 10 s** (`connectionTimeoutMillis`); the same limit applies to a request waiting for a free client | A database host that drops packets made the first request hang for the system's TCP timeout | planner |
+| **Statement Importer: a remembered wallet is used only while it is in the current wallet list**, like a remembered category; the page never adds a wallet back by itself | A rule or remembered account brought back a wallet the tracker's context file had left out as archived, and the app then refused the whole CSV (IMPORTER-2) | planner |
+| **The Add dialog's form prefixes its element ids with `add-`** (the default of `EntryForm` for `variant="dialog"`) | The dialog opens over any page, the full edit pages included, whose forms use the plain ids; labels in the dialog then focused the page behind it (UICODE-5) | planner |
+| **The Wallet chip offers the selected group's wallets plus the filtered wallet when that one is in another group**; an id that is no wallet of the user reads "Unknown wallet", as the Category and Tag chips do | SPEC lets an explicit `?wallet=` win over the group, but the page looked the wallet up inside the group only (UICODE-3) | planner |
+| **Long unbroken names wrap** in a pill picker and in a page header (`wrap-anywhere`) instead of being cut with an ellipsis; **headline figures** (the Overview's month total, a wallet's balance) drop to 26px below `sm` when longer than 16 characters and may wrap, never truncate | A picker choice or a balance must not be hidden; at 375px a 60-character name or an amount in the billions widened the page (UILIVE-2, UILIVE-5) | planner |
+| **Left as they are, and recorded under Known gaps:** a lone comma in a three-decimal currency (CORE-5) and a CSV transfer between two wallets with one name (IMPEXP-2) | Both follow a rule SPEC states; changing either would refuse input that is correct today | planner |
+
 ### Process
 
 | Decision | Why | Decided by |
@@ -902,6 +926,31 @@ for now, so none of this is queued)
 
 ### Rough edges
 
+- **Audit sweep (2026-12-09), left as they are.**
+  - *A lone comma in a three-decimal currency.* "1,500" for KWD, BHD, OMR, JOD, TND, IQD or LYD is read as 1.500,
+    because a lone comma is always the decimal separator (SPEC "Money"); meant as a thousands separator it is a
+    thousandfold error, saved without a warning. For a two-decimal currency the same text is refused. Refusing it for
+    three decimals would also refuse a correct "1,500" (one and a half). `tests/audit/CORE-findings.test.ts` pins it.
+  - *A CSV transfer between two wallets with the same name and currency.* In a CSV a wallet is its name + currency, so
+    the export writes a row from the wallet to itself; the importer refuses the row, and so the file, with a message
+    that points to the JSON backup, which carries such accounts. Renaming one wallet before the export also works.
+  - *Duplicates are compared with the account, not between the files of one selection*: two overlapping CSVs selected
+    together bring the shared rows in twice; imported one after the other they do not. IMPORTING.md says so.
+  - *`lastFailureAt` in `src/server/exchange-rates.ts` is one value per process*: a range the provider cannot answer
+    marks every converted view "incomplete" and stops every fetch for 10 minutes, each time that page is opened.
+    `getDailyRates` also takes "today" from the server's clock while the stored days are judged in UTC (at most one
+    day's request at the edge).
+  - *An entry racing a wallet delete.* `deleteWallet` and `deleteCategory` now lock their row, so an entry being added
+    commits first and is counted; an entry that arrives after the delete took the lock still ends in a foreign-key
+    error (a 500), because `createTransaction` does not read the wallet `FOR SHARE`. Not reproducible on PGlite.
+  - *Without JavaScript, the Categories filter still drops an id it cannot name* when another filter is applied; the
+    Tags and Wallet selects keep one as "Unknown …".
+  - *The development-database guard knows loopback names only*: this machine's LAN address or hostname with port 5433
+    is not recognised as the real database.
+  - *`pg-major-upgrade.sh` rolls back when the final `up -d` fails after the app already started on the new database*
+    (another service failing): what the app wrote in that moment stays in the new volume only. Disarming earlier
+    would give up the rollback when the app cannot start on the new major, so it stays.
+
 - **Filters and bulk edit (2026-11-25).** Bulk edit has no undo (the confirmation points to the backup) and changes
   only the category and tags: not the wallet, date or note. Tags match "any of", never "all of". Selection is per page:
   ticks are lost when moving to another page or filter (only "Select all N matching" spans pages). The result line
@@ -953,6 +1002,13 @@ for now, so none of this is queued)
 
 ### Statement importer gaps
 
+- **From the audit sweep (2026-12-09), not fixed:** no warning when the CSV goes over the app's 50,000-row import
+  limit; Wise and Revolut PDF amounts without decimals are not read (`WISE_NUM`, `revMoney` need two decimals), and
+  the Wise conversion wording for a zero-decimal currency ("Converted 100.00 EUR to 16,000 JPY") is assumed, not
+  taken from a real export; the ING Business foreign amount and a Wise PDF page break inside a row are unchecked;
+  `exportItems` / `buildCsv` throw on a row with no category (the page blocks the download first). The fixes of that
+  sweep are in the repository only until the artifact is published again.
+
 - **The Revolut PDF reader has no test**; the ING Romania, ING Business and Wise (CSV and PDF) readers are tested on
   invented statements only. On the owner's November 2026 Wise PDFs (80 rows in three statements) the running balance
   added up at every step.
@@ -995,6 +1051,13 @@ for now, so none of this is queued)
   when it does).
 
 ### Not verified
+
+- **Audit sweep fixes (2026-12-09).** Checked on Docker Desktop on macOS (arm64), under a throwaway project name with
+  the published `sha-164fb53` app image and `COMPOSE_PROFILES=backup-scheduled`: `deploy/pg-major-upgrade.sh --yes 18`
+  from PostgreSQL 17.11 to 18.7 with the dump written, checked and read back through the `backup` container (row
+  counts equal, app healthy, the scheduled backup moved to the new image and its first dump kept by the new `prune`).
+  Not checked: the same on Linux with a root-owned backup folder, which is the case the change is for (macOS creates
+  the folder as the user); the script's failure paths on real Docker (they ran against a stub `docker` only).
 
 - **Homelab-ready Compose changes (2026-12-02).** Checked, on Docker 29.10 / Compose 5.8 on macOS, with
   `deploy/compose.yaml` unchanged and a `.env` (the published `sha-164fb53` image, `postgres:17.12-alpine`, a loopback
