@@ -2226,7 +2226,8 @@ model"; migration `0007`).
   entries get the other tag (one link where an entry had both), the renamed tag is deleted, all in one DB transaction;
   the other tag keeps its spelling. Changing only the letter case of its own name is a plain rename.
 - **Deleting** a tag takes it off its entries; the entries stay.
-- Order wherever tags are listed: name lower-cased by code point, then id (sorted in JS). An entry's tags in the same
+- Order wherever tags are listed: name lower-cased by code point (`compareTagNames` in `src/lib/tags.ts`, the same
+  comparison as `compareCategoryNames`), then id (sorted in JS). An entry's tags in the same
   order.
 - Every query is scoped by `userId`; another user's tag behaves like a missing one (the filter by it matches nothing).
 
