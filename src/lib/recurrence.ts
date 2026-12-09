@@ -6,6 +6,8 @@
 // lands on 28 February in other years. Occurrence 0 is `startDate`; nothing falls after `endDate` (inclusive) or after
 // the last date the app accepts (2999-12-31).
 
+import { LAST_DATE } from "./dates";
+
 export const RECURRING_FREQUENCY_VALUES = ["daily", "weekly", "monthly", "yearly"] as const;
 export type Frequency = (typeof RECURRING_FREQUENCY_VALUES)[number];
 
@@ -15,7 +17,6 @@ export const MAX_RECURRING_INTERVAL = 99;
 /** At most this many entries are created per rule in one run; the rest follow on the next request. */
 export const MAX_OCCURRENCES_PER_RUN = 300;
 
-const LAST_DATE = "2999-12-31";
 
 export type Schedule = {
   frequency: Frequency;

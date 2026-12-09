@@ -6,6 +6,7 @@
 
 import { z } from "zod";
 import { IMPORT_MAX_ROWS } from "./constants";
+import { FIRST_DATE, LAST_DATE, isValidDate } from "./dates";
 import { MAX_AMOUNT_MINOR } from "./money";
 
 export const BACKUP_APP = "expenses-tracker";
@@ -64,13 +65,17 @@ const currencyCode = z.string({ error: "Expected a currency code." }).max(10, { 
 /**
  * Optional (added after version 1 shipped): when an archived wallet / category was archived, as an ISO timestamp.
  * Restored on import; absent (older files) or on an active one it is ignored, and an archived one is archived as of
- * the import.
+ * the import. The instant, in UTC, must fall on a date the app accepts (`FIRST_DATE` to `LAST_DATE`): anything
+ * `Date.parse` reads is not something Postgres can store (year 0, for one).
  */
 const archivedAt = z
   .string({ error: "Expected an ISO timestamp." })
   .max(64, { error: "Expected an ISO timestamp." })
   .refine((v) => /^\d{4}-\d{2}-\d{2}T/.test(v) && !Number.isNaN(Date.parse(v)), {
     error: "Expected an ISO timestamp such as 2026-03-01T10:00:00.000Z.",
+  })
+  .refine((v) => Number.isNaN(Date.parse(v)) || isValidDate(new Date(v).toISOString().slice(0, 10)), {
+    error: `Expected a time between ${FIRST_DATE} and ${LAST_DATE} (UTC).`,
   })
   .nullable()
   .optional();

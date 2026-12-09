@@ -55,6 +55,8 @@ export function isValidMonth(value: unknown): value is string {
 
 /** The first date `isValidDate` accepts (entries may be dated from it on). */
 export const FIRST_DATE = "1900-01-01";
+/** The last date `isValidDate` accepts. */
+export const LAST_DATE = "2999-12-31";
 
 /**
  * The first month a period view (Overview, /transactions, /categories, /reports, a wallet's page) shows. Entries may be

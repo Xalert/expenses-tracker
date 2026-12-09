@@ -5,7 +5,8 @@ const decimalsCache = new Map<string, number>();
  * the absolute value of an initial balance): 10^13, e.g. €100,000,000,000.00 or ¥10,000,000,000,000. Far below
  * `Number.MAX_SAFE_INTEGER`, so formatting stays exact and sums of many amounts keep their precision. Every path
  * that writes an amount enforces it: `parseAmount`, the services (`assertPositiveAmount`, the initial balance check)
- * and the import formats.
+ * and the import formats; a repeating entry saved above it before the cap existed is paused instead of run
+ * (`src/server/recurring.ts`).
  */
 export const MAX_AMOUNT_MINOR = 10 ** 13;
 
