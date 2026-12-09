@@ -24,10 +24,16 @@ import { HOST_MISMATCH_MESSAGE, hostMismatch, hostMismatchLogLine } from "@/lib/
  * (1 MB) is answered the same way with REQUEST_TOO_LARGE_MESSAGE. Requests without a Content-Length fall through to
  * Next.js's own limit (a reverse proxy may re-chunk a body).
  *
+ * Third, a GET whose `Next-URL` header is its own path loses that header, so a page is never intercepted over itself
+ * (`withoutNextUrl`).
+ *
  * Nothing else is touched: other methods and requests that pass the check go on unchanged (Next.js still runs its
  * own check). Not an auth layer — every action still calls requireUser().
  */
 export function proxy(request: NextRequest) {
+  if (request.method === "GET" && request.headers.get("next-url") === request.nextUrl.pathname) {
+    return withoutNextUrl(request);
+  }
   if (request.method !== "POST") return NextResponse.next();
   const isFetchAction = request.headers.has("next-action");
   const type = request.headers.get("content-type") ?? "";
@@ -42,6 +48,21 @@ export function proxy(request: NextRequest) {
     return new NextResponse(HOST_MISMATCH_MESSAGE, { status: 403, headers: { "content-type": "text/plain" } });
   }
   return new NextResponse(errorPage(), { status: 403, headers: { "content-type": "text/html; charset=utf-8" } });
+}
+
+/**
+ * A page is never intercepted over itself. The dialog routes (`/transactions/new`, `/wallets/new`,
+ * `/wallets/<id>/edit`) are intercepted whenever a request carries a `Next-URL` header (Next.js's rewrite matches any
+ * value). With a dialog open over a directly loaded dialog route (N over a reloaded `/wallets/<id>/edit`), a refresh
+ * (`revalidatePath` in an action, `router.refresh()`) refetches the page behind at its own URL with the dialog's
+ * `Next-URL`, which is that same URL: Next.js answered it with the intercepted dialog instead of the page, the
+ * router could not fit it into the tree and fell back to a full load of the dialog's URL. A GET whose `Next-URL` is
+ * its own path is that page itself, so the header is dropped and the page is rendered.
+ */
+function withoutNextUrl(request: NextRequest): NextResponse {
+  const headers = new Headers(request.headers);
+  headers.delete("next-url");
+  return NextResponse.next({ request: { headers } });
 }
 
 /** The size answer (see above) for a Server Action or form post, or null. */

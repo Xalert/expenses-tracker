@@ -1010,6 +1010,12 @@ at a time it has a currency switch (`?currency=XXX`, see `pickDefaultCurrency`).
     calls `requireUser()` itself. Since step 6 (Add) and step 5 (wallets) every dialog closes itself after a save
     (`router.back()`, then `router.refresh()`) and its Cancel is `router.back()`; see /transactions/new and the
     wallet dialog. The Add dialog ignores `?returnTo=`.
+  - A dialog route loaded as a full page (reload / new tab of `/wallets/<id>/edit`) can have the Add dialog opened over
+    it. Next.js intercepts the dialog routes for any request carrying `Next-URL`, and a refresh behind an open dialog
+    (`revalidatePath` in its action, `router.refresh()`) refetches the page behind at its own URL with the dialog's
+    `Next-URL`, i.e. that same URL: it came back as the intercepted dialog, and the router fell back to a full load of
+    `/transactions/new`. `src/proxy.ts` drops `Next-URL` from a GET whose `Next-URL` is its own path, so a page is
+    never intercepted over itself (`e2e/entries.spec.ts` covers both wallet routes).
 - **App shell, as built (step 1):** the top bar is a full-width `bg-surface` strip with a bottom border (not
   sticky); inside, the same `max-w-[1240px]` container as the page (16px side padding on phones, 24px from `sm`,
   32px from `lg`). From `sm` up it is one row — brand, menu (takes the remaining width and scrolls sideways if it
@@ -3125,7 +3131,7 @@ Vercel or any hosted platform; remove any create-next-app Vercel boilerplate (RE
   the brand mark by `node scripts/generate-icons.mjs` (Playwright's Chromium): "any" icons are the rounded accent
   tile, maskable and apple-touch are full-bleed and opaque. They are plain static files, so the image needs no image
   library; `public/` is copied into `.next/standalone/public` by the Dockerfile. All of them are public:
-  `src/proxy.ts` only acts on POSTs and the `(app)` layout does not cover them. **No service worker and no offline
+  `src/proxy.ts` only refuses POSTs and the `(app)` layout does not cover them. **No service worker and no offline
   mode.** `tests/web-app-manifest.test.ts` checks the manifest against `globals.css` and the files' sizes.
 - **Dependency updates.** `.github/dependabot.yml`: monthly. npm with a 7-day cooldown and two groups, `next-react`
   (`next`, `eslint-config-next`, `react`, `react-dom`, `@types/react`, `@types/react-dom`, every update type;

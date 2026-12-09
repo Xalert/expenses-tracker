@@ -140,6 +140,31 @@ test.describe("the Add dialog (N shortcut)", () => {
     await expect(page.getByRole("button", { name: /Books new pill · Bank -€9\.99/ })).toBeVisible();
   });
 
+  test("over a reloaded /wallets/new or /wallets/<id>/edit, + New category and a save keep the dialog and the form behind", async ({ signedIn: page, user }) => {
+    const { bank } = await wallets(user.id);
+    // Both are dialog routes themselves, loaded here as full pages: a refresh behind the Add dialog must not turn the
+    // dialog into the full /transactions/new (LIVE2-1).
+    for (const path of ["/wallets/new", `/wallets/${bank.id}/edit`]) {
+      await page.goto(path);
+      await hydrated(page);
+      await page.locator("main input[name=name]").fill("Typed behind");
+      const dialog = await openAddDialogWithN(page);
+      await dialog.getByRole("textbox", { name: "Amount" }).fill("4.56");
+      await dialog.getByRole("button", { name: "+ New category" }).click();
+      await dialog.getByLabel("New expense category name").fill(`Hobby ${path.length}`);
+      await dialog.getByRole("button", { name: "Add", exact: true }).click();
+      await expect(dialog.getByRole("radio", { name: `Hobby ${path.length}` })).toBeChecked();
+      await expect(dialog.getByRole("textbox", { name: "Amount" })).toHaveValue("4.56");
+      await expect(page.locator("main input[name=name]")).toHaveValue("Typed behind");
+      await dialog.getByRole("button", { name: "Add expense" }).click();
+      await expect(dialog).toBeHidden();
+      await expect(page).toHaveURL(new RegExp(`${path}$`));
+      await expect(page.locator("main input[name=name]")).toHaveValue("Typed behind");
+      // The refresh after closing is still in flight: let it land before the next page.goto aborts it.
+      await page.waitForLoadState("networkidle");
+    }
+  });
+
   test("Manage categories keeps a draft that the next Add form restores (dialog)", async ({ signedIn: page, user }) => {
     await wallets(user.id);
     await page.goto("/");
