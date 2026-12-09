@@ -7,6 +7,7 @@ import { PlusIcon, WalletIcon } from "@/components/shell/icons";
 import { TransactionList } from "@/components/transaction-list";
 import { Card, CardHeader, CurrencySwitch, EmptyState, InsightCard, LinkButton, PageHeader } from "@/components/ui";
 import { requireUser } from "@/lib/auth";
+import { budgetsNeedConversion } from "@/lib/budgets";
 import { exchangeRatesEnabled } from "@/lib/config";
 import { getGroupScope } from "@/lib/group-scope";
 import { formatMonth, isValidPeriodMonth, monthRange, shiftMonth, todayInZone } from "@/lib/dates";
@@ -162,17 +163,20 @@ export default async function OverviewPage({ searchParams }: Props) {
 
   // Budgets: account-wide, in each budget's own currency over every wallet (not this page's switches); in a group
   // scope only a line says so. The conversion for the month figures serves them when there is one.
-  const hasBudgets = (await listBudgets(user.id)).length > 0;
-  const allHeld = hasBudgets && !selected ? new Set((await listWallets(user.id, { includeArchived: true })).map((w) => w.currency)) : null;
+  const budgetList = await listBudgets(user.id);
+  const hasBudgets = budgetList.length > 0;
+  const budgetsConvert =
+    hasBudgets && !selected
+      ? budgetsNeedConversion((await listWallets(user.id, { includeArchived: true })).map((w) => w.currency), budgetList)
+      : false;
   const budgets =
     hasBudgets && !selected
       ? await getMonthBudgets(user.id, {
           month,
           today,
-          convert:
-            allHeld && allHeld.size > 1
-              ? (convert ?? (await getConversion(user.id, monthRange(month).from, monthRange(month).to)))
-              : undefined,
+          convert: budgetsConvert
+            ? (convert ?? (await getConversion(user.id, monthRange(month).from, monthRange(month).to)))
+            : undefined,
         })
       : null;
 

@@ -15,6 +15,15 @@ export type BudgetFigures = {
 /** How far through the current month today is (`MonthBudgets.elapsed`). */
 export type Elapsed = { day: number; days: number } | null;
 
+/**
+ * Whether the pages pass a conversion to `getMonthBudgets`: when the currencies held (archived wallets included) and
+ * the budgets' own currencies are more than one in all. A budget in a currency no wallet holds any more still counts
+ * the spending of the other currencies, converted.
+ */
+export function budgetsNeedConversion(held: Iterable<string>, budgets: readonly { currency: string }[]): boolean {
+  return new Set([...held, ...budgets.map((b) => b.currency)]).size > 1;
+}
+
 /** Spent ÷ budget: 0 when nothing was spent, above 1 when over. */
 export function budgetShare(b: Pick<BudgetFigures, "spentMinor" | "amountMinor">): number {
   return b.amountMinor > 0 ? b.spentMinor / b.amountMinor : 0;

@@ -1678,8 +1678,9 @@ closestToLimit(budgets, limit = 3)                                             /
 ```
 
 The pages call `getMonthBudgets` only without a group scope and when the account has budgets; `convert` is the page's
-own conversion when it has one, else `getConversion(user.id, monthStart, monthEnd)` when the user holds more than one
-currency (archived wallets included).
+own conversion when it has one, else `getConversion(user.id, monthStart, monthEnd)` when the currencies held (archived
+wallets included) and the budgets' own currencies are more than one in all (`budgetsNeedConversion(held, budgets)`,
+`src/lib/budgets.ts`: a budget in a currency no wallet holds any more still counts the other currencies' spending).
 
 Actions (`src/app/(app)/categories/actions.ts`, bound target = category id or `null` for overall):
 `setBudgetAction(target, prev, formData)` (fields `amount`, `currency`; "Enter an amount.", the currency-precision

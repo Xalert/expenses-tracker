@@ -1,7 +1,7 @@
 // Audit proofs (area TIME): dates, conversion and aggregation. Each `it` asserts the correct behaviour and fails today.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { DB } from "@/db";
-import { budgetPercent } from "@/lib/budgets";
+import { budgetPercent, budgetsNeedConversion } from "@/lib/budgets";
 import { listFilters, parseListParams, stripMonth } from "@/components/transactions/list-params";
 import { FIRST_PERIOD_MONTH, isValidPeriodMonth, monthRange, shiftMonth } from "@/lib/dates";
 import { convertMinor } from "@/lib/fx";
@@ -138,8 +138,8 @@ describe("TIME-4: during an outage a date before every stored day is converted a
 });
 
 describe("TIME-5: a budget in a currency no wallet holds any more stops counting the other currency's spending", () => {
-  it("TIME-5: EUR overall budget, EUR wallet deleted, USD spending → the pages pass no conversion and count nothing", async () => {
-    const { getMonthBudgets, setBudget } = await import("@/server/budgets");
+  it("TIME-5: EUR overall budget, EUR wallet deleted, USD spending → the pages pass a conversion and count it", async () => {
+    const { getMonthBudgets, listBudgets, setBudget } = await import("@/server/budgets");
     const { deleteWallet, listWallets } = await import("@/server/wallets");
     const u = await makeUser(db, "d@example.com");
     const eur = await createWallet(u.id, { name: "Euro", currency: "EUR", initialBalanceMinor: 0 });
@@ -150,10 +150,11 @@ describe("TIME-5: a budget in a currency no wallet holds any more stops counting
 
     // Rates exist (1 EUR = 2 USD), as getConversion would return them.
     const conversion = { rates: { base: "EUR", days: [{ date: "2026-11-02", rates: { USD: 2 } }] }, manual: [] };
-    // The pages' rule, copied from src/app/(app)/page.tsx:166-176 (and categories/page.tsx): convert only when the user
-    // holds more than one currency (archived wallets included).
-    const allHeld = new Set((await listWallets(u.id, { includeArchived: true })).map((w) => w.currency));
-    const convert = allHeld.size > 1 ? conversion : undefined;
+    // The pages' rule (src/app/(app)/page.tsx and categories/page.tsx): held currencies plus the budgets' currencies.
+    const allHeld = (await listWallets(u.id, { includeArchived: true })).map((w) => w.currency);
+    expect(budgetsNeedConversion(allHeld, await listBudgets(u.id))).toBe(true);
+    expect(budgetsNeedConversion(["EUR"], [{ currency: "EUR" }])).toBe(false);
+    const convert = budgetsNeedConversion(allHeld, await listBudgets(u.id)) ? conversion : undefined;
     const month = await getMonthBudgets(u.id, { month: "2026-11", today: "2026-11-20", convert });
     // DECISIONS "Known gaps": such a budget "keeps working (its progress converts as usual)": $50 = €25.
     expect(month.budgets[0]).toMatchObject({ spentMinor: 2500, missingCurrencies: [] });
