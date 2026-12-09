@@ -107,7 +107,7 @@ describe("IMPORTER page logic", () => {
     expect(items[0]).toMatchObject({ kind: "transfer", minor: 78000, other: { name: "Joint" } });
   });
 
-  it("IMPORTER-2: a remembered transfer rule brings back a wallet the tracker's context file left out as archived, and the CSV is refused", async () => {
+  it("IMPORTER-2: a remembered transfer rule to a wallet the tracker's context file left out as archived is not applied, and the CSV imports", async () => {
     await createWallet(userId, { name: "Main", currency: "EUR", initialBalanceMinor: 0 });
     const old = await createWallet(userId, { name: "Old Visa", currency: "EUR", initialBalanceMinor: 0 });
     await archiveWallet(userId, old.id);
@@ -123,15 +123,18 @@ describe("IMPORTER page logic", () => {
       rows: [{ date: "2026-11-03", description: "VISA PAYOFF 1234", merchant: "Visa Payoff", minor: 5000, direction: "out" }] });
     P.setFileWallet(f, P.wkey({ name: "Main", currency: "EUR" }), "chosen", true);
     P.runPairing();
-    // today: the rule is applied silently, "Old Visa" is added back to the lists, nothing blocks the download …
+    // the rule is skipped: "Old Visa" stays out of the lists and the row asks for a choice …
     const wallets = JSON.parse(JSON.stringify(P.S.config.wallets.map((w: Any) => w.name)));
     const blockers = JSON.parse(JSON.stringify(P.blockers()));
-    // … and the app refuses the whole file
+    expect({ wallets, blockers }).toEqual({ wallets: ["Main"], blockers: ["1 row needs a choice (or untick them)."] });
+    // … and once the user chooses, the app takes the whole file
+    P.rowChanged(P.S.rows.get(f.rowIds[0]), "category", "Food");
+    expect(P.blockers()).toHaveLength(0);
     const preview = await previewImport(userId, P.buildCsv(true));
-    expect({ wallets, blockers, problems: preview.problems }).toEqual({ wallets: ["Main"], blockers: ["1 row needs a choice (or untick them)."], problems: [] });
+    expect(preview.problems).toEqual([]);
   });
 
-  it("IMPORTER-2b: a remembered account wallet does the same", async () => {
+  it("IMPORTER-2b: a remembered account wallet that is no longer listed is not used (and not added back)", async () => {
     const P = loadPage();
     P.S.config.wallets.push({ name: "Main", currency: "EUR" });
     P.S.accounts.set("a-9", { label: "Bank", wallet: { name: "Old Visa", currency: "EUR" }, lastUsedAt: "2026-06-01" });
@@ -141,7 +144,7 @@ describe("IMPORTER page logic", () => {
     expect({ wallet: f.wallet, wallets: JSON.parse(JSON.stringify(P.S.config.wallets.map((w: Any) => w.name))) }).toEqual({ wallet: null, wallets: ["Main"] });
   });
 
-  it("IMPORTER-2c: 'Use these' with a context file that leaves out an archived wallet puts it straight back", () => {
+  it("IMPORTER-2c: 'Use these' with a context file that leaves out an archived wallet does not put it straight back", () => {
     const P = loadPage();
     P.S.config.wallets.push({ name: "Main", currency: "EUR" }, { name: "Old Visa", currency: "EUR" });
     const f = addFile(P, { name: "visa.csv", currency: "EUR", sigId: "a-7",
@@ -152,7 +155,7 @@ describe("IMPORTER page logic", () => {
     expect(JSON.parse(JSON.stringify(P.S.config.wallets.map((w: Any) => w.name)))).toEqual(["Main"]);
   });
 
-  it("IMPORTER-3: removing the earlier of two overlapping exports leaves the later file's copies of its rows unticked", () => {
+  it("IMPORTER-3: removing the earlier of two overlapping exports lets the later file's copies of its rows back in", () => {
     const P = loadPage();
     P.S.config.wallets.push({ name: "ING", currency: "RON" });
     P.S.config.categories.push({ name: "Food", kind: "expense" });
@@ -176,7 +179,25 @@ describe("IMPORTER page logic", () => {
     ]);
   });
 
-  it("IMPORTER-4: after 'Use these' drops the wallet of one side of a paired transfer, the pair stays and its row blocks the download unseen", () => {
+  it("IMPORTER-3b: a row the user unticked stays unticked, and 'Try again' on the earlier file lets the copies back in until it is read again", () => {
+    const P = loadPage();
+    P.S.config.wallets.push({ name: "ING", currency: "RON" });
+    const shared = { date: "2026-10-20", description: "Cumparare POS · MEGA IMAGE", merchant: "MEGA IMAGE", minor: 4999, direction: "out" as const, balance: "1746.05" };
+    const other = { ...shared, date: "2026-10-21", minor: 1500, balance: "1731.05" };
+    const first = addFile(P, { name: "a.csv", currency: "RON", sigId: "a-ing", rows: [shared, other] });
+    P.markOverlaps(first);
+    const second = addFile(P, { name: "b.csv", currency: "RON", sigId: "a-ing", rows: [shared, other] });
+    P.markOverlaps(second);
+    const [s1, s2] = second.rowIds.map((id: number) => P.S.rows.get(id));
+    expect([s1.include, s2.include]).toEqual([false, false]);
+    // the user unticks the second copy themselves (ticking it again, then unticking)
+    P.rowChanged(s2, "include", true);
+    P.rowChanged(s2, "include", false);
+    P.fire("files", "click", click({ dataset: { act: "retry", file: String(first.id) } }));
+    expect({ s1: s1.include, s1Reason: s1.offReason, s2: s2.include }).toEqual({ s1: true, s1Reason: null, s2: false });
+  });
+
+  it("IMPORTER-4: after 'Use these' drops the wallet of one side of a paired transfer, the pair is undone and its row shows as needing attention", () => {
     const P = loadPage();
     P.S.config.wallets.push({ name: "Current", currency: "RON" }, { name: "Savings", currency: "RON" });
     P.S.config.categories.push({ name: "Food", kind: "expense" }, { name: "Salary", kind: "income" });
@@ -195,8 +216,8 @@ describe("IMPORTER page logic", () => {
     P.S.ui.trackerPreview = { source: "context", wallets: [{ name: "Current", currency: "RON" }], categories: [{ name: "Food", kind: "expense" }] };
     P.fire("setup", "click", click({ id: "tracker-use" }));
     expect(b.wallet).toBeNull();
-    // the out row still says "paired transfer" (hidden by "Needs attention only") while the export box says a row needs a choice
+    // the out row is no longer a "paired transfer" (which "Needs attention only" would hide): it is back as the row it was, needing a category
     expect({ pair: out.pair ? out.pair.role : null, status: P.displayStatus(out), attention: P.needsAttention(out), blockers: JSON.parse(JSON.stringify(P.blockers())) })
-      .toEqual({ pair: null, status: "needs-choice", attention: true, blockers: ["Choose a wallet for savings.txt."] });
+      .toEqual({ pair: null, status: "needs-choice", attention: true, blockers: ["Choose a wallet for savings.txt.", "1 row needs a choice (or untick them)."] });
   });
 });

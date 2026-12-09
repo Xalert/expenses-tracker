@@ -68,4 +68,10 @@ describe("IMPORTER readers and chunking", () => {
     expect(chunks.join("\n")).toBe(lines.join("\n"));
     expect(chunks.map((c) => c.length).filter((n) => n > 100)).toEqual([]);
   });
+
+  it("IMPORTER-6b: a single line longer than maxChars is cut into pieces of exactly maxChars, in order", () => {
+    const long = "x".repeat(25) + "y".repeat(25) + "z".repeat(5);
+    const chunks: string[] = core.chunkText(["head", long, "tail"].join("\n"), 25);
+    expect(chunks).toEqual(["head", "x".repeat(25), "y".repeat(25), "zzzzz\ntail"]);
+  });
 });

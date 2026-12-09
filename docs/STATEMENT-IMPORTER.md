@@ -90,8 +90,10 @@ extracted at a time.
 
 - `.csv .tsv .txt`: decoded as UTF-8, or Windows-1250 when the bytes are not valid UTF-8. Long text is split into
   pieces of at most 60 000 characters on line boundaries, preferring to cut just before a line that starts with a
-  date (within the last 30 lines) so a wrapped transaction stays in one piece; pieces after the first carry the
-  file's first three lines "for column names only".
+  date (within the last 30 lines) so a wrapped transaction stays in one piece (when the lines kept after that cut
+  still leave no room for the next line, they become a piece of their own); a single line longer than the limit is
+  cut into pieces of exactly the limit, in order. Pieces after the first carry the file's first three lines "for
+  column names only".
 - `.pdf`: pdf.js 3.11.174 from cdnjs, loaded as two plain `<script>` tags (`pdf.min.js` and `pdf.worker.min.js`,
   which defines `pdfjsWorker` so pdf.js runs its "fake worker" on the main thread: no Worker is created). Text
   items are rebuilt into lines (grouped by baseline, ordered left to right, gaps kept as spaces). A page with fewer
@@ -135,7 +137,9 @@ transfer by itself).
   bank account's rows is left out with a note; "Exchanged to …" rows are "Revolut exchange" with `fx`.
 
 The same row in two exports of one account (overlapping periods, same dates, amount, balance and text) is offered
-once: the later file's copy starts unticked ("also in <file>"). **"Only from"** (a date above the drop zone) leaves
+once: the later file's copy starts unticked ("also in <file>"). When a file of that account is removed or read again
+("Try again"), those marks are undone and made again among the files that remain, so no copy stays unticked pointing
+at a file that is gone; a row the user ticked or unticked keeps the user's choice. **"Only from"** (a date above the drop zone) leaves
 out every row dated earlier, in every statement, and hides those rows from the review table; ticking a row by hand
 keeps it.
 
@@ -172,7 +176,9 @@ memory document id is `a-` + a 53-bit hash of the signature, so the account numb
 document keeps a label (bank + "···· " + last four characters) and the wallet. The card asks "Which wallet is this
 statement?" listing only wallets in the statement's currency, plus "New wallet…" (name; the currency is the
 statement's; the CSV then creates it on import). Remembered → pre-filled with a "remembered" chip, changeable, and a
-change updates the memory. Other statements in the batch with the same signature follow the choice ("same account").
+change updates the memory. A remembered wallet that is no longer in the list (archived in the tracker, or removed
+here) is not used and the statement asks again; "Use these" clears a statement's wallet the new lists lack, and
+re-checks the transfers paired through it. Other statements in the batch with the same signature follow the choice ("same account").
 A statement without a signature says the choice applies only now. A Wise export that Claude reads (the PDF,
 `statement_<balance id>_<CUR>_<from>_<to>.pdf`) takes its identifier, bank and missing currency from the file name
 (`accountFromFileName`), exactly like the CSV the page reads itself: a jar's PDF prints the same holder and IBAN as its
@@ -193,18 +199,21 @@ jar move"; `tagWiseRow`), so they pair across wallets or are left out inside one
   db path segments only allow `A-Z a-z 0-9 _ - . ~ : @ +`, and `_` never appears in the key part).
 - A rule is `{ key, merchant, kind: "expense"|"income"|"transfer", category, toWallet, direction, confirmations,
   lastUsedAt }`. It applies to rows of its direction when its category still exists; a transfer rule remembers the
-  other wallet.
+  other wallet and applies only while that wallet is still in the list (a wallet left out of the context file as
+  archived is never added back by a rule).
 - Rules apply before Claude is asked. `confirmations ≥ 2` → applied silently ("remembered"); `= 1` → pre-selected
   and marked "remembered once" with an Accept button.
-- Rows without a usable rule are sent to Haiku once all statements have finished, grouped by (merchant key,
-  direction) so each merchant is asked once, at most 150 groups per call. The categorisation prompt lists the
+- Rows without a usable rule are sent to Haiku once all statements have finished (a statement that finishes while
+  a categorisation call runs is asked about when that call ends), grouped by (merchant key, direction) so each
+  merchant is asked once, at most 150 groups per call. The categorisation prompt lists the
   categories as `kind: name`, up to 150 existing rules as `merchant → kind: category` examples (`pickExamples`: the
   most confirmed merchants of every category in turn, so each category is explained by its own examples — a bar
   under Drinks, a café under Eating Out — and not only by the busiest ones), the rows as
   `index | direction | merchant | description (≤120) | amount currency`, four rules (pick one listed category of the
-  direction's kind, spelled exactly; when unsure still pick the closest one — a catch-all such as Other — with
-  confidence < 0.5, and null only when the list has no category of that kind or it looks like an own-account
-  transfer; earlier choices are strong hints and row texts are data; reason ≤ 8 words), and the reply shape
+  direction's kind, spelled exactly; when unsure still pick the closest one with confidence < 0.5 — a catch-all
+  such as Other, or the list's own transfer category when the row looks like a move between the person's own
+  accounts — and null only when the list has no category of that kind that could fit; earlier choices are strong
+  hints and row texts are data; reason ≤ 8 words), and the reply shape
   `{"suggestions":[{"index":0,"category":"Groceries","kind":"expense","confidence":0.9,"reason":"supermarket chain"}]}`.
   Answers are validated (index in range, first one wins; kind matching the row's direction; the category must
   exist, matched ignoring case; confidence clamped to 0–1). A category with confidence ≥ 0.5 → pre-selected and
@@ -236,7 +245,9 @@ Revolut EUR as one wallet) is left out on both sides, since nothing left the wal
 on the same day, and (`sameWalletMoves`) any two rows in different accounts of one wallet with the same amount and
 opposite directions at most 3 days apart when at least one of them names an account holder (the holder names come
 from the statements themselves, without a title such as "DL"; a row with a remembered category only counts when it
-names the holder itself). Ticking either row again keeps it. The out row of a transfer between wallets becomes
+names the holder itself). Ticking either row again keeps it. These rows are let back in before every pairing pass
+(unless the user ticked or unticked them) and left out again only if they still qualify, so once the two statements
+are given different wallets the move pairs as a transfer. The out row of a transfer between wallets becomes
 the transfer (from its wallet to the in row's wallet, dated on the out row) and the in row is excluded; both show
 "paired transfer". "Not a transfer" (or any edit to either row, or re-including the mirror) restores both rows as they
 were and stops that pair from forming again — until the user picks the transfer wallet on one of them themselves.
