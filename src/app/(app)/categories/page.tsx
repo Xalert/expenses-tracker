@@ -7,7 +7,7 @@ import { ConversionNotes, ConvertSwitch } from "@/components/dashboard/conversio
 import { MonthSwitcher } from "@/components/dashboard/month-switcher";
 import { CurrencySwitch, PageHeader } from "@/components/ui";
 import { requireUser } from "@/lib/auth";
-import { budgetsNeedConversion } from "@/lib/budgets";
+import { budgetsNeedConversion, heldCurrencies } from "@/lib/budgets";
 import { exchangeRatesEnabled } from "@/lib/config";
 import { getGroupScope } from "@/lib/group-scope";
 import { spendingSplit } from "@/lib/category-split";
@@ -82,7 +82,7 @@ export default async function CategoriesPage({ searchParams }: Props) {
   // Budgets are account-wide and measured in their own currency over every wallet, whatever the switches above say;
   // in a group scope their progress is not shown.
   const budgetList = await listBudgets(user.id);
-  const allHeld = (await listWallets(user.id, { includeArchived: true })).map((w) => w.currency);
+  const allHeld = heldCurrencies(await listWallets(user.id, { includeArchived: true }));
   const budgetProgress =
     budgetList.length > 0 && !selected
       ? await getMonthBudgets(user.id, {

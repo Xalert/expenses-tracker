@@ -16,6 +16,15 @@ export type BudgetFigures = {
 export type Elapsed = { day: number; days: number } | null;
 
 /**
+ * The currencies of `wallets` (pass every wallet, archived ones included), each once and in alphabetical order: what
+ * /categories offers in the budget editor (`currencies`, and the first one is the default when the page's currency
+ * is not held).
+ */
+export function heldCurrencies(wallets: Iterable<{ currency: string }>): string[] {
+  return [...new Set(Array.from(wallets, (w) => w.currency))].sort();
+}
+
+/**
  * Whether the pages pass a conversion to `getMonthBudgets`: when the currencies held (archived wallets included) and
  * the budgets' own currencies are more than one in all. A budget in a currency no wallet holds any more still counts
  * the spending of the other currencies, converted.
