@@ -35,6 +35,8 @@ export async function NewEntry({
   if (wallets.length === 0) {
     const empty = (
       <EmptyState
+        // Under the dialog's own h2 title; on the full page it follows the page's h1.
+        headingLevel={variant === "dialog" ? 3 : 2}
         title="Create a wallet first"
         description="Transactions belong to a wallet — cash, a bank account, a card. Add one to start tracking."
         action={<LinkButton href="/wallets/new">Create a wallet</LinkButton>}

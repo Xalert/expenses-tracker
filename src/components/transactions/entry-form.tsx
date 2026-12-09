@@ -465,7 +465,7 @@ export function EntryForm({
       {transferBlocked ? (
         <div className="rounded-2xl border border-dashed border-border-strong px-4 py-6 text-center text-sm text-muted-foreground">
           <p>A transfer needs at least two active wallets.</p>
-          <Link href="/wallets/new" className="mt-2 inline-block font-medium text-accent hover:underline">
+          <Link href="/wallets/new" className="mt-2 inline-block font-medium text-accent-hover hover:underline">
             Create another wallet
           </Link>
         </div>

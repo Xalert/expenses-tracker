@@ -230,13 +230,12 @@ describe("LIVE2: link text on the page background", () => {
     expect(badge).not.toContain("text-accent");
 
     // No other link or text in src/ is drawn in the bare accent colour (4.19:1 on Sand).
-    // Allowed: the date picker and the month grid (inside a popover on --surface, 4.68:1), a chart's line (a stroke,
-    // not text), and the entry form, whose "New wallet" link is left to the LIVE2-1..4 fix that owns the file.
+    // Allowed: the date picker and the month grid (inside a popover on --surface, 4.68:1), and a chart's line (a stroke,
+    // not text).
     const allowed = new Set([
       "src/components/ui/date-picker.tsx",
       "src/components/ui/month-grid.tsx",
       "src/components/charts/running-line.tsx",
-      "src/components/transactions/entry-form.tsx",
     ]);
     const files: string[] = [];
     const walk = (dir: string) => {
