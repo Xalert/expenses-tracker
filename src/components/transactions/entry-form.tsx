@@ -213,17 +213,34 @@ export function EntryForm({
   const activeWallets = wallets.filter((w) => !w.archived);
   const firstWallet = (activeWallets[0] ?? wallets[0])?.id;
 
-  const [kind, setKind] = useState<EntryKind>(kinds.includes(initial.kind) ? initial.kind : kinds[0]);
-  const [walletId, setWalletId] = useState(String(initial.walletId ?? firstWallet ?? ""));
-  const [categoryId, setCategoryId] = useState(String(initial.categoryId ?? ""));
-  const initialFrom = initial.fromWalletId ?? initial.walletId ?? firstWallet;
-  const [fromWalletId, setFromWalletId] = useState(String(initialFrom ?? ""));
-  const [toWalletId, setToWalletId] = useState(
-    String(initial.toWalletId ?? activeWallets.find((w) => w.id !== initialFrom)?.id ?? ""),
+  // The choices below are React state, so they survive the remount after a refused save. A first render that already
+  // carries a result (a refused save without JavaScript: the server renders the page with it) starts from the values
+  // that were sent, never from `initial`, so the page shows what was submitted next to the error about it.
+  const sent = trState.values ?? txState.values;
+  const sentKind: EntryKind | undefined = trState.values
+    ? "transfer"
+    : txState.values?.kind === "expense" || txState.values?.kind === "income"
+      ? txState.values.kind
+      : undefined;
+  const sentWallet = (name: string) => {
+    const id = sent?.[name];
+    return id !== undefined && wallets.some((w) => String(w.id) === id) ? id : undefined;
+  };
+
+  const [kind, setKind] = useState<EntryKind>(() =>
+    sentKind && kinds.includes(sentKind) ? sentKind : kinds.includes(initial.kind) ? initial.kind : kinds[0],
   );
-  const [date, setDate] = useState(initial.date);
-  // Repeat (Add form only): React state, so the choice survives the remount after a refused save, as the kind does.
-  // A first render that already carries a result (a refused save without JavaScript) starts from its echoed values.
+  const [walletId, setWalletId] = useState(() => sentWallet("walletId") ?? String(initial.walletId ?? firstWallet ?? ""));
+  const [categoryId, setCategoryId] = useState(() => (sent ? (sent.categoryId ?? "") : String(initial.categoryId ?? "")));
+  const initialFrom = initial.fromWalletId ?? initial.walletId ?? firstWallet;
+  const [fromWalletId, setFromWalletId] = useState(() => sentWallet("fromWalletId") ?? String(initialFrom ?? ""));
+  const [toWalletId, setToWalletId] = useState(
+    () =>
+      sentWallet("toWalletId") ??
+      String(initial.toWalletId ?? activeWallets.find((w) => w.id !== initialFrom)?.id ?? ""),
+  );
+  const [date, setDate] = useState(() => sent?.date ?? initial.date);
+  // Repeat (Add form only), likewise.
   const echoed = txState.values ?? {};
   const [frequency, setFrequency] = useState<Frequency | "never">(() =>
     isFrequency(echoed.frequency) ? echoed.frequency : (repeat?.frequency ?? "never"),
