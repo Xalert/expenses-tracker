@@ -35,8 +35,8 @@ the last tag are used instead) and starts a new one. See [`docs/DEVELOPMENT.md`]
     device) no longer end in a server error.
   - The app gives up connecting to the database after 10 seconds instead of waiting for the system's timeout.
   - `npm run db:reset -- --yes` and `scripts/reset-password.mjs` recognise the development database under any
-    spelling of its URL (`postgresql://`, `127.0.0.1`, other credentials, extra parameters) and treat a URL they
-    cannot read the same way.
+    spelling of its URL (`postgresql://`, other credentials, extra parameters) and on any host name: database
+    `expenses` on port 5433 always asks. A URL they cannot read is treated the same way.
   - `deploy/pg-major-upgrade.sh` writes its dump through a `backup` container into the backup folder (`BACKUP_DIR`),
     so it works without `sudo` for an account in the `docker` group; it needs a Compose file with the `backup`
     service.
@@ -56,6 +56,16 @@ the last tag are used instead) and starts a new one. See [`docs/DEVELOPMENT.md`]
     balances and month totals stay inside their card.
   - With JavaScript on, the group switcher no longer has an invisible "Go" button that takes a Tab stop; the budget
     currency select, the group switcher and the account menu's entries have their intended size and alignment.
+  - Sign-in, registration and every other form refuse a request over 1 MB ("The request is too large."); only the
+    import upload on Data may be larger. Passwords can have at most 1024 characters and email addresses at most 320.
+  - Opening an "All in <currency>" view of a period before 1999 no longer stops exchange rates from loading for ten
+    minutes: the provider has no rates before 4 January 1999, and earlier days are no longer asked for.
+  - Import: a Spendee file with a Type such as "constructor" shows "… is not supported" in the preview instead of
+    failing; a backup whose wallet or category was archived at a time outside 1900–2999 shows a problem on that
+    field in the preview instead of failing when the import runs; a zip that holds one `.json` file which is not a
+    backup keeps the 5 MB limit.
+  - A repeating entry saved with an amount above the largest the app stores (possible only before that limit) is
+    paused instead of adding entries; Repeating says why, and it runs again once its amount is edited.
 - Scheduled backups are now their own Compose service, `backup-scheduled`: put `COMPOSE_PROFILES=backup-scheduled`
   in `.env` and every `docker compose up -d` runs it. It dumps every 24 hours (`BACKUP_INTERVAL_HOURS`), comes back
   after a reboot without taking an extra dump, and tries a failed dump again after 10 minutes.

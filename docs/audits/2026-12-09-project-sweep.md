@@ -12,6 +12,7 @@ the fixes they are the regression tests.
 
 **How to read the status column.** *Fixed*: changed in the same pull request as this report. *Recorded*: left as
 it is on purpose and written into `docs/DECISIONS.md` "Known gaps", with the reason given under the finding.
+*Open*: proven and not yet fixed.
 
 Severity: **high** = wrong money, data loss, or a crash on a normal path; **medium** = a wrong result or a blocked
 task on a realistic path; **low** = an edge case, a cosmetic fault, or a document that is out of date.
@@ -63,6 +64,36 @@ task on a realistic path; **low** = an edge case, a cosmetic fault, or a documen
 
 Forty findings: one high, eleven medium, twenty-eight low. Thirty-eight are fixed in this pull request and two are
 recorded. No finding lets one user reach another user's rows, and none stores a wrong amount on a realistic path.
+
+### Second pass
+
+After the fixes, a code review of the whole change and a second sweep (see "Second pass" below) added these.
+
+| ID | Severity | Finding | Status |
+| --- | --- | --- | --- |
+| REVIEW-2 | medium | The 65 MB body limit raised for backups applied to every form, the sign-in form included (from the IMPEXP-4 fix) | Fixed |
+| REVIEW-1 | low | The budget editor lists a currency once per wallet that holds it (from the TIME-5 fix) | Fixed |
+| REVIEW-3 | low | A converted view of a period before 1999 stops rate fetching for every view for ten minutes | Fixed |
+| REVIEW-4 / SWEEP2-3 | low | The reset guard of OPS-1 still calls `127.1`, `localhost.`, `2130706433` and similar hosts safe | Fixed |
+| REVIEW-5 | low | Four tests start their database inside the test body and time out under load | Fixed |
+| REVIEW-6 | low | A zip holding one file named `.json` gets the 64 MB allowance whatever is in it (from the IMPEXP-4 fix) | Fixed |
+| SWEEP2-1 | low | A Spendee row of type `constructor` or `__proto__` crashes the import preview | Fixed |
+| SWEEP2-2 | low | A backup with `archivedAt` in year 0 passes the preview and fails in the write | Fixed |
+| SWEEP2-4 | low | A repeating entry saved before the amount cap keeps writing entries above it | Fixed |
+| LIVE2-1 | medium | The Add dialog opened over a directly loaded `/wallets/<id>/edit` or `/wallets/new` turns into the full page and loses what was typed | Open |
+| LIVE2-2 | medium | Without JavaScript, a refused save of an entry drops the chosen category and wallet | Open |
+| LIVE2-3 | medium | Without JavaScript, the entry form can only save today's date | Open |
+| LIVE2-4 | low | Without JavaScript, the Expense / Income / Transfer switch on `/transactions/new` does not change the form | Open |
+| LIVE2-5 | low | The group switcher drops keyboard focus after a change | Open |
+| LIVE2-6 | low | A 40-character group name without spaces scrolls /wallets sideways on a phone | Open |
+| LIVE2-7 | low | A 60-character wallet name scrolls /recurring sideways on a phone | Open |
+| LIVE2-8 | low | Stat-card figures are cut with an ellipsis and the full value is shown nowhere | Open |
+| LIVE2-9 | low | Accent-coloured links on the page background have 4.19:1 contrast in the light theme | Open |
+| LIVE2-10 | low | Empty states put an `h3` straight under the page's `h1` | Open |
+| LIVE2-11 | low | A wrapped pill draws its text into its rounded corners (from the UILIVE-2 fix) | Open |
+
+Twenty more: four medium, sixteen low. The nine from the review and the service sweep are fixed. The eleven from
+the second browser pass are *Open*: proven, and not yet fixed when this report was written.
 
 ## Operations and documents (OPS)
 
@@ -324,6 +355,131 @@ attention only" hid it.
 The Wise conversion pattern required decimals on both amounts ("Converted 100.00 EUR to 16,000 JPY" was not
 recognised; the wording for yen is assumed, not taken from a real export). `chunkText` could return a piece over
 its limit. STATEMENT-IMPORTER.md still said the model returns no category for an own-account transfer.
+
+## Second pass
+
+**How it was done.** With every fix merged, the checks were repeated: typecheck, lint, the whole test suite, the
+browser scripts of the first pass against a new build, and the Playwright end-to-end suite. Then `/code-review` at
+high effort read the whole change (IDs `REVIEW-n`), and two more reviewers swept again: one over the services and
+actions the first pass had covered thinly and over the behaviour of the fixes (`SWEEP2-n`), one in a browser
+(`LIVE2-n`). The same rule held: no proof, no finding. Proof: `tests/audit/REVIEW-findings.test.tsx`,
+`SWEEP2-import.test.ts`, `SWEEP2-reset-guard.test.ts`, `SWEEP2-amount-cap.test.ts`.
+
+**What the repeated checks showed.**
+
+- The browser scripts on the new build: UILIVE-1, 2 and 3 gone. UILIVE-5 was not: the Overview still scrolled
+  sideways at 375 pixels, because a wallet row's balance column is a fixed 112 pixels and a balance in the billions
+  ran out of it. The column now grows to 60% of the row and wraps past that. After that, 144 route, width and theme
+  combinations for the demo account and 144 for the edge account show no overflow and no error.
+- A backup of 16.5 MB (45,000 entries) uploaded through the running server reached the preview ("Import 45,000
+  entries"), so both raised body limits work in a real server.
+- The end-to-end suite failed in one place, for the right reason: its "over the server's limit" case still posted
+  6 MB and expected the old message. It now posts 66 MB once (in one browser; three at a time made other tests'
+  requests fail) and a second case checks that a 6 MB CSV that reaches the server is refused by the action. 239
+  pass, 2 skipped.
+
+### REVIEW-2 (medium): the raised body limit was global
+
+`serverActions.bodySizeLimit` and `proxyClientMaxBodySize` have one value for the whole app, so raising them to
+65 MB for the backup upload let every Server Action carry 65 MB, the unauthenticated sign-in and registration
+forms included (before: 6 MB and 10 MB). The sign-in identifier had no length limit and its text became a limiter
+key kept for fifteen minutes. Fixed in two places: the proxy answers 413 for a post above 1 MiB anywhere but
+`/data`, and passwords (1024) and email addresses (320) have a maximum, with an over-long sign-in field refused by
+the ordinary message before the limiter or the hash sees it. A post without a `Content-Length` is still held only
+by the 65 MB limit (recorded).
+
+### REVIEW-1 (low): one currency per wallet in the budget editor
+
+The TIME-5 fix dropped the de-duplication of the held currencies on /categories, and the same list fed the budget
+form: with two EUR wallets it showed a select with EUR twice where one currency should show none.
+
+### REVIEW-3 (low): the provider has no rates before 1999
+
+Frankfurter answers a range that ends before 4 January 1999 with 404 (checked against the live service). That
+counted as an outage: every fetch stopped for ten minutes, each time such a period was opened in a converted view.
+Earlier days are no longer asked for.
+
+### REVIEW-4 / SWEEP2-3 (low): the reset guard, again
+
+The OPS-1 fix recognised loopback as a list of names. `127.1`, `2130706433`, `0x7f.1`, `0`, `localhost.` and
+`[::ffff:127.0.0.1]` all connect to the same server (the proof resolves each with `dns.lookup` and parses each as
+`pg` does) and were called safe, so `db:reset -- --yes` would still have wiped the real database without asking.
+The guard no longer looks at the host: database `expenses` on port 5433 is the real data wherever it is said to be.
+
+### REVIEW-5 (low), REVIEW-6 (low)
+
+Tests in four files created their PGlite database inside the test body, so its start counted against the five
+second test timeout; the reviewer saw two time out in full runs. They now do it in a hook. A zip whose only
+importable file is named `.json` got the 64 MB allowance from the name, so up to 64 MB was inflated and decoded
+before the content was looked at; the first 256 bytes of that file are now inflated on their own and decide.
+
+### SWEEP2-1 (low): inherited properties as Spendee types
+
+The Spendee reader looked a row's Type up in a plain object, so `constructor` found `Object`, the row passed as a
+valid type with no category, and `previewImport` threw. The same pattern was in two places a file cannot reach
+(the bulk-edit bar's echoed operation, a calendar key table); all three now test own properties.
+
+### SWEEP2-2 (low): a timestamp Postgres cannot store
+
+A backup's `archivedAt` passed with anything `Date.parse` reads. Year 0 is refused by Postgres, so the preview
+said "ready" and the import then failed (rolled back, nothing partial). The instant must now fall on a supported
+date; it is the only stored timestamp a backup carries.
+
+### SWEEP2-4 (low): a repeating entry above the cap
+
+CORE-4 capped every path that takes an amount, but a repeating entry saved earlier with a larger one kept creating
+entries of that amount, which the account's own backup could then not import. Such a rule is now paused when due,
+like one whose wallet is archived, and says to edit the amount.
+
+### LIVE2-1 to LIVE2-11: the second browser pass (open)
+
+Proof: Playwright scripts against the production build, re-run by the lead session for LIVE2-1, 2, 5, 6 and 7. The
+scripts are not in the repository.
+
+- **LIVE2-1 (medium).** Load `/wallets/<id>/edit` or `/wallets/new` directly (a reload or a new tab), press N, and
+  use "+ New category" or save: the dialog becomes the full `/transactions/new`, the amount, note and wallet are
+  reset, and an unsaved wallet edit behind it is gone. Every other page, the entry, transfer and repeating edit
+  pages included, behaves.
+- **LIVE2-2 (medium).** Scripts off, `/transactions/new` or an entry's edit page: after a refused save the amount,
+  note and tags are kept, but no category is selected and the wallet falls back to the first one, while the error
+  still names the submitted wallet's currency. On an edit page a changed category goes back to the stored one.
+- **LIVE2-3 (medium).** Scripts off: the date is a hidden input and its three buttons do nothing, so a new entry is
+  always dated today and an entry's date cannot be changed. DECISIONS says every form works without scripts.
+- **LIVE2-4 (low).** Scripts off: ticking Income or Transfer on `/transactions/new` leaves the expense form;
+  `?kind=income` and `?kind=transfer` work, but the page links to neither.
+- **LIVE2-5 (low).** Changing the group from the keyboard moves focus to the document (the select is remounted).
+- **LIVE2-6, LIVE2-7 (low).** A group name of 40 characters without a space widens /wallets to 581 pixels at 320
+  and 375; a 60-character wallet name widens /recurring to 519.
+- **LIVE2-8 (low).** The Overview's Net and Pace cards, a wallet page's In / Out cards and the /reports Income and
+  Expenses cards truncate without a `title`: at 320 pixels ordinary amounts read "€5,724.…", and at 375
+  "+lei 29,463…".
+- **LIVE2-9 (low).** `--accent` #BC522C on `--background` #F4EFE7 is 4.19:1 at 12 to 13 pixels: "This month",
+  "This year" and "All of 2026" on /reports, "Day by day on the Overview", "This month" on /categories.
+- **LIVE2-10 (low).** `EmptyState` renders an `h3` under the page `h1` on the Overview, /transactions, /wallets,
+  /reports and /recurring.
+- **LIVE2-11 (low).** A name that wraps inside a pill touches the pill's rounded corners at 320 and 375.
+
+Found sound in the second browser pass: the Add dialog over thirteen kinds of page with its `add-` ids; a wallet
+filter outside the selected group; the group switcher with and without scripts; the month lower bound on every
+period page; the import limits; reports navigation and drill-down; the same month's expenses on the Overview,
+/categories, /reports and /transactions in five views (November, all in EUR: €2,217.02 on all four); repeating
+entries on the 31st and 29 February; a Spendee pair with a transfer; the backup round trip (identical except two
+category colours, which an existing category keeps by rule); one `h1`, names for every control and no broken
+`aria-` reference on fifteen pages.
+
+Found sound in the second sweep: 23 hostile backups (dangling and duplicate ids, legs that disagree, amounts and
+dates out of range, a name of a million characters, wrong types, a future version, `__proto__` keys) each give a
+problem in the preview or a clean import; the import size rule with a BOM, leading whitespace, `.JSON`, a folder
+or `__MACOSX` in the zip; every interleaving of the limiter's count, undo and reset; every write path against the
+amount cap, and an account that already holds a larger amount still lists and exports; category counts in a group
+scope; period bounds; /reports totals against rows when a currency has no rate; bulk edit's "all matching" against
+the list; repeating-entry arithmetic and form parsing; budgets; manual rate chains; wallet group actions.
+
+Suspected in the second sweep and not proven: a Spendee transfer A→B beside C→A with the same second, note and
+amount is refused as ambiguous although only one pairing is valid (the recorded rule refuses competing rows; only
+the message is inexact); creating a repeating entry more than 300 occurrences back says "and 300 later dates"
+while the rest follow on later requests; changing a rule's next date to today after today's entry exists adds a
+second entry for today.
 
 ## Suspected but not proven
 
