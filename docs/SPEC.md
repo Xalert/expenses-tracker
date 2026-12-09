@@ -2707,7 +2707,10 @@ by category. The year view was added 2026-11-25, the month view 2026-12-02.
   category rows and its group sums).
 - **Converted view**: the Overview's rule and controls. `?view=only` → only wallets in the currency; "All in
   <currency>" (default when a wallet, archived included, is in another currency) → every currency, each day's sums
-  converted at that day's rate (`tableFor`: provider rate, else the user's own); a currency without a rate is left
+  converted at that day's rate (`tableFor`: provider rate, else the user's own). The totals, the months and the
+  comparison add sums per date, kind and currency, each rounded once (as the Overview, so the same month has the same
+  converted total on both pages); the category and group rows convert their own sums per category / group, so the
+  rows may differ from the total by a minor unit. A currency without a rate is left
   out and named (`monthConversionNotes`, `ratesNeeded`, "Enter a rate for …"). One `getConversion(userId,
   <previous year>-01-01, <year>-12-31)` serves the year view (the month view: `getConversion(userId, <first day of
   the previous month>, <last day of the month>)`, as the Overview): `getDailyRates` asks the provider for one range (a week

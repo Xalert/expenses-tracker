@@ -18,7 +18,8 @@ import { converter, currencyConditions, type ConvertOption, type Narrow } from "
 //
 // One query per report: sums per date, kind, currency and category (and wallet group, for the month) over the previous
 // period and the shown one (the comparison needs both), then everything is added up in JS. Nothing is queried per
-// month or per category.
+// month or per category. Converted, the totals and months add sums per date, kind and currency (as the Overview does)
+// and the category and group rows their own sums, so a row total may differ from the sum of the rows by a minor unit.
 
 export type YearTotals = { incomeMinor: number; expenseMinor: number; netMinor: number };
 
@@ -58,6 +59,25 @@ function add(t: YearTotals, kind: "expense" | "income", amount: number) {
   if (kind === "expense") t.expenseMinor += amount;
   else t.incomeMinor += amount;
   t.netMinor = t.incomeMinor - t.expenseMinor;
+}
+
+/**
+ * The rows' sums per date, kind and currency, each converted once with `toTarget` (null: no rate). The totals of both
+ * views add these, so a converted month has the same total as on the Overview, which rounds once per date, kind and
+ * currency too; the category (and group) rows convert their own, finer sums.
+ */
+function dayKindTotals(
+  rows: readonly { date: string; kind: string; currency: string; amountMinor: number }[],
+  toTarget: (amountMinor: number, from: string, date: string) => number | null,
+): { date: string; kind: "expense" | "income"; amount: number | null }[] {
+  const sums = new Map<string, { date: string; kind: "expense" | "income"; currency: string; amountMinor: number }>();
+  for (const r of rows) {
+    const key = `${r.date}|${r.kind}|${r.currency}`;
+    const sum = sums.get(key);
+    if (sum) sum.amountMinor += r.amountMinor;
+    else sums.set(key, { date: r.date, kind: r.kind as "expense" | "income", currency: r.currency, amountMinor: r.amountMinor });
+  }
+  return [...sums.values()].map((s) => ({ date: s.date, kind: s.kind, amount: toTarget(s.amountMinor, s.currency, s.date) }));
 }
 
 function sortRows(rows: ReportCategoryRow[]): ReportCategoryRow[] {
@@ -118,6 +138,16 @@ export async function getYearReport(
   const perCategory = new Map<number, ReportCategoryRow & { kind: "expense" | "income" }>();
   const missing = new Set<string>();
 
+  for (const { date, kind, amount } of dayKindTotals(rows, toTarget)) {
+    if (amount === null) continue;
+    if (date < yearStart) {
+      if (!through || date <= through.previous) add(previous, kind, amount);
+      continue;
+    }
+    add(totals, kind, amount);
+    if (!through || date <= through.current) add(current, kind, amount);
+    add(months[Number(date.slice(5, 7)) - 1], kind, amount);
+  }
   for (const r of rows) {
     const kind = r.kind as "expense" | "income";
     const amount = toTarget(r.amountMinor, r.currency, r.date);
@@ -125,14 +155,8 @@ export async function getYearReport(
       missing.add(r.currency);
       continue;
     }
-    if (r.date < yearStart) {
-      if (!through || r.date <= through.previous) add(previous, kind, amount);
-      continue;
-    }
-    add(totals, kind, amount);
-    if (!through || r.date <= through.current) add(current, kind, amount);
+    if (r.date < yearStart) continue;
     const m = Number(r.date.slice(5, 7)) - 1;
-    add(months[m], kind, amount);
     let row = perCategory.get(r.categoryId);
     if (!row) {
       row = { categoryId: r.categoryId, name: r.name, archived: Boolean(r.archived), kind, months: Array(12).fill(0), totalMinor: 0 };
@@ -246,6 +270,15 @@ export async function getMonthReport(
   const perGroup = new Map<number, { groupId: number; expenseMinor: number; incomeMinor: number }>();
   const missing = new Set<string>();
 
+  for (const { date, kind, amount } of dayKindTotals(rows, toTarget)) {
+    if (amount === null) continue;
+    if (date < monthStart) {
+      if (!through || date <= through.previous) add(previous, kind, amount);
+      continue;
+    }
+    add(totals, kind, amount);
+    if (!through || date <= through.current) add(current, kind, amount);
+  }
   for (const r of rows) {
     const kind = r.kind as "expense" | "income";
     const amount = toTarget(r.amountMinor, r.currency, r.date);
@@ -253,12 +286,7 @@ export async function getMonthReport(
       missing.add(r.currency);
       continue;
     }
-    if (r.date < monthStart) {
-      if (!through || r.date <= through.previous) add(previous, kind, amount);
-      continue;
-    }
-    add(totals, kind, amount);
-    if (!through || r.date <= through.current) add(current, kind, amount);
+    if (r.date < monthStart) continue;
     let row = perCategory.get(r.categoryId);
     if (!row) {
       row = {
