@@ -34,9 +34,14 @@ The format is recognised from the content, not the file name.
 ### Limits
 
 - **5 MB in total** for one import (for a zip: also once unpacked), **50 000 rows** and **50 files**. Split larger
-  data into several imports; duplicates make overlapping imports harmless.
-- If the app runs behind a reverse proxy, the proxy must allow uploads of 6 MB (nginx allows 1 MB by default) — see
-  [`SELF-HOSTING.md`](SELF-HOSTING.md).
+  CSV data into several imports, one after the other: each import skips the entries the earlier ones added (see
+  [Duplicates](#duplicates)), so files that overlap are harmless when they are imported **separately**. Files chosen
+  together in one import are not compared with each other, so do not select overlapping files together.
+- **A backup** of this app has its own limit: **64 MB** (plain or as the only file in a zip, counted unpacked). A
+  backup cannot be split, and every backup the app writes is far below that (about 10 MB for 50 000 entries). A larger
+  one is refused with its size and the limit.
+- If the app runs behind a reverse proxy, the proxy must allow uploads of 65 MB (nginx allows 1 MB by default), or
+  large backups cannot be imported — see [`SELF-HOSTING.md`](SELF-HOSTING.md).
 
 ## The transactions CSV
 
@@ -145,7 +150,9 @@ With **Skip transactions that already exist** on (the default), an entry is skip
 one with the same wallet, type, category, date, amount and note (a transfer: both wallets, date, both amounts and
 note; tags are not compared, and a skipped entry keeps the tags it has). It is counted one for one: if the file has 3 identical entries and your account has 1, 2 are added. So
 importing the same file twice adds nothing the second time, while repeated purchases inside one file are kept. A file
-selected twice in one import is used once.
+selected twice in one import is used once. Entries are compared with your account only, not between the files of one
+import: two different files that share some entries, chosen together, add those entries twice. Import such files one
+after the other instead.
 
 ## Preview and confirmation
 

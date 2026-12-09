@@ -113,5 +113,7 @@ describe("proxy: oversized uploads get the app's message", () => {
     expect(proxy(elsewhere).headers.get("x-middleware-next")).toBe("1");
     const nextConfig = (await import("../next.config")).default;
     expect(nextConfig.experimental?.serverActions?.bodySizeLimit).toBe(`${IMPORT_MAX_REQUEST_BYTES / 1024 / 1024}mb`);
+    // The proxy buffers request bodies only up to this size; a larger upload would reach the action truncated.
+    expect(nextConfig.experimental?.proxyClientMaxBodySize).toBe(`${IMPORT_MAX_REQUEST_BYTES / 1024 / 1024}mb`);
   });
 });
