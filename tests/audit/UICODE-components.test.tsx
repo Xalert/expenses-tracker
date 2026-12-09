@@ -9,6 +9,11 @@ import { parseListParams } from "@/components/transactions/list-params";
 import { convertMinor } from "@/lib/fx";
 import { formatMoney } from "@/lib/money";
 import { EntryForm } from "@/components/transactions/entry-form";
+import { NoScriptFilters } from "@/components/transactions/no-script-filters";
+import { resolveWalletFilter } from "@/app/(app)/transactions/form-options";
+import { createWalletGroup } from "@/server/wallet-groups";
+import { archiveWallet, createWallet, listWallets } from "@/server/wallets";
+import { makeUser, useFreshDb } from "../helpers";
 
 describe("UICODE: FilterChips with a wallet filter outside the offered wallets", () => {
   it("UICODE-3: ?wallet=<a wallet of another group> marks the Wallet chip active, as the list is filtered by it", () => {
@@ -26,6 +31,58 @@ describe("UICODE: FilterChips with a wallet filter outside the offered wallets",
     );
     // The category / tag chips say "Unknown category" for an id they cannot name; the wallet chip says nothing.
     expect(html.includes('<span class="sr-only">Wallet: </span>'), "Wallet chip names the filtered wallet").toBe(true);
+    // An id the chip cannot name reads like the category / tag chips do.
+    expect(html).toContain('<span class="truncate">Unknown wallet</span>');
+  });
+
+  it("UICODE-3: the filtered wallet of another group, added to the options by the page, shows its name and is selected", () => {
+    const html = renderToStaticMarkup(
+      <FilterChips
+        params={parseListParams({ wallet: "9" })}
+        thisMonth="2026-12"
+        wallets={[
+          { id: 2, name: "Cash", currency: "EUR", archived: false },
+          { id: 9, name: "Brokerage", currency: "USD", archived: true },
+        ]}
+        categories={[]}
+        exportHref={null}
+        showClear
+      />,
+    );
+    expect(html).toContain('<span class="sr-only">Wallet: </span><span class="truncate">Brokerage</span>');
+  });
+
+  it("UICODE-3: the no-script form keeps a wallet filter it cannot name when another filter is applied", () => {
+    const html = renderToStaticMarkup(
+      <NoScriptFilters
+        params={parseListParams({ wallet: "9" })}
+        thisMonth="2026-12"
+        wallets={[{ id: 2, name: "Cash", currency: "EUR", archived: false }]}
+        categories={[]}
+      />,
+    );
+    expect(html).toMatch(/<option value="9" selected="">Unknown wallet<\/option>/);
+  });
+
+  it("UICODE-3: the page resolves ?wallet= across all the user's wallets (another group, archived), not another user's", async () => {
+    const db = await useFreshDb();
+    const alice = await makeUser(db, "alice@example.com");
+    const bob = await makeUser(db, "bob@example.com");
+    const home = await createWallet(alice.id, { name: "Cash", currency: "EUR", initialBalanceMinor: 0 });
+    const away = await createWallet(alice.id, { name: "Brokerage", currency: "USD", initialBalanceMinor: 0 });
+    const group = await createWalletGroup(alice.id, { name: "Investing", walletIds: [away.id] });
+    await archiveWallet(alice.id, away.id);
+    const bobs = await createWallet(bob.id, { name: "Bob's", currency: "EUR", initialBalanceMinor: 0 });
+    const groupWallets = await listWallets(alice.id, { includeArchived: true, groupId: home.groupId });
+    expect(groupWallets.map((w) => w.id)).toEqual([home.id]);
+
+    const found = await resolveWalletFilter(alice.id, away.id, groupWallets);
+    expect(found).toMatchObject({ id: away.id, name: "Brokerage", currency: "USD", groupId: group.id });
+    expect(found?.archivedAt).not.toBeNull();
+    expect((await resolveWalletFilter(alice.id, home.id, groupWallets))?.id).toBe(home.id);
+    expect(await resolveWalletFilter(alice.id, bobs.id, groupWallets)).toBeUndefined();
+    expect(await resolveWalletFilter(alice.id, 999, groupWallets)).toBeUndefined();
+    expect(await resolveWalletFilter(alice.id, undefined, groupWallets)).toBeUndefined();
   });
 });
 

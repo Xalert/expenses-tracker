@@ -22,6 +22,7 @@ import {
   listFilters,
   listHref,
   monthHref,
+  neighbourMonths,
   PAGE_SIZE,
   parseListParams,
   resolveView,
@@ -39,7 +40,7 @@ import { formatMonth, monthRange, shiftMonth, todayInZone } from "@/lib/dates";
 import { monthConversionNotes, ratesHref, ratesNeeded, resolveOverviewCurrency } from "@/lib/overview";
 import { listCategories } from "@/server/categories";
 import { bulkEditAction } from "./bulk-actions";
-import { toCategoryOptions, toTagOptions, toWalletOptions } from "./form-options";
+import { resolveWalletFilter, toCategoryOptions, toTagOptions, toWalletOptions } from "./form-options";
 import { listTags } from "@/server/tags";
 import { getConversion, RATES_SOURCE } from "@/server/exchange-rates";
 import { getMonthTimeline, listUserCurrencies, pickDefaultCurrency } from "@/server/insights";
@@ -96,6 +97,9 @@ export default async function TransactionsPage({
 
   const currentHref = listHref(params);
   const wallets = await listWallets(user.id, { includeArchived: true, groupId });
+  // An explicit wallet filter wins over the selected group: it is looked up among all the user's wallets, so the strip,
+  // its switches and the Wallet chip follow the wallet the list is filtered by.
+  const walletFilter = await resolveWalletFilter(user.id, params.wallet, wallets);
   // Archived categories included: they filter history, and a row that uses one keeps it in its editor.
   const categories = await listCategories(user.id, undefined, { includeArchived: true });
   const anyAtAll = total > 0 || (await listTransactions(user.id, { limit: 1, groupId })).total > 0;
@@ -105,7 +109,6 @@ export default async function TransactionsPage({
   const strip = anyAtAll ? stripMonth(view) : null;
   let stripNode: React.ReactNode = null;
   if (strip && (total > 0 || strip.selectedDate)) {
-    const walletFilter = params.wallet ? wallets.find((w) => w.id === params.wallet) : undefined;
     const held = [...new Set(wallets.map((w) => w.currency))];
     const currency = walletFilter
       ? walletFilter.currency
@@ -193,7 +196,10 @@ export default async function TransactionsPage({
 
   const first = total === 0 ? 0 : (params.page - 1) * PAGE_SIZE + 1;
   const last = Math.min(params.page * PAGE_SIZE, total);
-  const walletOptions = wallets.map((w) => ({
+  // The Wallet chip offers the selected group's wallets, plus the filtered one from another group (so it shows there
+  // and can be taken off).
+  const filterWallets = walletFilter && !wallets.some((w) => w.id === walletFilter.id) ? [...wallets, walletFilter] : wallets;
+  const walletOptions = filterWallets.map((w) => ({
     id: w.id,
     name: w.name,
     currency: w.currency,
@@ -222,13 +228,8 @@ export default async function TransactionsPage({
   }
 
   // Single-month view: the neighbouring months, for the end-of-list row and the [ / ] keys (not for a day or range).
-  const months =
-    view.type === "month"
-      ? {
-          prev: { label: formatMonth(shiftMonth(view.month, -1)), href: monthHref(params, shiftMonth(view.month, -1), thisMonth) },
-          next: { label: formatMonth(shiftMonth(view.month, 1)), href: monthHref(params, shiftMonth(view.month, 1), thisMonth) },
-        }
-      : null;
+  // No previous month at the first period month (FIRST_PERIOD_MONTH).
+  const months = view.type === "month" ? neighbourMonths(params, view.month, thisMonth) : null;
   // Back to this month (the chip row's link, the end-of-list row and the T key); null when it is already shown.
   const currentMonthHref =
     view.type === "month" && view.month === thisMonth ? null : monthHref(params, thisMonth, thisMonth);
@@ -251,23 +252,24 @@ export default async function TransactionsPage({
           />
         );
     } else if (view.type === "month" && !hasNonDateFilters(params)) {
-      const previous = shiftMonth(view.month, -1);
-      const following = shiftMonth(view.month, 1);
+      const { prev: previous, next: following } = neighbourMonths(params, view.month, thisMonth);
       empty = (
         <EmptyState
           title={`Nothing in ${formatMonth(view.month)}.`}
           description="No expenses, income or transfers are dated in this month."
           action={
             <div className="flex flex-wrap justify-center gap-2">
-              <LinkButton href={monthHref(params, previous, thisMonth)} variant="secondary">
-                <ChevronIcon dir="left" className="-ml-1 size-4" />
-                {formatMonth(previous)}
-              </LinkButton>
+              {previous && (
+                <LinkButton href={previous.href} variant="secondary">
+                  <ChevronIcon dir="left" className="-ml-1 size-4" />
+                  {previous.label}
+                </LinkButton>
+              )}
               <LinkButton href={monthHref(params, "all", thisMonth)} variant="secondary">
                 All time
               </LinkButton>
-              <LinkButton href={monthHref(params, following, thisMonth)} variant="secondary">
-                {formatMonth(following)}
+              <LinkButton href={following.href} variant="secondary">
+                {following.label}
                 <ChevronIcon dir="right" className="-mr-1 size-4" />
               </LinkButton>
             </div>
@@ -343,7 +345,7 @@ export default async function TransactionsPage({
       )}
 
       <MonthStepShortcut
-        prevHref={months?.prev.href ?? null}
+        prevHref={months?.prev?.href ?? null}
         nextHref={months?.next.href ?? null}
         currentHref={currentMonthHref}
       />

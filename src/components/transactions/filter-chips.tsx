@@ -456,6 +456,8 @@ export function FilterChips({
   const base = { ...params, page: 1 };
 
   const wallet = wallets.find((w) => w.id === params.wallet);
+  // An id that is no wallet of theirs (the page adds a filtered wallet of another group to `wallets`) matches nothing.
+  const walletValue = params.wallet ? (wallet?.name ?? "Unknown wallet") : undefined;
   const kindLabel = { expense: "Expenses", income: "Income", transfer: "Transfers" } as const;
 
   const walletGroups: OptionGroup[] = [
@@ -525,8 +527,10 @@ export function FilterChips({
   const amountProblem = amountErrors.min ?? amountErrors.max;
   const amountValue = amountRangeLabel(params.min, params.max);
 
-  // A single month: ‹ › step through the months (the key hints match MonthStepShortcut). Not capped at this month.
-  const prevMonth = view.type === "month" ? shiftMonth(view.month, -1) : null;
+  // A single month: ‹ › step through the months (the key hints match MonthStepShortcut). Not capped at this month;
+  // no ‹ at the first period month.
+  const prevMonth =
+    view.type === "month" && shiftMonth(view.month, -1) >= FIRST_PERIOD_MONTH ? shiftMonth(view.month, -1) : null;
   const nextMonth = view.type === "month" ? shiftMonth(view.month, 1) : null;
   const listPanel = "w-64 max-w-[calc(100vw-16px)] max-h-80 overflow-y-auto p-1.5";
   const multiPanel = "w-64 max-w-[calc(100vw-16px)] max-h-96 overflow-y-auto p-1.5";
@@ -575,8 +579,8 @@ export function FilterChips({
             This month
           </Link>
         )}
-        {wallets.length > 0 && (
-          <Chip name="Wallet" value={wallet?.name} active={Boolean(wallet)} popup="listbox" panelClassName={listPanel}>
+        {(wallets.length > 0 || params.wallet) && (
+          <Chip name="Wallet" value={walletValue} active={Boolean(params.wallet)} popup="listbox" panelClassName={listPanel}>
             {(close) => <OptionList groups={walletGroups} onPick={close} />}
           </Chip>
         )}

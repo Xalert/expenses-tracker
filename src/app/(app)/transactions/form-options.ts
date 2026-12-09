@@ -50,6 +50,20 @@ export async function walletOptions(userId: number, keepWalletIds: number[] = []
 }
 
 /**
+ * The /transactions `?wallet=` filter as a wallet of the user's: looked up among `groupWallets` (the selected group's)
+ * first, then among all of the user's wallets, archived included, since an explicit wallet filter wins over the
+ * selected group. Undefined for no filter or an id that is no wallet of theirs (the list then matches nothing).
+ */
+export async function resolveWalletFilter(
+  userId: number,
+  walletId: number | undefined,
+  groupWallets: WalletView[],
+): Promise<WalletView | undefined> {
+  if (walletId === undefined) return undefined;
+  return groupWallets.find((w) => w.id === walletId) ?? (await getWallet(userId, walletId)) ?? undefined;
+}
+
+/**
  * Picker options for `categories`: an archived one is flagged and labelled "Name (archived)", so a list that keeps it
  * (history filters, an entry that already uses it) shows why it is there.
  */

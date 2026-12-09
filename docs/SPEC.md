@@ -1142,7 +1142,9 @@ at a time it has a currency switch (`?currency=XXX`, see `pickDefaultCurrency`).
       amount (income `text-income`, expense `text-foreground`, transfers `text-transfer`; a cross-currency transfer
       shows only its own leg).
 - **/transactions** — (with a wallet group selected the list, totals, strip, currency picker and wallet options are
-  narrowed to it and "Export CSV" carries `group=<id>`; an explicit `wallet` filter wins) filter chips at the top (month, wallet, type, categories, tags, amount; each opens a popover; a search field
+  narrowed to it and "Export CSV" carries `group=<id>`; an explicit `wallet` filter wins: the page looks it up among
+  all the user's wallets, archived included (`resolveWalletFilter`), so the strip, its switches and the Wallet chip
+  follow it, and the chip's options add it after the group's wallets) filter chips at the top (month, wallet, type, categories, tags, amount; each opens a popover; a search field
   for the note, category and tag names), then the **day strip**, then the list. A "Select" button switches the list into
   **selection mode** for bulk edits (below); an open row's footer has **Duplicate**. **The default view is the current month**
   (`?month=YYYY-MM`, with "All time" in the month chip; explicit `from`/`to` still work and override `month`).
@@ -1186,8 +1188,8 @@ at a time it has a currency switch (`?currency=XXX`, see `pickDefaultCurrency`).
       "Done selecting" (primary) in selection mode — then "Repeating".
     - **Chip row** (`FilterChips`, client): Month · Wallet · Type · Category · Tag · Amount pills (`pillClasses`; the selected
       style when set — the month chip only away from the current month), each opening a `Popover` (Tag only when the
-      user has a tag or one is selected; ids that are no tag / category of theirs read "Unknown tag" / "Unknown category"
-      and match nothing). **Category and Tag are multi-select**: the listbox has `aria-multiselectable="true"`, an option
+      user has a tag or one is selected; ids that are no wallet / tag / category of theirs read "Unknown wallet" /
+      "Unknown tag" / "Unknown category" and match nothing). **Category and Tag are multi-select**: the listbox has `aria-multiselectable="true"`, an option
       toggles its id in the URL (`toggleIdHref`) and the panel stays open (the option keeps a stable key, so focus stays
       on it across the navigation); "All categories" / "All tags" clears and closes; categories with a colour show its dot.
       The chip reads the one name, "Food +2" for several. **Amount** (`aria-haspopup="dialog"`, panel "Choose an amount
@@ -1212,7 +1214,7 @@ at a time it has a currency switch (`?currency=XXX`, see `pickDefaultCurrency`).
       **Without JavaScript** (`NoScriptFilters`, server, rendered by the page inside `<noscript>`): a GET
       `<form action="/transactions" aria-label="Filters">` of native selects — Month (next month, the current month
       as the empty default, the 24 before it, the month in view if older, "All time"), Wallet ("All wallets", archived
-      marked), Type, "Categories (none = all)" (a `<select multiple>` with `<optgroup>` Expense / Income), "Tags (none =
+      marked, an unknown id as "Unknown wallet"), Type, "Categories (none = all)" (a `<select multiple>` with `<optgroup>` Expense / Income), "Tags (none =
       all)" (`<select multiple>`, unknown ids as "Unknown tag"; under the chip's rule), "At least" / "At most" (text
       inputs, `#no-script-min` is the Amount chip's fallback link target, errors under them) — with hidden `q`,
       `currency`, `view` and `select` and an "Apply" button;
@@ -1223,14 +1225,18 @@ at a time it has a currency switch (`?currency=XXX`, see `pickDefaultCurrency`).
       **Month stepper**: when the view is a single month (not all time, a range or a single day), the Month chip is
       one bordered control with a ‹ link before and a › link after it (plain `next/link`s, `scroll={false}`,
       `aria-label` "Previous month, October 2026 ([)" / "Next month, December 2026 (])", also the `title`), all
-      through `monthHref` (other filters and currency kept, page dropped). Next is not capped at the current month.
+      through `monthHref` (other filters and currency kept, page dropped). Next is not capped at the current month;
+      there is no ‹ at `FIRST_PERIOD_MONTH` (1901-01).
       The label still opens the popover.
       **This month**: whenever the view is not the current month (another month, all time, a range or a day), an
       accent text link "This month" (`title` "This month (T)") follows the Month chip: `monthHref(params, thisMonth)`,
       so the other filters stay and the date range, day and page go.
     - **Month links at the end of the list** (`MonthLinks`): in a single-month view, on the last page (or the only
       page) of a non-empty list, `<nav aria-label="Months">` with secondary buttons "‹ October 2026" and "December
-      2026 ›", and between them a ghost "This month" when the month shown is not the current one. An empty month's empty state offers "‹ previous", "All time" and "next ›".
+      2026 ›", and between them a ghost "This month" when the month shown is not the current one; the row wraps on a
+      narrow phone. An empty month's empty state offers "‹ previous", "All time" and "next ›". The neighbours come from
+      `neighbourMonths(params, month, thisMonth)` (`list-params.ts`), whose `prev` is null at `FIRST_PERIOD_MONTH`
+      (1901-01): no "‹" link, `[` key or previous button there.
     - **Keyboard** (`MonthStepShortcut`, client, renders nothing): `[` = previous, `]` = next month, `T` = back to
       this month, through `monthStepShortcut(event)` (`lib/shortcuts.ts`; same guards as `isNewEntryShortcut`) and
       `router.push(href, { scroll: false })`. `[` / `]` are off when the view is not a single month, `T` when it is

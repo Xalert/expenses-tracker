@@ -12,7 +12,7 @@
 
 import { isValidCurrency } from "@/lib/currencies";
 import { MAX_BOUND_LENGTH, parseAmountRange, type AmountRangeErrors } from "@/lib/amount-filter";
-import { formatDate, formatMonth, isValidDate, isValidPeriodMonth } from "@/lib/dates";
+import { FIRST_PERIOD_MONTH, formatDate, formatMonth, isValidDate, isValidPeriodMonth, shiftMonth } from "@/lib/dates";
 import { parseIdText } from "@/lib/ids";
 // Type-only: this module also runs in the browser (the chip row).
 import type { TransactionFilters } from "@/server/transactions";
@@ -201,6 +201,22 @@ export function toggleIdHref(p: ListParams, key: "categories" | "tags", id: numb
  */
 export function monthHref(p: ListParams, month: string, thisMonth: string): string {
   return listHref(p, { month: month === thisMonth ? undefined : month, from: undefined, to: undefined, page: 1 });
+}
+
+/** A single-month view's neighbours: `prev` is null at `FIRST_PERIOD_MONTH` (no period view before it). */
+export type NeighbourMonths = { prev: { label: string; href: string } | null; next: { label: string; href: string } };
+
+/**
+ * The months either side of `month` as links (`monthHref`): for the end-of-list row, the `[` / `]` keys and the
+ * empty month's buttons. Next is not capped at the current month.
+ */
+export function neighbourMonths(p: ListParams, month: string, thisMonth: string): NeighbourMonths {
+  const prev = shiftMonth(month, -1);
+  const next = shiftMonth(month, 1);
+  return {
+    prev: prev >= FIRST_PERIOD_MONTH ? { label: formatMonth(prev), href: monthHref(p, prev, thisMonth) } : null,
+    next: { label: formatMonth(next), href: monthHref(p, next, thisMonth) },
+  };
 }
 
 /**
