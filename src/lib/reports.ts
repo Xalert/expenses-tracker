@@ -111,7 +111,7 @@ export function periodLabel(through: string): string {
  */
 export function percentChange(current: number, previous: number): number | null {
   if (previous === 0) return null;
-  const p = ((current - previous) / Math.abs(previous)) * 100;
+  const p = ((current - previous) * 100) / Math.abs(previous); // × 100 first: 1145 vs 1000 is exactly 14.5
   return Math.sign(p) * Math.round(Math.abs(p));
 }
 

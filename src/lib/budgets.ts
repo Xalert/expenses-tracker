@@ -22,7 +22,8 @@ export function budgetShare(b: Pick<BudgetFigures, "spentMinor" | "amountMinor">
 
 /** Whole percent spent, rounded down so "100%" means the limit is reached ("<1%" never shows: 0 is 0). */
 export function budgetPercent(b: Pick<BudgetFigures, "spentMinor" | "amountMinor">): number {
-  return Math.floor(budgetShare(b) * 100);
+  // × 100 before ÷, so 145 of 500 is exactly 29 (14500 / 50000 * 100 is 28.999…).
+  return b.amountMinor > 0 ? Math.floor((b.spentMinor * 100) / b.amountMinor) : 0;
 }
 
 /** True once the month's spending is above the limit (reaching it exactly is not over). */
