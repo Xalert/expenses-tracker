@@ -245,6 +245,9 @@ export async function deleteWallet(userId: number, walletId: number): Promise<vo
   const db = await getDb();
   await db.transaction(async (tx) => {
     await getOwnedWalletRow(userId, walletId, tx);
+    // FOR UPDATE: an entry being added to the wallet (its foreign key holds a KEY SHARE lock) commits first and is
+    // seen by the check below, instead of turning the delete into a foreign-key error.
+    await tx.select({ id: wallets.id }).from(wallets).where(and(eq(wallets.id, walletId), eq(wallets.userId, userId))).for("update");
     const [used] = await tx
       .select({ id: transactions.id })
       .from(transactions)

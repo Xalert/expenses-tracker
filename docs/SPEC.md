@@ -510,7 +510,8 @@ getWallet(userId, walletId, { balanceOn }): WalletWithBalance | null
 createWallet(userId, { name, currency, initialBalanceMinor }): WalletView      // name trimmed 1–60 chars; currency upper-cased + validated; initial may be negative
 updateWallet(userId, walletId, { name, initialBalanceMinor }): WalletView     // currency is immutable
 archiveWallet(userId, walletId): WalletView / unarchiveWallet(userId, walletId): WalletView
-deleteWallet(userId, walletId): void                                           // CONFLICT if it has transactions
+deleteWallet(userId, walletId): void                                           // CONFLICT if it has transactions; the wallet row is
+                                                                               // locked FOR UPDATE first, so an entry being added commits first and is seen
 
 // reconcile.ts
 BALANCE_ADJUSTMENT = "Balance adjustment"                                      // the category name (the entry has no note)
@@ -545,7 +546,8 @@ changeCategoryKind(userId, categoryId, { kind }): CategoryView & { budgetRemoved
 archiveCategory(userId, categoryId): CategoryView / unarchiveCategory(userId, categoryId): CategoryView   // NOT_FOUND; idempotent (first archive date kept)
 deleteCategory(userId, categoryId, opts?: { moveToCategoryId?: number | null; moveToNewCategoryName?: string | null }):
   { movedTransactions: number; movedTo: CategoryView | null }
-// deleteCategory: NOT_FOUND if not owned. Unused → deleted (both options ignored, nothing created). In use:
+// deleteCategory: NOT_FOUND if not owned. The category row is locked FOR UPDATE first (as for a kind change), so an
+// entry being filed under it commits first and counts as use. Unused → deleted (both options ignored, nothing created). In use:
 // - moveToNewCategoryName (a string; wins over moveToCategoryId) → a new category of the same kind, same name rules
 //   as createCategory, errors on field moveToNewCategoryName (VALIDATION, or CONFLICT when the name is taken —
 //   including by the category being removed);

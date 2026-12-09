@@ -384,7 +384,8 @@ export async function deleteCategory(
   try {
     const db = await getDb();
     return await db.transaction(async (tx) => {
-      const category = await ownedCategory(tx, userId, categoryId);
+      // Locked (FOR UPDATE) like a kind change: an entry being filed under it finishes first and is counted below.
+      const category = await ownedCategory(tx, userId, categoryId, true);
       const usage = await usageOf(tx, userId, category.id);
       const rules = await rulesOf(tx, userId, category.id);
       const used = usageText(usage, rules);
