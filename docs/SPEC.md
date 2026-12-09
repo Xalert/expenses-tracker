@@ -815,7 +815,8 @@ All primitives are exported from `@/components/ui`. They take normal HTML props 
   (capture) and when the panel's own size changes (`ResizeObserver`; the date picker's month view is shorter).
 - `FormError` `{ message? }` — form-level `role="alert"` banner. `Card`, `CardHeader { title; description?; actions? }`,
   `CardBody`. `Badge` `{ tone?: 'neutral'|'accent'|'income'|'expense'|'transfer'|'danger' }`.
-  `EmptyState` `{ title; description?; action?; icon? }`. `PageHeader` `{ title; description?; actions? }` (page `<h1>`).
+  `EmptyState` `{ title; description?; action?; icon? }`. `PageHeader` `{ title; description?; actions? }` (page `<h1>`; title and description `wrap-anywhere`, so a
+  long unbroken wallet name cannot widen the page).
 - `Amount` `{ minor; currency; kind?: TransactionKind; signed?; colorNegative?; className? }` — `tabular-nums`, coloured by kind.
 - `TransactionList` (`@/components/transaction-list`) `{ items: TransactionView[]; renderActions?: (t) => ReactNode;
   showWallet?: boolean = true; emptyMessage?; className? }` — server-safe `<ul>`; also exports `transactionLabel(t)`
@@ -847,7 +848,8 @@ All primitives are exported from `@/components/ui`. They take normal HTML props 
     `fullWidth` shares the width equally between the options.
   - `PillPicker` `{ name; options: { value; label }[]; defaultValue?; error?; id?; 'aria-label'?;
     'aria-labelledby'?; required?; className? }` — radio group drawn as wrapping pills (category and wallet in the
-    Add form, currency in the wallet form). Uncontrolled (remount with `key` to reset). A `<label for>` cannot name
+    Add form, currency in the wallet form); a pill is at most as wide as its container and wraps a long unbroken name
+    (`max-w-full wrap-anywhere`). Uncontrolled (remount with `key` to reset). A `<label for>` cannot name
     a group: label it with `aria-labelledby` pointing at a visible heading. With `id` and `error` it renders the
     error as `<id>-error` (same convention as `Field`) and sets `aria-invalid` / `aria-describedby` on the group.
     Step 6 added `onChange?(value)` (it stays uncontrolled; the Add form mirrors the wallet choice to show its
@@ -1011,7 +1013,8 @@ at a time it has a currency switch (`?currency=XXX`, see `pickDefaultCurrency`).
   to the heading ("November 2026 · EUR · Business"). Otherwise, top to bottom:
   1. **Month chart card** — heading "November 2026 · EUR" with the month switcher (existing `MonthSwitcher`, the
      month in `?month=`) and the currency switch; the big number is the month's expenses in that currency
-     ("€1,401.39 spent so far" for the current month, "spent" for a past one). The chart: one bar per calendar day
+     ("€1,401.39 spent so far" for the current month, "spent" for a past one; `headlineAmountClass`: a figure longer
+     than 16 characters is 26px below `sm`, and any may wrap, never truncated). The chart: one bar per calendar day
      (that day's expenses, accent colour; days after today in `--chart-future`), a solid line for the running total
      of expenses through the month, and a dashed line for the previous month's running total. One very large day
      (more than ~3× the median of the month's non-zero days) is capped at the top of the chart and labelled
@@ -1142,7 +1145,9 @@ at a time it has a currency switch (`?currency=XXX`, see `pickDefaultCurrency`).
       amount (income `text-income`, expense `text-foreground`, transfers `text-transfer`; a cross-currency transfer
       shows only its own leg).
 - **/transactions** — (with a wallet group selected the list, totals, strip, currency picker and wallet options are
-  narrowed to it and "Export CSV" carries `group=<id>`; an explicit `wallet` filter wins) filter chips at the top (month, wallet, type, categories, tags, amount; each opens a popover; a search field
+  narrowed to it and "Export CSV" carries `group=<id>`; an explicit `wallet` filter wins: the page looks it up among
+  all the user's wallets, archived included (`resolveWalletFilter`), so the strip, its switches and the Wallet chip
+  follow it, and the chip's options add it after the group's wallets) filter chips at the top (month, wallet, type, categories, tags, amount; each opens a popover; a search field
   for the note, category and tag names), then the **day strip**, then the list. A "Select" button switches the list into
   **selection mode** for bulk edits (below); an open row's footer has **Duplicate**. **The default view is the current month**
   (`?month=YYYY-MM`, with "All time" in the month chip; explicit `from`/`to` still work and override `month`).
@@ -1151,7 +1156,8 @@ at a time it has a currency switch (`?currency=XXX`, see `pickDefaultCurrency`).
     (`from=to=<date>`); the selected day's bar is in the accent colour. `role="group"` of buttons with labels like
     "3 November: €64.20 spent".
   - **List**: entries grouped by day, newest first. Each day has a header ("Today · Sunday 8", "Tuesday 3") and
-    the day's net per currency on the right (over all matches of the filters, not only the page). Rows: a dot
+    the day's net per currency on the right (over all matches of the filters, not only the page; each signed amount
+    is a `whitespace-nowrap` unit, the line wraps only between them). Rows: a dot
     coloured by kind, category (or "Transfer → Savings"), note · wallet, signed amount (income in `--income`,
     expenses in the text colour, transfers muted; a cross-currency transfer also shows the other leg's amount). An
     entry made by a repeating rule has a small loop marker after its category (see "Recurring entries"); the page
@@ -1186,8 +1192,8 @@ at a time it has a currency switch (`?currency=XXX`, see `pickDefaultCurrency`).
       "Done selecting" (primary) in selection mode — then "Repeating".
     - **Chip row** (`FilterChips`, client): Month · Wallet · Type · Category · Tag · Amount pills (`pillClasses`; the selected
       style when set — the month chip only away from the current month), each opening a `Popover` (Tag only when the
-      user has a tag or one is selected; ids that are no tag / category of theirs read "Unknown tag" / "Unknown category"
-      and match nothing). **Category and Tag are multi-select**: the listbox has `aria-multiselectable="true"`, an option
+      user has a tag or one is selected; ids that are no wallet / tag / category of theirs read "Unknown wallet" /
+      "Unknown tag" / "Unknown category" and match nothing). **Category and Tag are multi-select**: the listbox has `aria-multiselectable="true"`, an option
       toggles its id in the URL (`toggleIdHref`) and the panel stays open (the option keeps a stable key, so focus stays
       on it across the navigation); "All categories" / "All tags" clears and closes; categories with a colour show its dot.
       The chip reads the one name, "Food +2" for several. **Amount** (`aria-haspopup="dialog"`, panel "Choose an amount
@@ -1212,7 +1218,7 @@ at a time it has a currency switch (`?currency=XXX`, see `pickDefaultCurrency`).
       **Without JavaScript** (`NoScriptFilters`, server, rendered by the page inside `<noscript>`): a GET
       `<form action="/transactions" aria-label="Filters">` of native selects — Month (next month, the current month
       as the empty default, the 24 before it, the month in view if older, "All time"), Wallet ("All wallets", archived
-      marked), Type, "Categories (none = all)" (a `<select multiple>` with `<optgroup>` Expense / Income), "Tags (none =
+      marked, an unknown id as "Unknown wallet"), Type, "Categories (none = all)" (a `<select multiple>` with `<optgroup>` Expense / Income), "Tags (none =
       all)" (`<select multiple>`, unknown ids as "Unknown tag"; under the chip's rule), "At least" / "At most" (text
       inputs, `#no-script-min` is the Amount chip's fallback link target, errors under them) — with hidden `q`,
       `currency`, `view` and `select` and an "Apply" button;
@@ -1223,14 +1229,18 @@ at a time it has a currency switch (`?currency=XXX`, see `pickDefaultCurrency`).
       **Month stepper**: when the view is a single month (not all time, a range or a single day), the Month chip is
       one bordered control with a ‹ link before and a › link after it (plain `next/link`s, `scroll={false}`,
       `aria-label` "Previous month, October 2026 ([)" / "Next month, December 2026 (])", also the `title`), all
-      through `monthHref` (other filters and currency kept, page dropped). Next is not capped at the current month.
+      through `monthHref` (other filters and currency kept, page dropped). Next is not capped at the current month;
+      there is no ‹ at `FIRST_PERIOD_MONTH` (1901-01).
       The label still opens the popover.
       **This month**: whenever the view is not the current month (another month, all time, a range or a day), an
       accent text link "This month" (`title` "This month (T)") follows the Month chip: `monthHref(params, thisMonth)`,
       so the other filters stay and the date range, day and page go.
     - **Month links at the end of the list** (`MonthLinks`): in a single-month view, on the last page (or the only
       page) of a non-empty list, `<nav aria-label="Months">` with secondary buttons "‹ October 2026" and "December
-      2026 ›", and between them a ghost "This month" when the month shown is not the current one. An empty month's empty state offers "‹ previous", "All time" and "next ›".
+      2026 ›", and between them a ghost "This month" when the month shown is not the current one; the row wraps on a
+      narrow phone. An empty month's empty state offers "‹ previous", "All time" and "next ›". The neighbours come from
+      `neighbourMonths(params, month, thisMonth)` (`list-params.ts`), whose `prev` is null at `FIRST_PERIOD_MONTH`
+      (1901-01): no "‹" link, `[` key or previous button there.
     - **Keyboard** (`MonthStepShortcut`, client, renders nothing): `[` = previous, `]` = next month, `T` = back to
       this month, through `monthStepShortcut(event)` (`lib/shortcuts.ts`; same guards as `isNewEntryShortcut`) and
       `router.push(href, { scroll: false })`. `[` / `]` are off when the view is not a single month, `T` when it is
@@ -1376,7 +1386,8 @@ at a time it has a currency switch (`?currency=XXX`, see `pickDefaultCurrency`).
     `<nav aria-label="Breadcrumb"><ol>` "Wallets / <name>" (`aria-current="page"`). The header card (20px radius):
     `<h1>` name (22px/800), the currency pill (`bg-surface-raised`, `title` = currency name), an "Archived" pill
     when archived; the balance at the end of today (`getWallet(…, { balanceOn: today })`: entries dated later left
-    out, the same number as on /wallets and the Overview; 36px, 44px from `sm`, /800, `text-expense` when negative);
+    out, the same number as on /wallets and the Overview; 36px, 44px from `sm`, /800, `text-expense` when negative;
+    `headlineAmountClass` as on the Overview);
     "Balance today · started with <initial balance>", and, when entries dated after today change it, "€… projected
     after the entries dated later" (`balanceMinor + laterChangeMinor`). On the right: Expense / Income / Transfer secondary pills with the kind dot
     (`bg-expense-dot` / `bg-income` / `bg-transfer`) linking to `/transactions/new?wallet=<id>&kind=…&returnTo=<this
@@ -1488,7 +1499,9 @@ at a time it has a currency switch (`?currency=XXX`, see `pickDefaultCurrency`).
   - As built (step 6): one `EntryForm` (`components/transactions/entry-form.tsx`) with `variant: 'page' | 'dialog'`
     serves the dialog (`NewEntry variant="dialog"` from the intercepted route), the full page and both edit pages;
     it also takes `today` (the user's, `todayInZone(user.timeZone)` on the server, so the pills are in the account's zone and render the same on server and client).
-    **Dialog variant:** no `Card`; posts a hidden `mode=dialog`. With it `createTransactionAction` /
+    **Dialog variant:** no `Card`; its element ids are prefixed `add-` (the `idPrefix` default for the dialog; names
+    unchanged), since the Add button and N open it over any page, the full edit pages (entry, transfer, repeating
+    entry) included, whose forms use the plain ids; posts a hidden `mode=dialog`. With it `createTransactionAction` /
     `createTransferAction` call `revalidatePath("/", "layout")` and return `{ ok: true, message }` instead of
     redirecting — `message` is "Added €12.40 to Food" or "Moved €20.00 from Cash to Revolut USD", formatted on the
     server. On `ok`: with "Keep open for another" checked, the form remounts (amount and note empty; type, wallet,
@@ -2662,7 +2675,7 @@ As built (step 2, interface):
   id with `getWalletGroup`, sets the cookie (`maxAge` one year) or deletes it, revalidates, redirects.
 - `GroupSwitcher` is a client component (it needs `usePathname` / `useSearchParams` for `returnTo`); the layout
   passes plain `{ id, name }` objects. Before hydration the submit button ("Go") is visible; after it the button is
-  `sr-only` and a change submits via `requestSubmit()` (`useSyncExternalStore` tells the two apart). The select is
+  not rendered (a hidden one would still take a Tab stop) and a change submits via `requestSubmit()` (`useSyncExternalStore` tells the two apart). The select is
   keyed on the selection. `returnTo` drops the `page` and `wallet` query parameters: a new group starts on page 1,
   and a `wallet` filter would override the new group (an explicit wallet wins).
 - Overview: the group name is appended to the small heading ("November 2026 · EUR · Business"); with a group that has

@@ -60,7 +60,9 @@ export function PillPicker({
         className="flex flex-wrap gap-2"
       >
         {options.map((o) => (
-          <label key={o.value} className="relative flex">
+          // A long unbroken name (a wallet up to 60 characters, a category up to 40) wraps inside the pill instead of
+          // running out of its card.
+          <label key={o.value} className="relative flex max-w-full min-w-0">
             <input
               type="radio"
               name={name}
@@ -72,7 +74,7 @@ export function PillPicker({
             />
             <span
               className={cn(
-                "inline-flex min-h-11 cursor-pointer items-center rounded-full border bg-field px-4 text-sm font-semibold",
+                "inline-flex min-h-11 max-w-full cursor-pointer items-center rounded-full border bg-field px-4 text-sm font-semibold wrap-anywhere",
                 "text-foreground transition-colors hover:border-border-strong sm:min-h-10",
                 "peer-checked:border-accent peer-checked:bg-accent-soft peer-checked:text-accent-soft-foreground",
                 "peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-ring",

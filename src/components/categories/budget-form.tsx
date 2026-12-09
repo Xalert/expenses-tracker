@@ -86,7 +86,7 @@ export function BudgetForm({
                 name="currency"
                 defaultValue={currency}
                 error={currencyError}
-                className="w-24"
+                className="w-24!"
               >
                 {options.map((c) => (
                   <option key={c} value={c}>

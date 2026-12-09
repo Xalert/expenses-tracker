@@ -114,11 +114,15 @@ export function NoScriptFilters({
             ))}
           </select>
         </label>
-        {wallets.length > 0 && (
+        {(wallets.length > 0 || params.wallet) && (
           <label className={field}>
             Wallet
             <select name="wallet" defaultValue={params.wallet ? String(params.wallet) : ""} className={selectClass}>
               <option value="">All wallets</option>
+              {/* Kept when another filter is applied, as the Wallet chip shows it. */}
+              {params.wallet && !wallets.some((w) => w.id === params.wallet) && (
+                <option value={params.wallet}>Unknown wallet</option>
+              )}
               {wallets.map((w) => (
                 <option key={w.id} value={w.id}>
                   {`${w.name} · ${w.currency}${w.archived ? " (archived)" : ""}`}
