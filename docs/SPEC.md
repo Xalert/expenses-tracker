@@ -592,7 +592,7 @@ createTransfer(userId, TransferInput): TransferView
 updateTransfer(userId, transferId, TransferInput): TransferView     // rewrites the transfer row and both legs atomically
 deleteTransfer(userId, transferId): void                            // removes the transfer and both legs
 // Rules: from ≠ to (VALIDATION, field toWalletId); both wallets owned (NOT_FOUND, field fromWalletId/toWalletId) and not
-// archived — except a wallet the transfer already used on the same side when editing; same currency ⇒ received = sent
+// archived — except a wallet the transfer already used (on either side) when editing; same currency ⇒ received = sent
 // (receivedAmountMinor ignored); different currency ⇒ receivedAmountMinor required and > 0 (field receivedAmount).
 
 // bulk.ts (bulk edit on /transactions; each call one DB transaction, all or nothing, target rows locked FOR UPDATE)

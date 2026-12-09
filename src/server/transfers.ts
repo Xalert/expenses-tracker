@@ -80,13 +80,14 @@ async function validate(
   const from = await getOwnedWalletRow(userId, fromWalletId, tx, "fromWalletId");
   const to = await getOwnedWalletRow(userId, toWalletId, tx, "toWalletId");
   // Archived wallets (and wallets of an archived group) are rejected, except when editing a transfer that already
-  // used that wallet on that side.
+  // used that wallet, on either side (so a transfer entered the wrong way round can be swapped).
+  const used = (id: number) => previous !== undefined && (id === previous.fromWalletId || id === previous.toWalletId);
   const fromClosed = closedWalletMessage(from, "The source wallet");
-  if (fromClosed && from.id !== previous?.fromWalletId) {
+  if (fromClosed && !used(from.id)) {
     throw new ServiceError("VALIDATION", fromClosed, "fromWalletId");
   }
   const toClosed = closedWalletMessage(to, "The destination wallet");
-  if (toClosed && to.id !== previous?.toWalletId) {
+  if (toClosed && !used(to.id)) {
     throw new ServiceError("VALIDATION", toClosed, "toWalletId");
   }
 
