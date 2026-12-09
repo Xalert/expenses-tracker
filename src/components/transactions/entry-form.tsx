@@ -154,6 +154,7 @@ export function EntryForm({
   draftKey,
   repeat,
   tags = [],
+  kindHrefs,
 }: {
   wallets: WalletOption[];
   categories: CategoryOption[];
@@ -194,6 +195,11 @@ export function EntryForm({
   repeat?: { frequency?: Frequency | "never" };
   /** The user's tags, offered by the Tags field (expense / income). Empty: the field still takes typed names. */
   tags?: readonly TagOption[];
+  /**
+   * Full pages: the kind switch without JavaScript, a link per kind to the same page with `?kind=` (`kindSwitchHrefs`).
+   * Ticking a radio cannot swap the form's fields without scripts, so the radios are hidden then and these links show.
+   */
+  kindHrefs?: Partial<Record<EntryKind, string>>;
 }) {
   const router = useRouter();
   const formId = useId();
@@ -431,8 +437,28 @@ export function EntryForm({
           value={kind}
           onChange={(k) => changeKind(k as EntryKind)}
           fullWidth
-          className="w-full sm:w-auto"
+          // Hidden without scripts when the links below stand in (its checked radio still posts `kind`).
+          className={cn("w-full sm:w-auto", kindHrefs && "noscript:hidden!")}
         />
+      )}
+      {kinds.length > 1 && kindHrefs && (
+        <nav aria-label="Type" className="hidden noscript:grid w-full auto-cols-fr grid-flow-col gap-1 rounded-full bg-surface-muted p-1 sm:w-auto">
+          {kinds.map((k) => (
+            <Link
+              key={k}
+              href={kindHrefs[k] ?? "#"}
+              prefetch={false}
+              aria-current={k === kind ? "page" : undefined}
+              className={cn(
+                "flex h-9 items-center justify-center rounded-full px-4 text-sm font-semibold whitespace-nowrap transition-colors",
+                "focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring",
+                k === kind ? "bg-surface text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground",
+              )}
+            >
+              {KIND_LABEL[k]}
+            </Link>
+          ))}
+        </nav>
       )}
       {kinds.length === 1 && kind !== "transfer" && <input type="hidden" name="kind" value={kind} />}
 

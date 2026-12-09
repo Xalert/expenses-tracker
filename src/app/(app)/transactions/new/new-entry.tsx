@@ -6,7 +6,7 @@ import { getGroupScope } from "@/lib/group-scope";
 import { isFrequency } from "@/lib/recurrence";
 import { listWallets } from "@/server/wallets";
 import { createTransactionAction, createTransferAction } from "../actions";
-import { categoryOptions, duplicateInitial, param, parseId, tagOptions, walletOptions } from "../form-options";
+import { categoryOptions, duplicateInitial, kindSwitchHrefs, param, parseId, tagOptions, walletOptions } from "../form-options";
 
 const KINDS: EntryKind[] = ["expense", "income", "transfer"];
 
@@ -74,6 +74,8 @@ export async function NewEntry({
       draftKey="new"
       // `?repeat=monthly` (the "New" button of /recurring) preselects Repeat.
       repeat={{ frequency: isFrequency(repeatParam) ? repeatParam : "never" }}
+      // Without JavaScript the kind switch is links to this page (the dialog never shows without scripts).
+      kindHrefs={variant === "page" ? kindSwitchHrefs("/transactions/new", searchParams) : undefined}
     />
   );
 }

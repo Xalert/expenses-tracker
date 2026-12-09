@@ -1,8 +1,9 @@
 import "server-only";
-import type { CategoryOption, EntryInitialValues, WalletOption } from "@/components/transactions/entry-form";
+import type { CategoryOption, EntryInitialValues, EntryKind, WalletOption } from "@/components/transactions/entry-form";
 import type { TagOption } from "@/components/transactions/tags-field";
 import { parseIdText } from "@/lib/ids";
 import { minorToInputValue } from "@/lib/money";
+import { DEFAULT_RETURN_TO, safeReturnTo } from "@/lib/return-to";
 import { joinTags } from "@/lib/tags";
 import { listCategories, type CategoryView } from "@/server/categories";
 import { listTags, type TagView } from "@/server/tags";
@@ -101,6 +102,34 @@ export function param(value: string | string[] | undefined): string | undefined 
 /** Positive integer id from a route/search param, else null. */
 export function parseId(value: string | string[] | undefined): number | null {
   return parseIdText(param(value));
+}
+
+const ALL_KINDS: readonly EntryKind[] = ["expense", "income", "transfer"];
+
+/**
+ * The entry form's kind switch without JavaScript (`EntryForm` `kindHrefs`): for each kind, `path` with the page's
+ * query and `kind=<that kind>`. The other parameters stay (`wallet`, `repeat`, …), `returnTo` only through
+ * `safeReturnTo` (and left out when it is the default), and `from` (Duplicate) is dropped: it would win over the kind.
+ */
+export function kindSwitchHrefs(
+  path: string,
+  searchParams: Record<string, string | string[] | undefined>,
+  kinds: readonly EntryKind[] = ALL_KINDS,
+): Partial<Record<EntryKind, string>> {
+  const kept = new URLSearchParams();
+  for (const [key, value] of Object.entries(searchParams)) {
+    if (key === "kind" || key === "from" || key === "returnTo" || value === undefined) continue;
+    for (const v of Array.isArray(value) ? value : [value]) kept.append(key, v);
+  }
+  const returnTo = safeReturnTo(searchParams.returnTo);
+  const out: Partial<Record<EntryKind, string>> = {};
+  for (const kind of kinds) {
+    const query = new URLSearchParams(kept);
+    query.set("kind", kind);
+    if (returnTo !== DEFAULT_RETURN_TO) query.set("returnTo", returnTo);
+    out[kind] = `${path}?${query}`;
+  }
+  return out;
 }
 
 type Initial = EntryInitialValues;

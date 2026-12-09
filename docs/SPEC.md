@@ -1533,7 +1533,14 @@ at a time it has a currency switch (`?currency=XXX`, see `pickDefaultCurrency`).
     a refused save without JavaScript — and from `initial` otherwise (the checked or first radio of a pill group), so it never drops to `<body>` inside the
     dialog.
     **Layout:** type switch = `Segmented` `name="kind"` (the transaction edit page offers Expense / Income, the
-    transfer edit page no switch). The amount is a 72px-tall box with a 44px (48px from `sm`) extrabold
+    transfer edit page no switch). Without JavaScript a radio cannot swap the fields, so on the full pages (`kindHrefs`, built by
+    `kindSwitchHrefs` in `transactions/form-options.ts`) the `Segmented` is hidden (`noscript:hidden!`; its checked
+    radio still posts `kind`) and a `<nav aria-label="Type">` of links drawn like it shows instead
+    (`hidden noscript:grid`, the current kind `aria-current="page"`): `/transactions/new?kind=…`, or
+    `/transactions/<id>/edit?kind=…` (the edit page takes `?kind=expense|income` as the starting kind and then drops the
+    stored category, which belongs to the other kind). The links keep the page's other parameters, `returnTo` only
+    through `safeReturnTo` (left out when it is the default), and drop `from` (Duplicate), which would win over the
+    kind; what was typed is not carried. The amount is a 72px-tall box with a 44px (48px from `sm`) extrabold
     `tabular-nums` input and the currency text beside it (`<id>-currency`, in the input's `aria-describedby`):
     "EUR · from Cash" for expense / income, the bare code for Sent / Received. Category: muted heading (the group's
     `aria-labelledby`), `PillPicker name="categoryId"` keyed on the kind (a category with a colour shows it as a

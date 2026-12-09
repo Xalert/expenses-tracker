@@ -9,7 +9,7 @@ import { minorToInputValue } from "@/lib/money";
 import { safeReturnTo, withReturnTo } from "@/lib/return-to";
 import { getTransaction } from "@/server/transactions";
 import { deleteTransactionAction, updateTransactionAction } from "../../actions";
-import { categoryOptions, parseId, tagOptions, walletOptions } from "../../form-options";
+import { categoryOptions, kindSwitchHrefs, param, parseId, tagOptions, walletOptions } from "../../form-options";
 import { joinTags } from "@/lib/tags";
 
 export const metadata: Metadata = { title: "Edit transaction" };
@@ -31,6 +31,9 @@ export default async function EditTransactionPage({
   if (t.kind !== "expense" && t.kind !== "income") notFound();
 
   const noun = t.kind === "expense" ? "expense" : "income";
+  // `?kind=` switches an expense to income or back: the no-JS kind switch links here (categories belong to a kind).
+  const kindParam = param(sp.kind);
+  const kind = kindParam === "expense" || kindParam === "income" ? kindParam : t.kind;
   return (
     <div className="mx-auto max-w-2xl">
       <PageHeader
@@ -54,9 +57,9 @@ export default async function EditTransactionPage({
         wallets={await walletOptions(user.id, [t.walletId])}
         categories={await categoryOptions(user.id, [t.categoryId])}
         initial={{
-          kind: t.kind,
+          kind,
           walletId: t.walletId,
-          categoryId: t.categoryId ?? undefined,
+          categoryId: kind === t.kind ? (t.categoryId ?? undefined) : undefined,
           amount: minorToInputValue(t.amountMinor, t.currency),
           date: t.date,
           note: t.note ?? "",
@@ -69,6 +72,7 @@ export default async function EditTransactionPage({
         submitLabel="Save changes"
         canTransfer={false}
         draftKey={`edit-${t.id}`}
+        kindHrefs={kindSwitchHrefs(`/transactions/${t.id}/edit`, sp, ["expense", "income"])}
       />
     </div>
   );
