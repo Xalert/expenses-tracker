@@ -1,7 +1,6 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { useActionState, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { BigAmount, Button, Field, FieldError, FormError, Input, PillPicker, Select, buttonClasses } from "@/components/ui";
 import { cn } from "@/lib/cn";
@@ -15,11 +14,7 @@ type WalletFormProps = {
   action: Action;
   submitLabel: string;
   pendingLabel: string;
-  /**
-   * `page` (the full page; Cancel links to `cancelHref` and the action redirects) or `dialog` (posts `mode=dialog`;
-   * on success the dialog closes with `router.back()` and the page behind refreshes; Cancel is `router.back()`).
-   */
-  variant?: "page" | "dialog";
+  /** Where Cancel links to. A successful save redirects (the action), so no success state reaches the form. */
   cancelHref: string;
   defaults?: { name?: string; initialBalance?: string; /** The group preselected in the Group select. */ groupId?: string };
   /** The user's groups; the Group select is shown from two. */
@@ -71,53 +66,37 @@ function stateId(state: object): number {
  * variant's Archive / Delete forms can sit between the fields and the footer.
  */
 export function WalletForm(props: WalletFormProps) {
-  const router = useRouter();
   const formId = useId();
   const formRef = useRef<HTMLFormElement>(null);
   const [state, formAction, pending] = useActionState(props.action, initialFormState);
-  const isDialog = props.variant === "dialog";
 
-  // After each result: close the dialog on success, else move focus to the first invalid control (the fields
-  // remounted, so focus would otherwise drop to <body>, outside the dialog's focus trap).
+  // After each failed result move focus to the first invalid control (the fields remounted, so focus would
+  // otherwise drop to <body>).
   const handled = useRef(new WeakSet<FormState>([initialFormState]));
   useEffect(() => {
     if (handled.current.has(state)) return;
     handled.current.add(state);
-    if (state.ok) {
-      if (isDialog) {
-        // Refresh once the page behind is back (back() is asynchronous), so it shows the change.
-        window.addEventListener("popstate", () => router.refresh(), { once: true });
-        router.back();
-      }
-      return;
-    }
+    if (state.ok) return;
     const invalid = formRef.current?.querySelector<HTMLElement>('[aria-invalid="true"]');
     const target =
       invalid?.getAttribute("role") === "radiogroup"
         ? (invalid.querySelector<HTMLElement>("input:checked") ?? invalid.querySelector<HTMLElement>("input"))
         : invalid;
     target?.focus();
-  }, [state, isDialog, router]);
+  }, [state]);
 
   return (
     <div className="space-y-5">
       <form id={formId} ref={formRef} action={formAction} className="space-y-5" noValidate>
-        {isDialog && <input type="hidden" name="mode" value="dialog" />}
         <WalletFields key={stateId(state)} {...props} state={state} />
       </form>
 
       {props.manage}
 
       <div className="flex flex-col-reverse gap-2 border-t border-border pt-4 sm:flex-row sm:justify-end">
-        {isDialog ? (
-          <Button variant="secondary" onClick={() => router.back()}>
-            Cancel
-          </Button>
-        ) : (
-          <Link href={props.cancelHref} className={buttonClasses({ variant: "secondary" })}>
-            Cancel
-          </Link>
-        )}
+        <Link href={props.cancelHref} className={buttonClasses({ variant: "secondary" })}>
+          Cancel
+        </Link>
         <Button type="submit" form={formId} pending={pending}>
           {pending ? props.pendingLabel : props.submitLabel}
         </Button>

@@ -194,22 +194,23 @@ describe("group actions", () => {
 describe("wallet actions with a group", () => {
   it("createWalletAction and updateWalletAction take an optional groupId", async () => {
     const business = (await createWalletGroup(user.id, { name: "Business" })).id;
-    await createWalletAction({}, fd([["mode", "dialog"], ["name", "Till"], ["currency", "EUR"], ["groupId", String(business)]]));
-    await createWalletAction({}, fd([["mode", "dialog"], ["name", "Cash"], ["currency", "EUR"]]));
+    // A save redirects to the wallet (the wallet forms are pages).
+    await redirectOf(createWalletAction({}, fd([["name", "Till"], ["currency", "EUR"], ["groupId", String(business)]])));
+    await redirectOf(createWalletAction({}, fd([["name", "Cash"], ["currency", "EUR"]])));
     const byName = Object.fromEntries((await listWallets(user.id)).map((w) => [w.name, w]));
     expect(byName.Till.groupId).toBe(business);
     expect(byName.Cash.groupId).toBe(personal);
 
-    await updateWalletAction(byName.Cash.id, {}, fd([["mode", "dialog"], ["name", "Cash"], ["groupId", String(business)]]));
+    await redirectOf(updateWalletAction(byName.Cash.id, {}, fd([["name", "Cash"], ["groupId", String(business)]])));
     expect((await listWallets(user.id)).find((w) => w.name === "Cash")!.groupId).toBe(business);
-    await updateWalletAction(byName.Cash.id, {}, fd([["mode", "dialog"], ["name", "Cash"]]));
+    await redirectOf(updateWalletAction(byName.Cash.id, {}, fd([["name", "Cash"]])));
     expect((await listWallets(user.id)).find((w) => w.name === "Cash")!.groupId).toBe(business);
   });
 
   it("rejects a bad or foreign groupId on the groupId field", async () => {
-    const bad = await createWalletAction({}, fd([["mode", "dialog"], ["name", "A"], ["currency", "EUR"], ["groupId", "abc"]]));
+    const bad = await createWalletAction({}, fd([["name", "A"], ["currency", "EUR"], ["groupId", "abc"]]));
     expect(bad.fieldErrors?.groupId).toBe("Choose a group.");
-    const missing = await createWalletAction({}, fd([["mode", "dialog"], ["name", "A"], ["currency", "EUR"], ["groupId", "9999"]]));
+    const missing = await createWalletAction({}, fd([["name", "A"], ["currency", "EUR"], ["groupId", "9999"]]));
     expect(missing.fieldErrors?.groupId).toMatch(/not found/i);
     expect(await listWallets(user.id)).toEqual([]);
   });

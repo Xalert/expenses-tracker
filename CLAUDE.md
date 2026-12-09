@@ -182,12 +182,14 @@ the Dockerfile's build stage and may import only what the standalone output ship
   `NAV_ITEMS` (`src/components/shell/nav.tsx`); below `sm` the menu is a sideways-scrolling row of pills, so it
   never runs out of room. The floating Add button (`AddButton`) and the **N** shortcut open `/transactions/new`; a
   page that needs another target renders its own `<AddButton href=…>` and the shell's default steps aside.
-- **Dialog routes** (`/transactions/new`, `/wallets/new`, `/wallets/[id]/edit`) exist twice: the full page and
-  an intercepted copy in `src/app/(app)/@modal/(.)…` rendering the same body component (`new-entry.tsx`,
-  `new-wallet.tsx`, `edit-wallet.tsx` next to each page) inside `Dialog`. Change the body, not one of the copies.
+- **The dialog route** `/transactions/new` exists twice: the full page and an intercepted copy in
+  `src/app/(app)/@modal/(.)transactions/new` rendering the same body component (`new-entry.tsx` next to the page)
+  inside `Dialog`. Change the body, not one of the copies. Do not intercept another route that the Add dialog (N)
+  can open over: a refresh behind the dialog then brings that page back as its own dialog and the Add dialog loses
+  what was typed (why the wallet forms are plain pages; SPEC "Dialogs").
   Every other `(app)` page needs a null `page.tsx` at the same path under `@modal/` (a parallel slot keeps stale
-  content on soft navigation; a catch-all breaks the `(auth)` pages); `tests/shell.test.tsx` enforces it. A form
-  shown in a dialog posts a hidden `mode=dialog`; the create actions then return `{ ok: true }` (after
+  content on soft navigation; a catch-all breaks the `(auth)` pages); `tests/shell.test.tsx` enforces it. The entry
+  form in the dialog posts a hidden `mode=dialog`; the entry create actions then return `{ ok: true }` (after
   `revalidatePath("/", "layout")`) instead of redirecting, and the form closes itself with `router.back()` +
   `router.refresh()`. Without that field the same actions redirect, which is what the full pages rely on.
 - **`returnTo` query parameters** must go through `safeReturnTo` (`src/lib/return-to.ts`), the open-redirect guard.

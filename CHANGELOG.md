@@ -51,6 +51,9 @@ the last tag are used instead) and starts a new one. See [`docs/DEVELOPMENT.md`]
   - Transactions: opening a wallet's entries while another wallet group is selected shows that wallet in the Wallet
     filter, and the day strip uses its totals and currency instead of the group's.
   - The Add dialog's fields no longer share ids with an edit page behind it, so its labels focus its own fields.
+  - "New wallet" and "Edit wallet" open as pages instead of dialogs, and a save goes to the wallet's page. As
+    dialogs they made the Add dialog (N), opened over a reloaded wallet form, turn into a full page and lose what
+    was typed.
   - Phones: the month links under the transactions list wrap instead of widening the page; long wallet and category
     names wrap inside their pills and page headers; a day's totals never split after a minus sign; very large
     balances and month totals stay inside their card.

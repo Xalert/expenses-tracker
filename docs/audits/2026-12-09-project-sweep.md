@@ -79,7 +79,7 @@ After the fixes, a code review of the whole change and a second sweep (see "Seco
 | SWEEP2-1 | low | A Spendee row of type `constructor` or `__proto__` crashes the import preview | Fixed |
 | SWEEP2-2 | low | A backup with `archivedAt` in year 0 passes the preview and fails in the write | Fixed |
 | SWEEP2-4 | low | A repeating entry saved before the amount cap keeps writing entries above it | Fixed |
-| LIVE2-1 | medium | The Add dialog opened over a directly loaded `/wallets/<id>/edit` or `/wallets/new` turns into the full page and loses what was typed | Recorded |
+| LIVE2-1 | medium | The Add dialog opened over a directly loaded `/wallets/<id>/edit` or `/wallets/new` turns into the full page and loses what was typed | Fixed |
 | LIVE2-2 | medium | Without JavaScript, a refused save of an entry drops the chosen category and wallet | Fixed |
 | LIVE2-3 | medium | Without JavaScript, the entry form can only save today's date | Fixed |
 | LIVE2-4 | low | Without JavaScript, the Expense / Income / Transfer switch on `/transactions/new` does not change the form | Fixed |
@@ -91,8 +91,8 @@ After the fixes, a code review of the whole change and a second sweep (see "Seco
 | LIVE2-10 | low | Empty states put an `h3` straight under the page's `h1` | Fixed |
 | LIVE2-11 | low | A wrapped pill draws its text into its rounded corners (from the UILIVE-2 fix) | Fixed |
 
-Twenty more: four medium, sixteen low; nineteen fixed and one recorded. In all, sixty findings: fifty-seven fixed
-and three recorded.
+Twenty more: four medium, sixteen low; all twenty fixed. In all, sixty findings: fifty-eight fixed and two
+recorded.
 
 ## Operations and documents (OPS)
 
@@ -442,13 +442,15 @@ done.
   reset, and an unsaved wallet edit behind it is gone. Every other page, the entry, transfer and repeating edit
   pages included, behaves. The cause is in Next.js: it intercepts the dialog routes for any request that carries
   `Next-URL`, and a refresh behind the open dialog refetches the page with `Next-URL` set to that page's own path,
-  so the page came back as its own dialog. *Recorded, not fixed.* A rule in the proxy that drops `Next-URL` when it
+  so the page came back as its own dialog. *Fix:* the two wallet forms are plain pages now and only
+  `/transactions/new` is intercepted (the owner's choice between that and making N a full navigation on those
+  pages); a save redirects to the wallet. Pinned by `tests/audit/LIVE2-dialog-routes.test.ts` and an end-to-end
+  test in `e2e/entries.spec.ts`. *What was tried first:* a rule in the proxy that drops `Next-URL` when it
   equals the path fixed the dialog and passed its own end-to-end test, and then the whole suite hung: every page's
   own filter and month links are prefetched with `Next-URL` equal to their path, Next.js answered each changed
   request with a redirect to a new `_rsc` value, and the client retried without end (1,656 requests in four seconds
   on /transactions). Narrowed to the three dialog routes it still looped on `/transactions/new`, because Next.js
-  removes the prefetch header before the proxy runs. The rule was taken out; DECISIONS has the gap and the two
-  options left.
+  removes the prefetch header before the proxy runs. The rule was taken out.
 - **LIVE2-2 (medium).** Scripts off, `/transactions/new` or an entry's edit page: after a refused save the amount,
   note and tags are kept, but no category is selected and the wallet falls back to the first one, while the error
   still names the submitted wallet's currency. On an edit page a changed category goes back to the stored one.
@@ -487,8 +489,8 @@ entries on the 31st and 29 February; a Spendee pair with a transfer; the backup 
 category colours, which an existing category keeps by rule); one `h1`, names for every control and no broken
 `aria-` reference on fifteen pages.
 
-**The final state.** With the second pass's fixes in: typecheck and lint clean, 1,381 unit tests and 239 end-to-end
-tests pass (2 skipped: the 66 MB upload runs in one browser only). The second browser pass's scripts were re-run on
+**The final state.** With the second pass's fixes in: typecheck and lint clean, 1,381 unit tests and 245 end-to-end
+tests pass (2 skipped: the 66 MB upload runs in one browser only; 239 before the LIVE2-1 fix and its two tests). The second browser pass's scripts were re-run on
 the final build: no overflow on any route at 320 or 375 for the demo and edge accounts, no contrast failure, no
 skipped heading level, the no-JavaScript entry form keeps its picks, takes a date and switches kind.
 

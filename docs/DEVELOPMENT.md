@@ -263,7 +263,7 @@ Without `make` (Windows): `node scripts/release.mjs 1.2.3 [--dry-run | --push]`.
 ```
 src/app/(auth)/            login + register pages and their Server Actions
 src/app/(app)/             signed-in pages: overview, wallets, transactions, categories, data (import/export);
-                           @modal holds the dialog versions of Add, New wallet and Edit wallet
+                           @modal holds the dialog version of Add (and a null page per other route)
 src/app/api/               health check + export downloads
 src/server/                service layer: domain rules, every query scoped by userId
 src/db/  drizzle/          Drizzle schema + PostgreSQL connection (auto-migrate); SQL migrations

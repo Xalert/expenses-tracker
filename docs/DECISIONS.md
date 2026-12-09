@@ -449,7 +449,7 @@ first two rows of "Interface" above (sidebar + bottom tab bar, the five-entry ba
 | Accent `#BC522C` and income-soft `#EDF4EE` instead of the canvas's `#C2562F` / `#E7F0E8` | The canvas values gave 4.50:1 and 4.47:1; the adjusted ones pass 4.5:1 and look the same | planner |
 | Plus Jakarta Sans through `next/font/google` | The font of the chosen design; `next/font` downloads it at build time and serves it from the app, so a self-hosted instance never calls Google at runtime (the Docker build already needs network for npm) | planner |
 | No sidebar and no bottom tab bar; on phones the menu is a horizontally scrolling row of pills under the top bar | Matches the chosen design; removes the 375px squeeze of the five-entry bar and gives Import & export a normal menu place | planner |
-| Add entry, New wallet and Edit wallet open as dialogs via parallel + intercepting routes; their URLs still render full pages | Matches in-place editing; keeping the URLs keeps reloads, new tabs, `?wallet=&kind=` links and no-JS use working | planner |
+| Add entry, New wallet and Edit wallet open as dialogs via parallel + intercepting routes; their URLs still render full pages *(the two wallet forms are plain pages again since 2026-12-09, see "Audit sweep")* | Matches in-place editing; keeping the URLs keeps reloads, new tabs, `?wallet=&kind=` links and no-JS use working | planner |
 | Transactions are edited in place (a row opens into a form); the edit pages stay for direct links and no-JS | The owner picked the design whose rows open in place over side panels | owner |
 | /transactions shows the current month by default ("All time" in the month chip) | The day strip and day groups need a month; a long all-time list was rarely what was wanted | planner |
 | Charts show one currency at a time with a currency switch; the default is the month's busiest currency | There is no conversion; mixing currencies on one axis would be meaningless | planner |
@@ -462,7 +462,7 @@ first two rows of "Interface" above (sidebar + bottom tab bar, the five-entry ba
 | The menu highlights the page behind a dialog, not the URL (`useSelectedLayoutSegment()` of the `children` slot) | With `/transactions/new` open over Wallets, highlighting Transactions would point at a page that is not on screen | built (step 1) |
 | A page changes the Add target by rendering its own `<AddButton href>`; the shell's default hides itself through a CSS `:has()` rule, and the N shortcut follows whichever button is shown | Keeps the layout a Server Component with no per-page context or client state, works without JavaScript, and the shortcut can never disagree with the visible button | built (step 1) |
 | The `@modal` slot has a null `page.tsx` at every non-dialog `(app)` route (a test enforces it), and `Dialog` also hides itself once the URL path leaves the one it opened at | A parallel slot keeps stale content on soft navigation; in `next dev` reopening the same dialog after leaving it was then ignored. The documented catch-all `@modal/[...catchAll]` makes Next 16's strict route matching reject `/login` and `/register`. The path check is a second guard that also covers a route someone forgets | built (step 1) |
-| Each dialog route's body lives in one component next to its full page (`new-entry.tsx`, `new-wallet.tsx`, `edit-wallet.tsx`), used by the page and by its `@modal` copy | The full page and the dialog must never drift apart | built (step 1) |
+| Each dialog route's body lives in one component next to its full page (`new-entry.tsx`; until 2026-12-09 also `new-wallet.tsx`, `edit-wallet.tsx`), used by the page and by its `@modal` copy | The full page and the dialog must never drift apart | built (step 1) |
 | The variable Plus Jakarta Sans file (200–800 in one file) with the `latin-ext` subset | Fewer files than one per weight; `latin-ext` covers Romanian and other European diacritics in names and notes | built (step 1) |
 | Account-button initials: first letters of the first and last word of the display name, or the first two letters of a one-word name; `.`, `_` and `-` split words too | Most accounts show their user ID (`alex.ungur` → "AU", `demo` → "DE") | built (step 1) |
 | `Card`, `Button`, `Input`/`Select`/`DatePicker` and `PageHeader` took the new shapes in step 1 (pills, 20px cards, 44px fields, 28px titles) | Every later step builds on them; restyling them once avoids each screen doing it | built (step 1) |
@@ -750,6 +750,7 @@ the finding's ID. The rows below are the decisions the fixes needed.
 | **Link text is `--accent-hover` (the `--link` token) on every background**; `--accent` as text only inside popovers on `--surface` (4.68:1). The accent badge's text is `--accent-soft-foreground` | `--accent` on the Sand background is 4.19:1 at 12 to 13px (LIVE2-9); the token values did not change | planner |
 | **`Label`, `CardHeader` and `EmptyState` text wraps anywhere; a button label or a pill that holds a name cuts the name, never an amount**; a pill's radius is half its one-line height, so a wrapped pill is a rounded box | Maximum-length names without spaces widened seven pages on a phone (LIVE2-6, LIVE2-7 and the hunt that followed); wrapped text ran into a full pill's corners (LIVE2-11) | planner |
 | **`EmptyState` renders an `h2`** (`headingLevel={3}` inside the Add dialog, under its `h2` title) | It was an `h3` straight under the page's `h1` (LIVE2-10) | planner |
+| **New wallet and Edit wallet are plain pages, not dialogs; only `/transactions/new` is intercepted**, and no route the Add dialog (N) can open over may be. A save redirects to the wallet's page; the forms' dialog variant and the actions' `mode=dialog` branch are gone | With the Add dialog opened over a directly loaded `/wallets/new` or `/wallets/<id>/edit`, the refresh behind it ("+ New category", a save) brought the wallet page back as its own dialog (Next.js intercepts for any request carrying `Next-URL`), the Add dialog became the full `/transactions/new` and both forms lost what was typed (LIVE2-1). Two rules in `src/proxy.ts` that dropped `Next-URL` made pages request themselves without end and were taken out. Of the two ways left, this one and making N a full navigation on those pages, the owner chose this one. What it costs: creating or editing a wallet leaves the page it was started from, and a save lands on the wallet instead of back on that page | owner |
 | **Left as they are, and recorded under Known gaps:** a lone comma in a three-decimal currency (CORE-5) and a CSV transfer between two wallets with one name (IMPEXP-2) | Both follow a rule SPEC states; changing either would refuse input that is correct today | planner |
 
 ### Process
@@ -959,16 +960,6 @@ for now, so none of this is queued)
     error (a 500), because `createTransaction` does not read the wallet `FOR SHARE`. Not reproducible on PGlite.
   - *Without JavaScript, the Categories filter still drops an id it cannot name* when another filter is applied; the
     Tags and Wallet selects keep one as "Unknown …".
-  - *The Add dialog over a reloaded wallet form (LIVE2-1).* Load `/wallets/new` or `/wallets/<id>/edit` directly (a
-    reload, a new tab), press N, then use "+ New category" or save: the dialog turns into the full
-    `/transactions/new` and what was typed in it, and in the wallet form behind, is lost (a saved entry is saved).
-    The cause is in Next.js: the dialog routes are intercepted for any request that carries `Next-URL`, and a refresh
-    behind the open dialog refetches the page with `Next-URL` set to its own path, so the page comes back as its own
-    dialog. Two fixes in `src/proxy.ts` (dropping `Next-URL` when it equals the path, then only on the dialog routes)
-    were tried and taken out: Next.js answers the changed header with a redirect to a new `_rsc` value and the client
-    retries without end, first on every page with same-path filter links, then on `/transactions/new` itself; the
-    proxy cannot single out the refresh, because Next.js removes the prefetch header before it runs. What is left to
-    choose from: take interception off the wallet routes, or make N a full navigation on those pages.
   - *Without JavaScript, "+ New category" in the entry form is shown and does nothing*; a category is created on
     /categories ("Manage categories", which keeps the draft).
   - *Amounts stored above the cap before it existed* (entries, budgets, initial balances) still list, add up and

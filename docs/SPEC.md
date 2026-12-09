@@ -408,7 +408,7 @@ src/
   components/charts/                                # DayBars, RunningLine (redesign)
   components/dashboard/                             # Overview pieces: MonthChart, WalletsCard / LatestCard, MonthSwitcher
   lib/chart-scale.ts  lib/overview.ts               # pure chart scale + Overview helpers (cap rule, axis, pace wording)
-  app/(app)/@modal/                                 # intercepted dialog routes: (.)transactions/new, (.)wallets/new, (.)wallets/[id]/edit
+  app/(app)/@modal/                                 # the dialog slot: the intercepted (.)transactions/new, a null page at every other route
   server/insights.ts                                # per-currency timelines and insight figures (redesign)
   server/reports.ts  lib/reports.ts  components/reports/  (app)/reports/   # the year and month views (see "Reports")
   server/exchange-rates.ts  server/manual-rates.ts  lib/fx.ts   # provider rates (DB cache), own rates, conversion maths
@@ -1003,33 +1003,35 @@ at a time it has a currency switch (`?currency=XXX`, see `pickDefaultCurrency`).
   **Add button:** a floating pill "+ Add" fixed at the bottom-right of every signed-in page (on phones a 60px round
   button), linking to `/transactions/new` (which opens as a dialog, below). Pressing **N** anywhere outside a text
   field does the same. Pages that preselect a wallet (wallet detail) point it at `?wallet=<id>`.
-- **Dialogs** — `/transactions/new`, `/wallets/new` and `/wallets/[id]/edit` open as a modal dialog over the page
-  they were opened from (Next.js parallel route `@modal` + intercepting routes in `(app)`; read
+- **Dialogs** — `/transactions/new` opens as a modal dialog over the page it was opened from (Next.js parallel
+  route `@modal` + an intercepting route in `(app)`; read
   `node_modules/next/dist/docs/01-app/03-api-reference/03-file-conventions/intercepting-routes.md` and
-  `parallel-routes.md` first). Visiting one of those URLs directly (reload, new tab, no JS) renders the same form
-  as a normal page. The dialog: `role="dialog"`, `aria-modal`, labelled by its heading, focus moved into it and
+  `parallel-routes.md` first). Visiting that URL directly (reload, new tab, no JS) renders the same form
+  as a normal page. `/wallets/new` and `/wallets/[id]/edit` were dialogs too until 2026-12-09 and are plain pages
+  now (below). The dialog: `role="dialog"`, `aria-modal`, labelled by its heading, focus moved into it and
   trapped, Escape and the ✕ close it (`router.back()`), the page behind is dimmed (`--scrim`). On phones it is a
   bottom sheet (rounded top, drag handle, full width). After a successful save the dialog closes and the page
   behind refreshes (`router.refresh()`); nothing redirects inside the dialog.
-  - As built (step 1): `src/app/(app)/@modal/` has `default.tsx` (null), the intercepted `(.)transactions/new`,
-    `(.)wallets/new`, `(.)wallets/[id]/edit`, and **a `page.tsx` returning null at every other `(app)` route**
+  - As built (step 1; the wallet routes taken out 2026-12-09): `src/app/(app)/@modal/` has `default.tsx` (null),
+    the intercepted `(.)transactions/new`, and **a `page.tsx` returning null at every other `(app)` route**
     (`page.tsx` for `/`, `transactions/`, `transactions/[id]/edit/`, `transactions/transfers/[id]/edit/`,
-    `wallets/`, `wallets/[id]/`, `categories/`, `reports/`, `data/`, `account/`, `rates/`). Without them a soft navigation out of a dialog leaves
+    `wallets/`, `wallets/new/`, `wallets/[id]/`, `wallets/[id]/edit/`, `categories/`, `reports/`, `data/`, `account/`, `rates/`). Without them a soft navigation out of a dialog leaves
     the slot on the dialog's segment, and in `next dev` opening the same dialog again was then ignored. The docs'
     catch-all `@modal/[...catchAll]` is not usable: Next 16's strict route matching then rejects the `(auth)`
-    pages. A new `(app)` page needs its null page here; `tests/shell.test.tsx` fails until it has one. Each full page and its intercepted copy render one shared body from
-    the page's folder — `NewEntry` (`transactions/new/new-entry.tsx`), `NewWallet` (`wallets/new/new-wallet.tsx`),
-    `walletToEdit` + `EditWallet` (`wallets/[id]/edit/edit-wallet.tsx`) — so the forms are not forked. The dialog
-    calls `requireUser()` itself. Since step 6 (Add) and step 5 (wallets) every dialog closes itself after a save
-    (`router.back()`, then `router.refresh()`) and its Cancel is `router.back()`; see /transactions/new and the
-    wallet dialog. The Add dialog ignores `?returnTo=`.
-  - Known limit: with the Add dialog opened over a dialog route that was loaded as a full page (a reload or a new tab
-    of `/wallets/new` or `/wallets/<id>/edit`, then N), a refresh behind the dialog ("+ New category", a save) turns
-    the dialog into the full `/transactions/new`: Next.js intercepts the dialog routes for any request carrying
-    `Next-URL`, and the refresh refetches the page behind with `Next-URL` set to that page's own path, so it comes
-    back as its own dialog. Not worked around in `src/proxy.ts`: the proxy cannot tell that refresh from a prefetch
-    (Next.js removes the prefetch header before the proxy runs), and dropping `Next-URL` from either makes Next.js
-    redirect to a new `_rsc` value, which the client retries without end (DECISIONS "Known gaps").
+    pages. A new `(app)` page needs its null page here; `tests/shell.test.tsx` fails until it has one. The full page and its intercepted copy render one shared body from
+    the page's folder, `NewEntry` (`transactions/new/new-entry.tsx`), so the form is not forked. The dialog
+    calls `requireUser()` itself. Since step 6 the dialog closes itself after a save
+    (`router.back()`, then `router.refresh()`) and its Cancel is `router.back()`; see /transactions/new. The Add
+    dialog ignores `?returnTo=`.
+  - **Only a route that can never sit behind the Add dialog may be intercepted** (so: only `/transactions/new`,
+    where N does nothing; `tests/audit/LIVE2-dialog-routes.test.ts`). Next.js intercepts a route for any request
+    carrying `Next-URL`, and a refresh behind the open Add dialog ("+ New category", a save) refetches the page
+    behind with `Next-URL` set to that page's own path. While `/wallets/new` and `/wallets/<id>/edit` were
+    intercepted, one of them loaded directly (a reload, a new tab) came back from that refresh as its own dialog,
+    and the Add dialog turned into the full `/transactions/new`, losing what was typed in both forms (LIVE2-1).
+    It cannot be worked around in `src/proxy.ts`: the proxy cannot tell that refresh from a prefetch (Next.js
+    removes the prefetch header before the proxy runs), and dropping `Next-URL` from either makes Next.js redirect
+    to a new `_rsc` value, which the client retries without end.
 - **App shell, as built (step 1):** the top bar is a full-width `bg-surface` strip with a bottom border (not
   sticky); inside, the same `max-w-[1240px]` container as the page (16px side padding on phones, 24px from `sm`,
   32px from `lg`). From `sm` up it is one row — brand, menu (takes the remaining width and scrolls sideways if it
@@ -1378,7 +1380,7 @@ at a time it has a currency switch (`?currency=XXX`, see `pickDefaultCurrency`).
     - **Empty states**: no wallets / no transactions at all (as before); a month with nothing in it and no other
       filter: "Nothing in December 2026." with "‹ November 2026" and "All time" buttons; otherwise "No matching
       transactions" + "Clear filters". The chip row shows whenever the user has any transaction.
-- **/wallets** — header with "+ New wallet" (opens the dialog). With a wallet group selected only its wallets show;
+- **/wallets** — header with "+ New wallet" (a link to the `/wallets/new` page). With a wallet group selected only its wallets show;
   with All and two or more groups the cards sit under one heading per group (by position, with the group's colour
   dot), and a "Groups" card (order, rename / colour, moving several wallets in, archive, delete, "New group", which
   can take wallets too) plus, with All, a closed "Archived
@@ -1387,7 +1389,7 @@ at a time it has a currency switch (`?currency=XXX`, see `pickDefaultCurrency`).
   (coloured), "€… projected after later entries" when future-dated entries change it, and a small line of the
   balance through the month (flat and muted when nothing changed). Cards link to `/wallets/<id>`. Below, an
   "Archived" list (name, currency, entry count, balance today, an Unarchive button).
-- **/wallets/new**, **/wallets/[id]/edit** (dialog) — name; currency (new only): buttons for the pinned common
+- **/wallets/new**, **/wallets/[id]/edit** (pages; dialogs until 2026-12-09, see "Dialogs") — name; currency (new only): buttons for the pinned common
   currencies plus a "type a code" field with suggestions over the full list, and a line saying it cannot be changed
   later; starting balance (the currency's symbol/code beside a large input, may be negative; hint as now). Edit
   shows the currency as fixed text and an Archive / Unarchive section; Delete appears there only when the wallet
@@ -1431,7 +1433,7 @@ at a time it has a currency switch (`?currency=XXX`, see `pickDefaultCurrency`).
     (`bg-expense-dot` / `bg-income` / `bg-transfer`) linking to `/transactions/new?wallet=<id>&kind=…&returnTo=<this
     page>` (the dialog ignores `returnTo`; the no-JS full page returns here), and the "⋯" button
     (`aria-haspopup="menu"`, "More actions for <name>") opening a `Popover role="menu"`: "Edit wallet" (link to
-    `/wallets/<id>/edit`, the dialog), "Reconcile balance" (link to this page with `reconcile=1`, keeping `?month=`;
+    `/wallets/<id>/edit`, a page), "Reconcile balance" (link to this page with `reconcile=1`, keeping `?month=`;
     not offered for an archived wallet or one in an archived group), Archive (confirm) or Unarchive, and "Delete
     wallet" (confirm, danger text) when `transactionCount === 0`; each `role="menuitem"`, 44px tall. Opening focuses the first item; Up / Down
     wrap, Home / End jump (`nextMenuIndex`); Escape and Tab close as any `Popover`; Archive / Unarchive close the
@@ -1483,13 +1485,10 @@ at a time it has a currency switch (`?currency=XXX`, see `pickDefaultCurrency`).
     the list heading (`data-list-heading`) that focus falls back to when the last entry is deleted. There is **no pagination** on this page: past 200 entries in a month a line says
     "Showing the latest 200 of N entries…" with a link to Transactions. An empty month: "No entries in November
     2026." in a card.
-  - **Wallet dialog** (`components/wallets/wallet-form.tsx`, `new/new-wallet.tsx`, `[id]/edit/edit-wallet.tsx`):
-    `NewWallet` / `EditWallet` take `variant: 'page' | 'dialog'`; the `@modal` copies pass `dialog`. The dialog
-    variant posts a hidden `mode=dialog`: `createWalletAction` / `updateWalletAction` then call
-    `revalidatePath("/", "layout")` and return `{ ok: true, message }` ("Created Probe (CHF)", "Saved Pocket")
-    instead of redirecting; the form calls `router.back()` and `router.refresh()` on the `popstate` that follows (as
-    the Add dialog). Cancel is `router.back()` in the dialog and a link (`/wallets` or the wallet) on the full page,
-    whose actions still redirect to `/wallets/<id>`. The fields remount after every result (keyed on the state) with
+  - **Wallet form** (`components/wallets/wallet-form.tsx`, `new/new-wallet.tsx`, `[id]/edit/edit-wallet.tsx`; a
+    page in a `max-w-xl` card, no dialog variant since 2026-12-09): `createWalletAction` / `updateWalletAction`
+    revalidate `/`, `/wallets` and the wallet's page and redirect to `/wallets/<id>`; a posted `mode` field is
+    ignored. Cancel is a link (`/wallets` for a new wallet, the wallet's page for an edit). The fields remount after every result (keyed on the state) with
     the echoed values; after an error focus moves to the first `aria-invalid` control. The footer sits outside the
     `<form>` (submit with `form=`), so the edit variant's Archive section (its own forms) can sit above it.
     **Fields**: Name (`Input`, 60 max). Currency (create): a muted heading labelling a `PillPicker name="currency"`
@@ -1511,8 +1510,8 @@ at a time it has a currency switch (`?currency=XXX`, see `pickDefaultCurrency`).
     **Edit**: the currency as fixed text in a muted box ("EUR · Euro", "A wallet's currency can't be changed."), the
     starting balance, then a muted section "Archive" with the explanation ("An archived wallet is hidden from the
     Overview and the pickers; its entries stay, and you can unarchive it at any time.") and Archive (confirm) — or
-    "Archived" + Unarchive — plus "Delete wallet" when the wallet has no entries. Archiving from the dialog keeps it
-    open (the section turns into Unarchive); Delete redirects to `/wallets`, which closes it.
+    "Archived" + Unarchive — plus "Delete wallet" when the wallet has no entries. Archiving keeps the form
+    open (the section turns into Unarchive); Delete redirects to `/wallets`.
 - **/transactions/new** (dialog; also the target of every Add button) — a type switch Expense / Income /
   Transfer; then
   - Expense / Income: a large amount input with the currency of the chosen wallet beside it ("EUR · from Cash");
