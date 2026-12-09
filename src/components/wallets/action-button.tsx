@@ -49,7 +49,8 @@ export function ActionButton({
       }}
     >
       <SubmitButton variant={variant} size={size} pendingLabel={pendingLabel} role={role} className={buttonClassName}>
-        {label}
+        {/* A label with a name in it ("Archive <group>") is cut rather than widening the page; pass a `max-w-full`. */}
+        <span className="truncate">{label}</span>
       </SubmitButton>
       {state.message && <FormError message={state.message} className="mt-2" />}
     </form>

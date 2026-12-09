@@ -5,7 +5,7 @@ import { eq } from "drizzle-orm";
 import type { PGlite } from "@electric-sql/pglite";
 import { DEFAULT_DEV_DATABASE_URL, type DB } from "@/db";
 import { sessions, users } from "@/db/schema";
-import { MIN_PASSWORD_LENGTH } from "@/lib/constants";
+import { MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH } from "@/lib/constants";
 import { verifyPassword } from "@/lib/password";
 import { authenticateUser, registerUser } from "@/server/users";
 import * as script from "../scripts/reset-password.mjs";
@@ -82,5 +82,6 @@ describe("reset-password script", () => {
   it("keeps its copies of the shared constants in step with the app", () => {
     expect(script.DEFAULT_DEV_DATABASE_URL).toBe(DEFAULT_DEV_DATABASE_URL);
     expect(script.MIN_PASSWORD_LENGTH).toBe(MIN_PASSWORD_LENGTH);
+    expect(script.MAX_PASSWORD_LENGTH).toBe(MAX_PASSWORD_LENGTH);
   });
 });

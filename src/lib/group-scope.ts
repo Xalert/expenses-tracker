@@ -3,6 +3,7 @@ import { cookies } from "next/headers";
 import { cache } from "react";
 import { requireUser } from "@/lib/auth";
 import { GROUP_COOKIE } from "@/lib/group-cookie";
+import { parseIdText } from "@/lib/ids";
 import { listWalletGroups, type WalletGroupView } from "@/server/wallet-groups";
 
 export { GROUP_COOKIE };
@@ -18,8 +19,7 @@ export type GroupScope = {
 
 /** The cookie value as a group id, or null (missing, empty, not a positive integer). Pure; exported for tests. */
 export function parseGroupCookie(value: string | undefined): number | null {
-  const id = value && /^[1-9]\d{0,14}$/.test(value) ? Number(value) : null;
-  return id !== null && id <= 2147483647 ? id : null; // a Postgres integer
+  return parseIdText(value);
 }
 
 /**

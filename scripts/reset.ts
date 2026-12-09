@@ -4,7 +4,9 @@
  *   --demo        delete every row, then seed the demo user and sample data (as `db:seed`)
  *   --clean       delete every row and leave an empty, migrated database
  *   --yes         do not ask before deleting data — honoured only when DATABASE_URL is set explicitly on the
- *                 command and names a database other than the dev default (scratch databases). The default
+ *                 command and names a database other than the dev default (`expenses` on port 5433, on any host),
+ *                 however its URL is spelled (scratch databases; `mayBeDefaultDevDatabase` in
+ *                 scripts/reset-password.mjs decides). The default
  *                 database always asks, and the answer must be the word "reset": a `--yes` that reaches it by
  *                 accident must not wipe it.
  *   --no-backup   accepted and ignored (there is no longer a file copy; take a backup with the app's JSON export
@@ -17,6 +19,7 @@ import readline from "node:readline/promises";
 import { DEFAULT_DEV_DATABASE_URL, describeDatabase, getDb } from "@/db";
 import { demoLoginLine } from "@/lib/demo";
 import { assertNotProduction, countRows, seedDemoData, wipeAllData } from "@/server/maintenance";
+import { mayBeDefaultDevDatabase } from "./reset-password.mjs";
 
 const USAGE = `Usage: npm run db:reset -- --demo | --clean [--yes] [--no-backup]
 
@@ -76,9 +79,11 @@ async function main() {
   const total = before.reduce((sum, t) => sum + t.rows, 0);
   // `--yes` is only for scratch databases named explicitly with DATABASE_URL. The default file may hold real
   // data, so it always asks, and the answer has to be the word "reset" (a stray "y" is not enough).
-  // "Explicit" means DATABASE_URL names a database other than the default one: `DATABASE_URL=<the dev default> … --yes`,
-  // or a DATABASE_URL exported in a shell profile that points at it, still has to ask.
-  const explicitDb = Boolean(process.env.DATABASE_URL) && process.env.DATABASE_URL !== DEFAULT_DEV_DATABASE_URL;
+  // "Explicit" means DATABASE_URL names a database other than the default one: `DATABASE_URL=<the dev default> … --yes`
+  // under any spelling (postgresql://, any host — 127.1, a hostname — other credentials, ?sslmode=…: database
+  // `expenses` on port 5433), a URL that cannot be read, or a DATABASE_URL exported in a shell profile that points at
+  // it, still has to ask.
+  const explicitDb = Boolean(process.env.DATABASE_URL) && !mayBeDefaultDevDatabase(process.env.DATABASE_URL);
   if (total > 0 && !(opts.yes && explicitDb)) {
     if (opts.yes && !explicitDb) {
       console.log("--yes is ignored for the default database; set DATABASE_URL to use it on a scratch database.");

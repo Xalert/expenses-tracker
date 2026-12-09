@@ -12,7 +12,8 @@
 
 import { isValidCurrency } from "@/lib/currencies";
 import { MAX_BOUND_LENGTH, parseAmountRange, type AmountRangeErrors } from "@/lib/amount-filter";
-import { formatDate, formatMonth, isValidDate, isValidMonth } from "@/lib/dates";
+import { FIRST_PERIOD_MONTH, formatDate, formatMonth, isValidDate, isValidPeriodMonth, shiftMonth } from "@/lib/dates";
+import { parseIdText } from "@/lib/ids";
 // Type-only: this module also runs in the browser (the chip row).
 import type { TransactionFilters } from "@/server/transactions";
 
@@ -51,8 +52,9 @@ type SearchParams = Record<string, string | string[] | undefined>;
 
 const first = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v);
 
+/** A positive id a Postgres integer can hold (`parseIdText`), else undefined. */
 function id(v: string | undefined): number | undefined {
-  return v && /^[1-9]\d{0,14}$/.test(v) ? Number(v) : undefined;
+  return parseIdText(v) ?? undefined;
 }
 
 /** Every id in every value of the key (comma-separated), valid ones only, ascending, deduped, at most MAX_LIST_IDS. */
@@ -79,7 +81,7 @@ export function parseListParams(sp: SearchParams): ListParams {
   const pageRaw = first(sp.page);
   const page = pageRaw && /^[1-9]\d{0,6}$/.test(pageRaw) ? Number(pageRaw) : 1;
   return {
-    month: month === "all" || isValidMonth(month) ? month : undefined,
+    month: month === "all" || isValidPeriodMonth(month) ? month : undefined,
     wallet: id(first(sp.wallet)),
     kind: kind === "expense" || kind === "income" || kind === "transfer" ? kind : undefined,
     categories: ids(sp.category),
@@ -201,6 +203,22 @@ export function monthHref(p: ListParams, month: string, thisMonth: string): stri
   return listHref(p, { month: month === thisMonth ? undefined : month, from: undefined, to: undefined, page: 1 });
 }
 
+/** A single-month view's neighbours: `prev` is null at `FIRST_PERIOD_MONTH` (no period view before it). */
+export type NeighbourMonths = { prev: { label: string; href: string } | null; next: { label: string; href: string } };
+
+/**
+ * The months either side of `month` as links (`monthHref`): for the end-of-list row, the `[` / `]` keys and the
+ * empty month's buttons. Next is not capped at the current month.
+ */
+export function neighbourMonths(p: ListParams, month: string, thisMonth: string): NeighbourMonths {
+  const prev = shiftMonth(month, -1);
+  const next = shiftMonth(month, 1);
+  return {
+    prev: prev >= FIRST_PERIOD_MONTH ? { label: formatMonth(prev), href: monthHref(p, prev, thisMonth) } : null,
+    next: { label: formatMonth(next), href: monthHref(p, next, thisMonth) },
+  };
+}
+
 /**
  * A day bar of the strip for `month`: narrows the list to that day (`from=to=<date>`), keeping the month in the URL
  * so clearing the day returns to it. `date` null = back to the whole month.
@@ -257,7 +275,8 @@ export function viewLabel(view: ListView, thisMonth: string): string {
 /** The month the day strip shows: the month in view, or the month of a single selected day. Else null. */
 export function stripMonth(view: ListView): { month: string; selectedDate?: string } | null {
   if (view.type === "month") return { month: view.month };
-  if (view.type === "range" && view.from && view.from === view.to) {
+  // A day before the first period month (an entry in 1900) has no strip: its month has no month before it.
+  if (view.type === "range" && view.from && view.from === view.to && isValidPeriodMonth(view.from.slice(0, 7))) {
     return { month: view.from.slice(0, 7), selectedDate: view.from };
   }
   return null;

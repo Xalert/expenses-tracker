@@ -34,7 +34,7 @@ export function nextMenuIndex(key: string, current: number, count: number): numb
 }
 
 /**
- * The wallet page's "⋯" button and its menu: Edit (the edit dialog), Reconcile balance (`reconcileHref`, the
+ * The wallet page's "⋯" button and its menu: Edit (the edit page), Reconcile balance (`reconcileHref`, the
  * page's reconcile panel; only while the wallet takes entries), Archive or Unarchive (with the confirm the
  * Archive button always had), and Delete while the wallet has no entries. Opening focuses the first item; arrows,
  * Home and End move; Escape closes and returns focus to the button; Tab leaves (and closes).

@@ -152,7 +152,7 @@ function BulkBar({
   const hydrated = useHydrated();
   const count = useTickedCount();
   const [, bump] = useState(0);
-  const [op, setOp] = useState<Op>(((v.op as Op) in OP_LABEL ? (v.op as Op) : "category"));
+  const [op, setOp] = useState<Op>(v.op !== undefined && Object.hasOwn(OP_LABEL, v.op) ? (v.op as Op) : "category");
   const [all, setAll] = useState(v.scope === "all");
   const formRef = useRef<HTMLFormElement>(null);
   const confirmRef = useRef<HTMLHeadingElement>(null);

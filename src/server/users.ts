@@ -16,10 +16,11 @@ import {
   wallets,
 } from "@/db/schema";
 import { ServiceError } from "@/lib/errors";
+import { MAX_PASSWORD_LENGTH } from "@/lib/constants";
 import { MIN_PASSWORD_LENGTH, getDummyPasswordHash, hashPassword, verifyPassword } from "@/lib/password";
 import { canonicalTimeZone } from "@/lib/time-zone";
-import { NAME_MAX, displayName, normalizeUserId, userIdProblem } from "@/lib/user-id";
-import { pgError } from "./_validate";
+import { EMAIL_MAX, NAME_MAX, displayName, normalizeUserId, userIdProblem } from "@/lib/user-id";
+import { isPgId, pgError } from "./_validate";
 import { seedDefaultCategories } from "./categories";
 import { seedDefaultGroup } from "./wallet-groups";
 
@@ -78,6 +79,7 @@ function parseUsername(value: string | null | undefined): string {
 
 function parseEmail(value: string | null | undefined): string | null {
   const email = normalizeEmail(value ?? "") || null;
+  if (email !== null && email.length > EMAIL_MAX) throw new ServiceError("VALIDATION", `Use at most ${EMAIL_MAX} characters.`, "email");
   if (email !== null && !EMAIL_RE.test(email)) {
     throw new ServiceError("VALIDATION", "Enter a valid email address, or leave it empty.", "email");
   }
@@ -119,6 +121,9 @@ export async function registerUser(input: RegisterInput): Promise<UserView> {
   const timeZone = canonicalTimeZone(input.timeZone);
   if ((input.password ?? "").length < MIN_PASSWORD_LENGTH) {
     throw new ServiceError("VALIDATION", `Use at least ${MIN_PASSWORD_LENGTH} characters.`, "password");
+  }
+  if (input.password.length > MAX_PASSWORD_LENGTH) {
+    throw new ServiceError("VALIDATION", `Use at most ${MAX_PASSWORD_LENGTH} characters.`, "password");
   }
 
   const db = await getDb();
@@ -233,6 +238,9 @@ export async function changePassword(
   if ((input.newPassword ?? "").length < MIN_PASSWORD_LENGTH) {
     throw new ServiceError("VALIDATION", `Use at least ${MIN_PASSWORD_LENGTH} characters.`, "newPassword");
   }
+  if (input.newPassword.length > MAX_PASSWORD_LENGTH) {
+    throw new ServiceError("VALIDATION", `Use at most ${MAX_PASSWORD_LENGTH} characters.`, "newPassword");
+  }
 
   const passwordHash = await hashPassword(input.newPassword); // slow: outside the transaction
   await (await getDb()).transaction(async (tx) => {
@@ -273,9 +281,8 @@ export async function updateProfile(userId: number, input: ProfileInput): Promis
   const [row] = await db.select().from(users).where(eq(users.id, userId)).limit(1);
   if (!row) throw new ServiceError("NOT_FOUND", "Account not found.");
 
-  const identityChanged = username !== row.username.toLowerCase() || email !== (row.email?.toLowerCase() ?? null);
   await assertFree(db, username, email, userId);
-  if (identityChanged) {
+  if (identityChanges(row, username, email)) {
     if (!input.currentPassword) {
       throw new ServiceError("VALIDATION", "Enter your current password to change your user ID or email.", "currentPassword");
     }
@@ -294,6 +301,35 @@ export async function updateProfile(userId: number, input: ProfileInput): Promis
     // Lost a race with a registration or another profile change between the check and the update.
     throw userConflictFromError(err) ?? err;
   }
+}
+
+/** The profile rule: changing the user ID or the email (compared case-insensitively) needs the current password. */
+function identityChanges(row: Pick<User, "username" | "email">, username: string, email: string | null): boolean {
+  return username !== row.username.toLowerCase() || email !== (row.email?.toLowerCase() ?? null);
+}
+
+/**
+ * Whether `updateProfile(userId, input)` would verify `input.currentPassword`: a password was given and the user ID or
+ * the email changes (the same rule). The /account action applies the password-attempt limit only then, so a
+ * names-only save (with a password manager's text in the field) neither counts nor clears an attempt and is never
+ * refused. Invalid input, which `updateProfile` refuses before any check, and an unknown user answer false.
+ */
+export async function profileChangeChecksPassword(userId: number, input: ProfileInput): Promise<boolean> {
+  if (!input.currentPassword) return false;
+  let username: string;
+  let email: string | null;
+  try {
+    username = parseUsername(input.username);
+    email = parseEmail(input.email);
+  } catch {
+    return false;
+  }
+  const [row] = await (await getDb())
+    .select({ username: users.username, email: users.email })
+    .from(users)
+    .where(eq(users.id, userId))
+    .limit(1);
+  return row !== undefined && identityChanges(row, username, email);
 }
 
 function parseProfileTimeZone(value: string | null | undefined): string | null | undefined {
@@ -356,6 +392,7 @@ export async function listSessions(
  * which includes another user's session and one that already ended.
  */
 export async function signOutSession(userId: number, sessionId: number, keepTokenHash: string | null): Promise<void> {
+  if (!isPgId(sessionId)) throw new ServiceError("NOT_FOUND", "That device is no longer signed in.");
   const deleted = await (await getDb())
     .delete(sessions)
     .where(and(otherSessions(userId, keepTokenHash), eq(sessions.id, sessionId)))

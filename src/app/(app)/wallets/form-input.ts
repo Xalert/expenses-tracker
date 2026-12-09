@@ -3,7 +3,7 @@ import { isValidCurrency } from "@/lib/currencies";
 import type { FormState } from "@/lib/form";
 import { zodErrorState } from "@/lib/form";
 import { isValidDate } from "@/lib/dates";
-import { currencyDecimals, parseAmount } from "@/lib/money";
+import { amountTooLargeMessage, currencyDecimals, parseAmount } from "@/lib/money";
 
 // Pure form-data parsing for the wallet Server Actions (kept out of the "use server" file so it can be tested).
 
@@ -48,6 +48,11 @@ function amountHint(currency: string): string {
     : `Enter a valid amount in ${currency} (up to ${d} decimal${d === 1 ? "" : "s"}).`;
 }
 
+/** The error for `raw`, refused by `parseAmount`: too large, or the currency's precision (`amountHint`). */
+function amountProblem(raw: unknown, currency: string): string {
+  return (typeof raw === "string" ? amountTooLargeMessage(raw, currency) : null) ?? amountHint(currency);
+}
+
 /** Empty → 0; otherwise `parseAmount` with negatives allowed. Null when invalid. */
 function parseInitialBalance(raw: string | undefined, currency: string): number | null {
   if (raw === undefined || raw.trim() === "") return 0;
@@ -84,7 +89,7 @@ export function parseCreateWallet(
     const state: FormState = parsed.success
       ? { message: "Please fix the highlighted fields.", fieldErrors: {}, values }
       : zodErrorState(parsed.error, values);
-    if (initialBalanceMinor === null) state.fieldErrors = { ...state.fieldErrors, initialBalance: amountHint(rawCurrency) };
+    if (initialBalanceMinor === null) state.fieldErrors = { ...state.fieldErrors, initialBalance: amountProblem(rawBalance, rawCurrency) };
     if (!group.ok) state.fieldErrors = { ...state.fieldErrors, groupId: GROUP_ERROR };
     return { ok: false, state };
   }
@@ -107,7 +112,7 @@ export function parseUpdateWallet(
     const state: FormState = parsed.success
       ? { message: "Please fix the highlighted fields.", fieldErrors: {}, values }
       : zodErrorState(parsed.error, values);
-    if (initialBalanceMinor === null) state.fieldErrors = { ...state.fieldErrors, initialBalance: amountHint(currency) };
+    if (initialBalanceMinor === null) state.fieldErrors = { ...state.fieldErrors, initialBalance: amountProblem(rawBalance, currency) };
     if (!group.ok) state.fieldErrors = { ...state.fieldErrors, groupId: GROUP_ERROR };
     return { ok: false, state };
   }
@@ -130,7 +135,7 @@ export function parseReconcile(
   const fieldErrors: Record<string, string> = {};
   const actualBalanceMinor = balanceText === "" ? null : parseAmount(balanceText, currency, { allowNegative: true });
   if (balanceText === "") fieldErrors.actualBalance = "Enter the wallet's actual balance.";
-  else if (actualBalanceMinor === null) fieldErrors.actualBalance = amountHint(currency);
+  else if (actualBalanceMinor === null) fieldErrors.actualBalance = amountProblem(balanceText, currency);
   if (!isValidDate(date)) fieldErrors.date = "Enter a valid date.";
   if (actualBalanceMinor === null || fieldErrors.date) {
     return { ok: false, state: { message: "Please fix the highlighted fields.", fieldErrors, values } };

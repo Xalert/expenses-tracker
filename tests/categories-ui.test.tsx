@@ -35,6 +35,7 @@ const cat = (
   monthAmountMinor,
   monthCount,
   transactionCount,
+  scopeCount: transactionCount,
   recurringCount: 0,
 });
 const archive = (c: CategoryWithMonthUsage): CategoryWithMonthUsage => ({ ...c, archivedAt: new Date("2026-10-01T00:00:00Z") });
@@ -179,7 +180,7 @@ function openPanel(category: CategoryWithMonthUsage, others: CategoryWithMonthUs
 describe("CategoryPanel (the open row)", () => {
   it("rename form: the name prefilled, the colour radios and a Save button; an unused category gets a plain Remove button", () => {
     const html = openPanel(EXPENSE[3], EXPENSE.slice(0, 3));
-    expect(html).toContain('<label class="block text-sm font-medium text-foreground" for="rename-category-4">New name for “Transport”</label>');
+    expect(html).toContain('<label class="block text-sm font-medium wrap-anywhere text-foreground" for="rename-category-4">New name for “Transport”</label>');
     expect(html).toMatch(/<input[^>]*id="rename-category-4"[^>]*name="name"[^>]*value="Transport"/);
     // The colour radios: None (checked, no colour yet) and the palette, each 44px.
     expect(html).toContain("<legend");

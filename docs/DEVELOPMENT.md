@@ -225,7 +225,7 @@ The rest: `make up` / `down` / `logs` (the development Postgres), `make dev` / `
 | `npm run test:e2e` | Playwright browser tests on a production build and a throwaway Postgres ([End-to-end tests](#end-to-end-tests)) |
 | `npm run db:generate` | generate a new migration into `drizzle/` after editing `src/db/schema.ts` |
 | `npm run db:seed` | add the demo user and sample data to `DATABASE_URL`'s database if missing (idempotent) |
-| `DATABASE_URL=<url> npm run user:reset-password -- <user ID or email> [--stdin]` | set a random (printed) or piped-in password and delete that user's sessions; needs `DATABASE_URL` on the command and refuses the real `expenses` database |
+| `DATABASE_URL=<url> npm run user:reset-password -- <user ID or email> [--stdin]` | set a random (printed) or piped-in password and delete that user's sessions; needs `DATABASE_URL` on the command and refuses the real database (`expenses` on port 5433, on any host, under any spelling of its URL) |
 | `npm run db:reset -- --demo` / `--clean` | real database: delete every row, then seed the demo data / leave it empty; asks first |
 | `node scripts/generate-icons.mjs` | re-render the home-screen icons in `public/` (`icons/`, `apple-touch-icon.png`) from the brand mark with Playwright's Chromium; run it after changing `src/components/brand.tsx` (keep the glyph in the script in step) and commit the PNGs |
 
@@ -263,7 +263,7 @@ Without `make` (Windows): `node scripts/release.mjs 1.2.3 [--dry-run | --push]`.
 ```
 src/app/(auth)/            login + register pages and their Server Actions
 src/app/(app)/             signed-in pages: overview, wallets, transactions, categories, data (import/export);
-                           @modal holds the dialog versions of Add, New wallet and Edit wallet
+                           @modal holds the dialog version of Add (and a null page per other route)
 src/app/api/               health check + export downloads
 src/server/                service layer: domain rules, every query scoped by userId
 src/db/  drizzle/          Drizzle schema + PostgreSQL connection (auto-migrate); SQL migrations

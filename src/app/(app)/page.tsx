@@ -5,11 +5,13 @@ import { ConversionNotes, ConvertSwitch } from "@/components/dashboard/conversio
 import { LatestCard, WalletsCard } from "@/components/dashboard/overview-lists";
 import { PlusIcon, WalletIcon } from "@/components/shell/icons";
 import { TransactionList } from "@/components/transaction-list";
-import { Card, CardHeader, CurrencySwitch, EmptyState, InsightCard, LinkButton, PageHeader } from "@/components/ui";
+import { Card, CardHeader, CurrencySwitch, EmptyState, InsightCard, LinkButton, PageHeader, headlineAmountClass } from "@/components/ui";
+import { cn } from "@/lib/cn";
 import { requireUser } from "@/lib/auth";
+import { budgetsNeedConversion } from "@/lib/budgets";
 import { exchangeRatesEnabled } from "@/lib/config";
 import { getGroupScope } from "@/lib/group-scope";
-import { formatMonth, isValidMonth, monthRange, shiftMonth, todayInZone } from "@/lib/dates";
+import { formatMonth, isValidPeriodMonth, monthRange, shiftMonth, todayInZone } from "@/lib/dates";
 import { convertedTotal, tableFor, tableOn } from "@/lib/fx";
 import { formatMoney } from "@/lib/money";
 import {
@@ -47,7 +49,7 @@ export default async function OverviewPage({ searchParams }: Props) {
   const params = await searchParams;
   const today = todayInZone(user.timeZone);
   const maxMonth = today.slice(0, 7);
-  const requested = typeof params.month === "string" && isValidMonth(params.month) ? params.month : maxMonth;
+  const requested = typeof params.month === "string" && isValidPeriodMonth(params.month) ? params.month : maxMonth;
   const month = requested > maxMonth ? maxMonth : requested;
   const { selected } = await getGroupScope();
   const groupId = selected?.id;
@@ -162,17 +164,20 @@ export default async function OverviewPage({ searchParams }: Props) {
 
   // Budgets: account-wide, in each budget's own currency over every wallet (not this page's switches); in a group
   // scope only a line says so. The conversion for the month figures serves them when there is one.
-  const hasBudgets = (await listBudgets(user.id)).length > 0;
-  const allHeld = hasBudgets && !selected ? new Set((await listWallets(user.id, { includeArchived: true })).map((w) => w.currency)) : null;
+  const budgetList = await listBudgets(user.id);
+  const hasBudgets = budgetList.length > 0;
+  const budgetsConvert =
+    hasBudgets && !selected
+      ? budgetsNeedConversion((await listWallets(user.id, { includeArchived: true })).map((w) => w.currency), budgetList)
+      : false;
   const budgets =
     hasBudgets && !selected
       ? await getMonthBudgets(user.id, {
           month,
           today,
-          convert:
-            allHeld && allHeld.size > 1
-              ? (convert ?? (await getConversion(user.id, monthRange(month).from, monthRange(month).to)))
-              : undefined,
+          convert: budgetsConvert
+            ? (convert ?? (await getConversion(user.id, monthRange(month).from, monthRange(month).to)))
+            : undefined,
         })
       : null;
 
@@ -184,11 +189,16 @@ export default async function OverviewPage({ searchParams }: Props) {
       >
         <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
           <div className="min-w-0">
-            <h1 id="overview-heading" className="text-sm font-semibold text-muted-foreground">
+            <h1 id="overview-heading" className="text-sm font-semibold wrap-anywhere text-muted-foreground">
               {formatMonth(month)} · {currency}
               {selected && ` · ${selected.name}`}
             </h1>
-            <p className="mt-1.5 text-[34px] leading-none font-extrabold tracking-[-0.03em] text-foreground tabular-nums sm:text-[42px]">
+            <p
+              className={cn(
+                "mt-1.5 text-[34px] leading-none font-extrabold tracking-[-0.03em] text-foreground tabular-nums sm:text-[42px]",
+                headlineAmountClass(money(insights.expenseMinor)),
+              )}
+            >
               {money(insights.expenseMinor)}{" "}
               <span className="text-base font-semibold tracking-normal text-muted-foreground sm:text-lg">
                 {isCurrentMonth ? "spent so far" : "spent"}
@@ -241,6 +251,7 @@ export default async function OverviewPage({ searchParams }: Props) {
         <InsightCard
           title="Top category"
           value={topCategory ? topCategory.categoryName : "—"}
+          truncateValue
           sub={
             topCategory
               ? `${topCategory.sharePercent}% of spending · ${money(topCategory.amountMinor)}`

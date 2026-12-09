@@ -3,7 +3,8 @@
  * staying in step, and the npm scripts that must run on any shell.
  */
 import { spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { compareVersions, newestTag, releaseChangelog, SEMVER } from "../scripts/release.mjs";
@@ -102,17 +103,55 @@ describe("Compose files", () => {
     // The account check comes before the dump, and pruning only after a dump was written.
     const body = script.slice(script.indexOf("backup_once() {"));
     expect(body.indexOf("account_count) || return 1")).toBeLessThan(body.indexOf("pg_dump -Fc"));
-    expect(body.indexOf("pg_dump -Fc")).toBeLessThan(body.indexOf("\n          prune || true"));
+    expect(body.indexOf("pg_dump -Fc")).toBeLessThan(body.indexOf('\n          prune "/backups/$$name" || true'));
   });
 
   it("a written dump is a success even when pruning cannot remove old ones", () => {
     const script = backupScript();
     const body = script.slice(script.indexOf("backup_once() {"));
     // backup_once ends with the prune: its status must not become the result.
-    expect(body).toMatch(/\n {10}prune \|\| true[^\n]*\n {10}return 0\n {8}\}/);
+    expect(body).toMatch(/\n {10}prune "\/backups\/\$\$name" \|\| true[^\n]*\n {10}return 0\n {8}\}/);
     const prune = script.slice(script.indexOf("prune() {"), script.indexOf("backup_once() {"));
     expect(prune).toContain('if err=$$(rm -f -- "$$old" 2>&1); then');
     expect(prune).toContain("Warning: could not remove old backup");
+  });
+
+  it("OPS-3: pruning keeps the dump this run wrote, even when the clock is behind", () => {
+    if (process.platform === "win32") return;
+    const dir = mkdtempSync(path.join(tmpdir(), "backup-prune-"));
+    try {
+      const backups = path.join(dir, "backups");
+      const bin = path.join(dir, "bin");
+      mkdirSync(backups);
+      mkdirSync(bin);
+      const stub = (name: string, body: string) => {
+        writeFileSync(path.join(bin, name), `#!/bin/sh\n${body}\n`);
+        chmodSync(path.join(bin, name), 0o755);
+      };
+      // A clock that is behind: the new dump's name sorts before every existing one.
+      stub("date", '[ "$1" = "-u" ] && { echo 20250101-000000; exit 0; }\nexec /bin/date "$@"');
+      stub("hostname", "echo testhost");
+      stub("psql", 'case "$*" in *to_regclass*) echo t;; *count*) echo 2;; esac');
+      stub("pg_dump", 'echo dump > "$3"');
+      for (let day = 1; day <= 12; day++) {
+        writeFileSync(path.join(backups, `expenses-202611${String(day).padStart(2, "0")}-000000.dump`), "old");
+      }
+      const script = backupScript().replaceAll("$$", "$").replaceAll("/backups", backups);
+      const run = spawnSync("sh", ["-ec", script], {
+        encoding: "utf8",
+        env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, BACKUP_KEEP: "10", BACKUP_INTERVAL_HOURS: "" },
+      });
+      expect(run.stderr).toBe("");
+      expect(run.status).toBe(0);
+      expect(run.stdout).toContain("Backup written: backups/expenses-20250101-000000.dump");
+      const left = readdirSync(backups).sort();
+      expect(left).toHaveLength(10);
+      expect(left).toContain("expenses-20250101-000000.dump");
+      expect(left).not.toContain("expenses-20261101-000000.dump");
+      expect(left).toContain("expenses-20261112-000000.dump");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it("a failed rename removes the unfinished file and forgets it", () => {
@@ -180,6 +219,18 @@ describe("Compose files", () => {
     const script = read("deploy/pg-major-upgrade.sh");
     expect(script).toContain("grep -qE '^  backup-scheduled:' \"$compose_file\"");
     expect(script).toMatch(/scheduled_block="  backup-scheduled:\n    image: postgres:\$target-alpine"/);
+  });
+
+  it("OPS-2: the Postgres upgrade script writes and reads its dump through a backup container, not as the caller", () => {
+    const script = read("deploy/pg-major-upgrade.sh");
+    expect(script).toContain('backup_run() { dc run --rm --no-deps -T backup "$1"; }');
+    // Nothing in the backup folder is touched by the calling user (root owns it on Linux).
+    expect(script).not.toMatch(/mkdir -p backups|> "\$dump|< "\$dump|mv "\$dump/);
+    expect(script).toMatch(/dc exec -T db pg_dump -U expenses -Fc expenses \|\n\s+backup_run "umask 077; cat > /);
+    expect(script).toMatch(/backup_run "cat '\/backups\/\$dump_name'" < \/dev\/null \|\n\s+dc exec -T db pg_restore /);
+    // Refused before anything is stopped when there is no backup service to run.
+    expect(script.indexOf("has no backup service")).toBeLessThan(script.indexOf("armed=1\n"));
+    for (const file of ["deploy/compose.yaml", "docker-compose.yml"]) expect(read(file)).toMatch(/^ {2}backup:/m);
   });
 
   it("the Postgres upgrade script recovers through an EXIT trap, armed before anything is stopped", () => {

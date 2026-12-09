@@ -481,6 +481,18 @@ describe("CSV problems", () => {
     return p;
   };
 
+  it("refuses amounts and initial balances above the cap (CORE-4), CSV and backup alike", async () => {
+    await createWallet(alice.id, { name: "Cash", currency: "EUR", initialBalanceMinor: 0 });
+    await check(csv("2026-01-01,expense,Cash,EUR,100000000000.01,Food,,,,"), [
+      { line: 2, message: /largest amount is €100,000,000,000\.00/ },
+    ]);
+    const backup = await buildBackup(alice.id);
+    backup.wallets[0].initialBalanceMinor = -(10 ** 13 + 1);
+    const p = await previewImport(alice.id, json(backup));
+    expect(p.ok).toBe(false);
+    expect(p.problems.map((pr) => pr.message).join("\n")).toMatch(/at most 10000000000000 minor units/);
+  });
+
   it("reports missing required columns on line 1", async () => {
     await check("date,wallet,amount,note\n2026-01-01,Cash,1,x", [{ line: 1, message: /Missing columns: type, currency/ }]);
   });

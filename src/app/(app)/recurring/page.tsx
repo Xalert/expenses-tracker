@@ -59,7 +59,7 @@ function RuleRow({ rule }: { rule: RecurringView }) {
         />
         <div className="min-w-0 flex-1">
           <h2 className="truncate font-semibold text-foreground">{rule.categoryName}</h2>
-          <p className="text-[13px] text-muted-foreground">{meta}</p>
+          <p className="text-[13px] wrap-anywhere text-muted-foreground">{meta}</p>
         </div>
         <p
           className={cn(
@@ -73,7 +73,8 @@ function RuleRow({ rule }: { rule: RecurringView }) {
       <StatusLine rule={rule} />
       {rule.status === "paused" && rule.blockedBy && (
         <p className="rounded-xl bg-surface-muted px-3 py-2 text-sm text-foreground">
-          {rule.blockedBy} Nothing is added while it is; unarchive it, then resume.
+          {rule.blockedBy} Nothing is added while it is;{" "}
+          {rule.blockedFix === "edit" ? "edit the amount, then resume." : "unarchive it, then resume."}
         </p>
       )}
       <div className="flex flex-wrap items-center gap-2">

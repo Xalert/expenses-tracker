@@ -3,10 +3,11 @@
 import { useEffect, useRef, useState } from "react";
 import { MONTH_LABELS, clampTo, moveMonth } from "@/lib/calendar";
 import { cn } from "@/lib/cn";
-import { formatMonth } from "@/lib/dates";
+import { FIRST_PERIOD_MONTH, formatMonth } from "@/lib/dates";
 import { ChevronIcon } from "./picker-icons";
 
-const MIN_MONTH = "1900-01";
+// A period picker by default (the month switchers, /reports); the date picker passes its own lower bound.
+const MIN_MONTH = FIRST_PERIOD_MONTH;
 const MAX_MONTH = "2999-12";
 
 export const pickerNavButton =

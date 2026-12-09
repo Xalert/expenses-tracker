@@ -4,6 +4,7 @@ import { getDb, type DBOrTx } from "@/db";
 import { transactions, walletGroups, wallets, type Wallet } from "@/db/schema";
 import { isValidCurrency } from "@/lib/currencies";
 import { ServiceError } from "@/lib/errors";
+import { MAX_AMOUNT_MINOR } from "@/lib/money";
 import { assertDate, assertId, isPgId, normalizeName } from "./_validate";
 import { getDefaultGroupId, getOpenGroupRow } from "./wallet-groups";
 
@@ -163,6 +164,9 @@ function assertInitialBalance(value: unknown): number {
   if (typeof value !== "number" || !Number.isSafeInteger(value)) {
     throw new ServiceError("VALIDATION", "Enter a valid initial balance.", "initialBalance");
   }
+  if (Math.abs(value) > MAX_AMOUNT_MINOR) {
+    throw new ServiceError("VALIDATION", "That initial balance is too large.", "initialBalance");
+  }
   return value;
 }
 
@@ -241,6 +245,9 @@ export async function deleteWallet(userId: number, walletId: number): Promise<vo
   const db = await getDb();
   await db.transaction(async (tx) => {
     await getOwnedWalletRow(userId, walletId, tx);
+    // FOR UPDATE: an entry being added to the wallet (its foreign key holds a KEY SHARE lock) commits first and is
+    // seen by the check below, instead of turning the delete into a foreign-key error.
+    await tx.select({ id: wallets.id }).from(wallets).where(and(eq(wallets.id, walletId), eq(wallets.userId, userId))).for("update");
     const [used] = await tx
       .select({ id: transactions.id })
       .from(transactions)

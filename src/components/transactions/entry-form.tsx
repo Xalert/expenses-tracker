@@ -127,6 +127,8 @@ function WalletSelectOptions({ wallets, disabledId }: { wallets: WalletOption[];
  * the form (`footerStart` holds the Delete form and the "Open as page" link), Cancel calls `onCancel`, and a result
  * with `ok` calls `onSaved(message)` (the inline update actions return form state instead of redirecting). Its ids
  * carry `idPrefix` so they cannot clash with the Add dialog opened over the list; the posted names are unchanged.
+ * The dialog's ids carry `idPrefix` too, "add-" by default: the floating Add button and N open it over any page,
+ * including the full edit pages (entry, transfer, repeating entry), whose forms use the plain ids.
  *
  * The category picker ends with "+ New category" (creates one of the current kind through `categoryAction` and
  * selects it, without leaving the form) and "Manage categories" (a link to /categories that first saves what was
@@ -144,7 +146,7 @@ export function EntryForm({
   submitLabel,
   canTransfer,
   variant = "page",
-  idPrefix = "",
+  idPrefix = variant === "dialog" ? "add-" : "",
   onCancel,
   onSaved,
   footerStart,
@@ -152,6 +154,7 @@ export function EntryForm({
   draftKey,
   repeat,
   tags = [],
+  kindHrefs,
 }: {
   wallets: WalletOption[];
   categories: CategoryOption[];
@@ -169,7 +172,7 @@ export function EntryForm({
   /** False when fewer than two wallets can take part in a transfer. */
   canTransfer: boolean;
   variant?: "page" | "dialog" | "inline";
-  /** Prefix for every element id (not for the field names), e.g. "edit-42-". */
+  /** Prefix for every element id (not for the field names), e.g. "edit-42-". Default "add-" in a dialog, else none. */
   idPrefix?: string;
   /** Inline: the Cancel button. */
   onCancel?: () => void;
@@ -192,6 +195,11 @@ export function EntryForm({
   repeat?: { frequency?: Frequency | "never" };
   /** The user's tags, offered by the Tags field (expense / income). Empty: the field still takes typed names. */
   tags?: readonly TagOption[];
+  /**
+   * Full pages: the kind switch without JavaScript, a link per kind to the same page with `?kind=` (`kindSwitchHrefs`).
+   * Ticking a radio cannot swap the form's fields without scripts, so the radios are hidden then and these links show.
+   */
+  kindHrefs?: Partial<Record<EntryKind, string>>;
 }) {
   const router = useRouter();
   const formId = useId();
@@ -211,17 +219,34 @@ export function EntryForm({
   const activeWallets = wallets.filter((w) => !w.archived);
   const firstWallet = (activeWallets[0] ?? wallets[0])?.id;
 
-  const [kind, setKind] = useState<EntryKind>(kinds.includes(initial.kind) ? initial.kind : kinds[0]);
-  const [walletId, setWalletId] = useState(String(initial.walletId ?? firstWallet ?? ""));
-  const [categoryId, setCategoryId] = useState(String(initial.categoryId ?? ""));
-  const initialFrom = initial.fromWalletId ?? initial.walletId ?? firstWallet;
-  const [fromWalletId, setFromWalletId] = useState(String(initialFrom ?? ""));
-  const [toWalletId, setToWalletId] = useState(
-    String(initial.toWalletId ?? activeWallets.find((w) => w.id !== initialFrom)?.id ?? ""),
+  // The choices below are React state, so they survive the remount after a refused save. A first render that already
+  // carries a result (a refused save without JavaScript: the server renders the page with it) starts from the values
+  // that were sent, never from `initial`, so the page shows what was submitted next to the error about it.
+  const sent = trState.values ?? txState.values;
+  const sentKind: EntryKind | undefined = trState.values
+    ? "transfer"
+    : txState.values?.kind === "expense" || txState.values?.kind === "income"
+      ? txState.values.kind
+      : undefined;
+  const sentWallet = (name: string) => {
+    const id = sent?.[name];
+    return id !== undefined && wallets.some((w) => String(w.id) === id) ? id : undefined;
+  };
+
+  const [kind, setKind] = useState<EntryKind>(() =>
+    sentKind && kinds.includes(sentKind) ? sentKind : kinds.includes(initial.kind) ? initial.kind : kinds[0],
   );
-  const [date, setDate] = useState(initial.date);
-  // Repeat (Add form only): React state, so the choice survives the remount after a refused save, as the kind does.
-  // A first render that already carries a result (a refused save without JavaScript) starts from its echoed values.
+  const [walletId, setWalletId] = useState(() => sentWallet("walletId") ?? String(initial.walletId ?? firstWallet ?? ""));
+  const [categoryId, setCategoryId] = useState(() => (sent ? (sent.categoryId ?? "") : String(initial.categoryId ?? "")));
+  const initialFrom = initial.fromWalletId ?? initial.walletId ?? firstWallet;
+  const [fromWalletId, setFromWalletId] = useState(() => sentWallet("fromWalletId") ?? String(initialFrom ?? ""));
+  const [toWalletId, setToWalletId] = useState(
+    () =>
+      sentWallet("toWalletId") ??
+      String(initial.toWalletId ?? activeWallets.find((w) => w.id !== initialFrom)?.id ?? ""),
+  );
+  const [date, setDate] = useState(() => sent?.date ?? initial.date);
+  // Repeat (Add form only), likewise.
   const echoed = txState.values ?? {};
   const [frequency, setFrequency] = useState<Frequency | "never">(() =>
     isFrequency(echoed.frequency) ? echoed.frequency : (repeat?.frequency ?? "never"),
@@ -412,15 +437,35 @@ export function EntryForm({
           value={kind}
           onChange={(k) => changeKind(k as EntryKind)}
           fullWidth
-          className="w-full sm:w-auto"
+          // Hidden without scripts when the links below stand in (its checked radio still posts `kind`).
+          className={cn("w-full sm:w-auto", kindHrefs && "noscript:hidden!")}
         />
+      )}
+      {kinds.length > 1 && kindHrefs && (
+        <nav aria-label="Type" className="hidden noscript:grid w-full auto-cols-fr grid-flow-col gap-1 rounded-full bg-surface-muted p-1 sm:w-auto">
+          {kinds.map((k) => (
+            <Link
+              key={k}
+              href={kindHrefs[k] ?? "#"}
+              prefetch={false}
+              aria-current={k === kind ? "page" : undefined}
+              className={cn(
+                "flex h-9 items-center justify-center rounded-full px-4 text-sm font-semibold whitespace-nowrap transition-colors",
+                "focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring",
+                k === kind ? "bg-surface text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground",
+              )}
+            >
+              {KIND_LABEL[k]}
+            </Link>
+          ))}
+        </nav>
       )}
       {kinds.length === 1 && kind !== "transfer" && <input type="hidden" name="kind" value={kind} />}
 
       {transferBlocked ? (
         <div className="rounded-2xl border border-dashed border-border-strong px-4 py-6 text-center text-sm text-muted-foreground">
           <p>A transfer needs at least two active wallets.</p>
-          <Link href="/wallets/new" className="mt-2 inline-block font-medium text-accent hover:underline">
+          <Link href="/wallets/new" className="mt-2 inline-block font-medium text-accent-hover hover:underline">
             Create another wallet
           </Link>
         </div>
@@ -604,12 +649,13 @@ export function EntryForm({
                   type="button"
                   aria-pressed={date === d.value}
                   onClick={() => setDate(d.value)}
-                  className={cn(pillClasses({ selected: date === d.value, error: Boolean(err.date) }), focusRing)}
+                  // Without JavaScript they do nothing: the picker's native date input stands in for all three.
+                  className={cn(pillClasses({ selected: date === d.value, error: Boolean(err.date) }), focusRing, "noscript:hidden!")}
                 >
                   {d.label}
                 </button>
               ))}
-              {/* The picker owns the hidden <input name="date">; the pills above set the same value. */}
+              {/* The picker owns the field posting `date` (see DatePicker); the pills above set the same value. */}
               <DatePicker
                 id={pid("date")}
                 name="date"
@@ -618,6 +664,7 @@ export function EntryForm({
                 value={date}
                 onChange={setDate}
                 error={err.date}
+                fieldLabel="Date"
                 aria-label={otherDate ? `Date: ${formatDate(date)}. Choose another date` : "Choose another date"}
                 triggerClassName={cn(pillClasses({ selected: otherDate, error: Boolean(err.date) }), focusRing, "tabular-nums")}
                 display={
@@ -841,6 +888,7 @@ function RepeatFields({
                 error={errors.endDate}
                 placeholder="No end date"
                 aria-label={endDate ? `Until ${formatDate(endDate)}. Choose another end date` : "End date (optional)"}
+                fieldLabel="End date (optional)"
                 className="w-40"
               />
             </span>

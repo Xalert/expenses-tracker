@@ -3,6 +3,7 @@ import { and, asc, eq, lte, sql } from "drizzle-orm";
 import { getDb, type DBOrTx } from "@/db";
 import { categories, transactions, walletGroups, wallets, type CategoryKind } from "@/db/schema";
 import { ServiceError } from "@/lib/errors";
+import { MAX_AMOUNT_MINOR } from "@/lib/money";
 import { assertDate, isPgId } from "./_validate";
 import { getTransaction, type TransactionView } from "./transactions";
 import { closedWalletMessage, signedAmountSql } from "./wallets";
@@ -134,6 +135,9 @@ export async function reconcileWallet(
   if (typeof actualBalanceMinor !== "number" || !Number.isSafeInteger(actualBalanceMinor)) {
     throw new ServiceError("VALIDATION", "Enter the wallet's actual balance.", "actualBalance");
   }
+  if (Math.abs(actualBalanceMinor) > MAX_AMOUNT_MINOR) {
+    throw new ServiceError("VALIDATION", "That balance is too large.", "actualBalance");
+  }
   const date = assertDate(input.date);
   const today = assertDate(opts.today, "today");
   if (date > today) throw new ServiceError("VALIDATION", "Choose today or an earlier date.", "date");
@@ -156,7 +160,8 @@ export async function reconcileWallet(
 
     const trackedBalanceMinor = (await getWalletBalanceOn(userId, walletId, date, tx))!;
     const differenceMinor = actualBalanceMinor - trackedBalanceMinor;
-    if (!Number.isSafeInteger(differenceMinor)) {
+    // The adjustment entry's amount is capped like any other (MAX_AMOUNT_MINOR).
+    if (!Number.isSafeInteger(differenceMinor) || Math.abs(differenceMinor) > MAX_AMOUNT_MINOR) {
       throw new ServiceError("VALIDATION", "That balance is too far from the tracked one.", "actualBalance");
     }
     if (differenceMinor === 0) {

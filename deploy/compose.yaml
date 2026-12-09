@@ -10,7 +10,8 @@
 # For a server that should only change when you change it, pin both images there and turn the daily backup on:
 #   EXPENSES_TRACKER_VERSION=1.2.3   POSTGRES_VERSION=17.12-alpine   COMPOSE_PROFILES=backup-scheduled
 # (docs/SELF-HOSTING.md: "Pinning every version", "Scheduled backups").
-# Same project name as a clone of the repository, so both use the volume `expenses-tracker_pg-data`.
+# The volume is always `expenses-tracker_pg-data`; a clone's docker-compose.yml uses the same one only from a folder
+# called `expenses-tracker` (it takes its project name from the folder).
 name: expenses-tracker
 
 services:
@@ -54,7 +55,7 @@ services:
       TRUST_PROXY: ${TRUST_PROXY:-false}
       # Set to "false" once your accounts exist to close sign-ups.
       ALLOW_REGISTRATION: ${ALLOW_REGISTRATION:-true}
-      # "false" stops the requests to api.frankfurter.dev for the converted "All in" view on Overview.
+      # "false" stops the requests to api.frankfurter.dev for the converted "All in" views and budget progress.
       EXCHANGE_RATES: ${EXCHANGE_RATES:-true}
 
   # Backups: pg_dump custom-format files named expenses-<UTC date-time>.dump, written to ./backups next to this file
@@ -145,9 +146,11 @@ services:
         }
 
         # A file that cannot be removed (a folder that refuses deletes) is a warning, never a failed backup.
+        # $$1 is the dump this run has just written: it always counts as one of the newest $$keep, so a clock that is
+        # behind (a board without a battery-backed clock, before NTP) never prunes the dump it has just taken.
         prune() {
           [ "$$keep" -gt 0 ] || return 0
-          ls -1 /backups/expenses-*.dump | sort -r | tail -n +$$((keep + 1)) | while read -r old; do
+          ls -1 /backups/expenses-*.dump | grep -vxF -- "$$1" | sort -r | tail -n +$$keep | while read -r old; do
             if err=$$(rm -f -- "$$old" 2>&1); then
               echo "Removed old backup: backups/$${old#/backups/}"
             else
@@ -184,7 +187,7 @@ services:
           fi
           partial=
           echo "Backup written: backups/$$name ($$(du -h "/backups/$$name" | cut -f1))"
-          prune || true   # the dump is written: pruning never decides the result
+          prune "/backups/$$name" || true   # the dump is written: pruning never decides the result
           return 0
         }
 

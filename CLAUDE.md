@@ -30,6 +30,9 @@ shipped as a Docker image (run with a Postgres container by the Compose files).
 - `docs/IMPORTING.md` — the user guide to import and export (linked from /data). Keep it in line with SPEC's
   "Import / export" when an import rule changes.
 - `CHANGELOG.md` — `## Unreleased` collects user-visible changes; `make release` turns it into a version section.
+- `docs/audits/` — dated review reports (first: `2026-12-09-project-sweep.md`). A report is a record of what was found
+  on its date, not a living document: do not edit one to match later code. The tests in `tests/audit/` are the proofs
+  of its findings, one `it` per finding named by its ID (`CORE-1`, `TIME-4`, …); keep the ID when changing one.
 - `docs/STATEMENT-IMPORTER.md` — the claude.ai Artifact in `tools/statement-importer/` that turns bank statements
   into this app's CSV (prompts, memory, harness). Not part of the Next.js app; eslint ignores `tools/**`, and
   `tests/statement-importer-csv.test.ts` keeps its CSV writer in line with `src/lib/csv.ts`.
@@ -75,8 +78,9 @@ inherited `DATABASE_URL` is replaced; a `DEMO_DATABASE_URL` naming any other dat
 mutations are Server Actions. The only route handlers are `GET /api/health` and the three `GET /api/export/*`
 downloads — route handlers are not covered by the `(app)` layout, so they check the session themselves.
 `src/proxy.ts` (Next 16's middleware) does only two things: it explains a reverse proxy that drops `Host` (the
-Server Action origin check, `src/lib/origin-check.ts`) and answers an over-limit import upload with the app's
-message. It is not an auth layer.
+Server Action origin check, `src/lib/origin-check.ts`) and answers an over-limit post with the app's message (an
+import upload to `/data` over 65 MB; any other action or form post over 1 MB, since the raised body limit is global).
+It is not an auth layer.
 
 ```
 page.tsx (Server Component) ──────────────► src/server/*.ts ──► Drizzle ──► PostgreSQL
@@ -178,12 +182,14 @@ the Dockerfile's build stage and may import only what the standalone output ship
   `NAV_ITEMS` (`src/components/shell/nav.tsx`); below `sm` the menu is a sideways-scrolling row of pills, so it
   never runs out of room. The floating Add button (`AddButton`) and the **N** shortcut open `/transactions/new`; a
   page that needs another target renders its own `<AddButton href=…>` and the shell's default steps aside.
-- **Dialog routes** (`/transactions/new`, `/wallets/new`, `/wallets/[id]/edit`) exist twice: the full page and
-  an intercepted copy in `src/app/(app)/@modal/(.)…` rendering the same body component (`new-entry.tsx`,
-  `new-wallet.tsx`, `edit-wallet.tsx` next to each page) inside `Dialog`. Change the body, not one of the copies.
+- **The dialog route** `/transactions/new` exists twice: the full page and an intercepted copy in
+  `src/app/(app)/@modal/(.)transactions/new` rendering the same body component (`new-entry.tsx` next to the page)
+  inside `Dialog`. Change the body, not one of the copies. Do not intercept another route that the Add dialog (N)
+  can open over: a refresh behind the dialog then brings that page back as its own dialog and the Add dialog loses
+  what was typed (why the wallet forms are plain pages; SPEC "Dialogs").
   Every other `(app)` page needs a null `page.tsx` at the same path under `@modal/` (a parallel slot keeps stale
-  content on soft navigation; a catch-all breaks the `(auth)` pages); `tests/shell.test.tsx` enforces it. A form
-  shown in a dialog posts a hidden `mode=dialog`; the create actions then return `{ ok: true }` (after
+  content on soft navigation; a catch-all breaks the `(auth)` pages); `tests/shell.test.tsx` enforces it. The entry
+  form in the dialog posts a hidden `mode=dialog`; the entry create actions then return `{ ok: true }` (after
   `revalidatePath("/", "layout")`) instead of redirecting, and the form closes itself with `router.back()` +
   `router.refresh()`. Without that field the same actions redirect, which is what the full pages rely on.
 - **`returnTo` query parameters** must go through `safeReturnTo` (`src/lib/return-to.ts`), the open-redirect guard.
@@ -195,6 +201,7 @@ the Dockerfile's build stage and may import only what the standalone output ship
   (what `dev:demo` / `demo:reset` do) or a throwaway database, with `DATABASE_URL=<url>` inline on the
   same command every time (`DATABASE_URL=postgres://expenses:expenses@localhost:5433/expenses_demo npm run db:reset
   -- --demo --yes`), never via `export` or earlier in a `&&` chain: a failed step before it silently leaves the
-  default database as the target. `db:reset --yes` refuses the default database (`DEFAULT_DEV_DATABASE_URL` or an
-  unset `DATABASE_URL`) for this reason. There is no file to copy before a reset: take a `pg_dump` or the JSON
+  default database as the target. `db:reset --yes` refuses the default database (database `expenses` on port 5433 on any host,
+  however spelled; a URL it cannot read; or an unset `DATABASE_URL`; `mayBeDefaultDevDatabase` in `scripts/reset-password.mjs`) for
+  this reason. There is no file to copy before a reset: take a `pg_dump` or the JSON
   export first.

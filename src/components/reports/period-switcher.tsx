@@ -7,7 +7,7 @@ import { MonthGrid } from "@/components/ui/month-grid";
 import { ChevronIcon } from "@/components/ui/picker-icons";
 import { Popover } from "@/components/ui/popover";
 import { cn } from "@/lib/cn";
-import { formatMonth, shiftMonth } from "@/lib/dates";
+import { FIRST_PERIOD_MONTH, FIRST_PERIOD_YEAR, formatMonth, shiftMonth } from "@/lib/dates";
 import type { OverviewView } from "@/lib/overview";
 import { reportsHref, reportsMonthHref, type ReportPeriod } from "@/lib/reports";
 
@@ -15,7 +15,8 @@ const arrow =
   "inline-flex size-11 items-center justify-center rounded-[11px] text-muted-foreground transition-colors " +
   "hover:bg-surface-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring";
 
-const quickLink = "py-1 text-xs font-medium text-accent hover:underline";
+// Link text on the page background takes the link colour (`--accent-hover`): the accent is 4.19:1 on Sand.
+const quickLink = "py-1 text-xs font-medium text-accent-hover hover:underline";
 
 export type PeriodSwitcherProps = {
   period: ReportPeriod;
@@ -27,7 +28,7 @@ export type PeriodSwitcherProps = {
 };
 
 /**
- * The /reports period control: "‹ 2026 ›" in the year view (the arrows step years, 1900 to the current year) or
+ * The /reports period control: "‹ 2026 ›" in the year view (the arrows step years, `FIRST_PERIOD_YEAR` to the current year) or
  * "‹ November 2026 ›" in the month view (the arrows step months, not past the current one). The arrows are plain
  * links (44px). The label is a dropdown: a `MonthGrid` (up to the current month) with a "Whole year" button for the
  * year it shows. Quick links beside it are the no-JavaScript way between the views: year view → "This month" (and
@@ -49,7 +50,7 @@ export function PeriodSwitcher({ period, maxMonth, currency, view }: PeriodSwitc
   if (period.kind === "year") {
     const p = String(Number(period.year) - 1);
     const n = String(Number(period.year) + 1);
-    prev = Number(p) >= 1900 ? { href: yearHref(p), label: `Previous year, ${p}` } : null;
+    prev = p >= FIRST_PERIOD_YEAR ? { href: yearHref(p), label: `Previous year, ${p}` } : null;
     next = n <= maxYear ? { href: yearHref(n), label: `Next year, ${n}` } : null;
     label = period.year;
     quick.push({ href: monthHref(maxMonth), label: "This month" });
@@ -57,7 +58,7 @@ export function PeriodSwitcher({ period, maxMonth, currency, view }: PeriodSwitc
   } else {
     const p = shiftMonth(period.month, -1);
     const n = shiftMonth(period.month, 1);
-    prev = p >= "1900-01" ? { href: monthHref(p), label: `Previous month, ${formatMonth(p)}` } : null;
+    prev = p >= FIRST_PERIOD_MONTH ? { href: monthHref(p), label: `Previous month, ${formatMonth(p)}` } : null;
     next = n <= maxMonth ? { href: monthHref(n), label: `Next month, ${formatMonth(n)}` } : null;
     label = formatMonth(period.month);
     const year = period.month.slice(0, 4);

@@ -7,10 +7,10 @@
 # with the stack running. What it does, stopping at the first problem:
 #
 #   1. checks the running `db`, its current major and its data volume; refuses a downgrade, a bind mount, an
-#      existing target volume or a hand-written override file;
-#   2. stops the app (and the scheduled backup, if it runs), takes a fresh dump
-#      (backups/before-postgres-<new>-<time>.dump), checks it with `pg_restore --list` and counts the rows of every
-#      table;
+#      existing target volume, a hand-written override file or a Compose file without the `backup` service;
+#   2. stops the app (and the scheduled backup, if it runs), takes a fresh dump into the backup folder
+#      (BACKUP_DIR, default ./backups: before-postgres-<new>-<time>.dump, written through a `backup` container so no
+#      sudo is needed), checks it with `pg_restore --list` and counts the rows of every table;
 #   3. writes the Compose override file (compose.override.yaml / docker-compose.override.yml), which Compose loads
 #      on its own: `db` and the backup services on postgres:<new>-alpine, `db` on a NEW volume `pg-data-<new>`;
 #   4. starts the new `db` on the empty volume, restores the dump, compares the row counts, starts the app (and
@@ -51,6 +51,11 @@ fi
 
 dc() { docker compose "$@"; }
 psql_db() { dc exec -T db psql -X -v ON_ERROR_STOP=1 -U expenses -d expenses -Atc "$1"; }
+# A shell command in a one-off container of the `backup` service, which mounts the backup folder (BACKUP_DIR,
+# default ./backups) at /backups and runs as root, like the backups themselves. --no-deps: `db` is handled here.
+backup_run() { dc run --rm --no-deps -T backup "$1"; }
+grep -qE '^  backup:' "$compose_file" ||
+  die "$compose_file has no backup service (an older copy?); download the current one (docs/SELF-HOSTING.md) and rerun."
 
 db_id=$(dc ps -q db)
 [ -n "$db_id" ] && [ "$(docker inspect -f '{{.State.Running}}' "$db_id")" = "true" ] ||
@@ -139,13 +144,17 @@ if [ -n "$scheduled_ids" ]; then
   [ -z "$(scheduled_running)" ] || { echo "the scheduled backup is still running" >&2; false; }
 fi
 
-mkdir -p backups
-dump="backups/before-postgres-$target-$(date -u +%Y%m%d-%H%M%S).dump"
-say "Dumping the database to $dump"
-(umask 077; dc exec -T db pg_dump -U expenses -Fc expenses > "$dump.partial")
-mv "$dump.partial" "$dump"
-[ -s "$dump" ] || { echo "the dump is empty" >&2; false; }
-dc exec -T db pg_restore --list < "$dump" > /dev/null
+dump_name="before-postgres-$target-$(date -u +%Y%m%d-%H%M%S).dump"
+dump="backups/$dump_name"
+say "Dumping the database to $dump (in the backup folder, BACKUP_DIR)"
+# Written, checked and renamed by the `backup` service's container, not by this shell: the folder is the one the
+# backups use, made by Docker and owned by root on Linux, so an operator without sudo can still write to it, and the
+# file ends up owned like the scheduled backups. The dump itself still comes from `db` over `exec` (local socket).
+dc exec -T db pg_dump -U expenses -Fc expenses |
+  backup_run "umask 077; cat > '/backups/$dump_name.partial'"
+backup_run "test -s '/backups/$dump_name.partial' || { echo 'the dump is empty' >&2; exit 1; }
+  pg_restore --list '/backups/$dump_name.partial' > /dev/null
+  mv '/backups/$dump_name.partial' '/backups/$dump_name'" < /dev/null
 before=$(psql_db "$counts_sql")
 say "Dump checked; rows: $before"
 
@@ -177,7 +186,8 @@ EOF
 say "Starting PostgreSQL $target on the new volume"
 dc up -d --wait db
 say "Restoring $dump"
-dc exec -T db pg_restore -U expenses -d expenses --exit-on-error < "$dump"
+backup_run "cat '/backups/$dump_name'" < /dev/null |
+  dc exec -T db pg_restore -U expenses -d expenses --exit-on-error
 after=$(psql_db "$counts_sql")
 if [ "$before" != "$after" ]; then
   echo "row counts differ after the restore:" >&2
@@ -201,7 +211,7 @@ fi
 cat <<EOF
 
 Done: PostgreSQL $target on volume $new_volume, the app is starting (docker compose ps shows it healthy).
-Kept: the dump $dump and the old volume $old_volume.
+Kept: the dump $dump_name in the backup folder (BACKUP_DIR, default ./backups) and the old volume $old_volume.
 Back to $current (loses what was written since): docker compose down && rm $override && docker compose up -d
 Once you are satisfied, free the space of the old volume:  docker volume rm $old_volume
 ${pin_note}

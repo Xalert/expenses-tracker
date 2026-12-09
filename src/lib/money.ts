@@ -1,5 +1,15 @@
 const decimalsCache = new Map<string, number>();
 
+/**
+ * The largest amount the app stores, in minor units (an entry's amount, a transfer's received amount, a budget, and
+ * the absolute value of an initial balance): 10^13, e.g. €100,000,000,000.00 or ¥10,000,000,000,000. Far below
+ * `Number.MAX_SAFE_INTEGER`, so formatting stays exact and sums of many amounts keep their precision. Every path
+ * that writes an amount enforces it: `parseAmount`, the services (`assertPositiveAmount`, the initial balance check)
+ * and the import formats; a repeating entry saved above it before the cap existed is paused instead of run
+ * (`src/server/recurring.ts`).
+ */
+export const MAX_AMOUNT_MINOR = 10 ** 13;
+
 /** Number of minor-unit digits for an ISO-4217 currency (JPY 0, EUR 2, KWD 3). */
 export function currencyDecimals(code: string): number {
   const key = code.toUpperCase();
@@ -18,7 +28,8 @@ export function currencyDecimals(code: string): number {
  * Accepts `12`, `12.5`, `12,50`, `1 234.56`, `1,234.56`, `1.234,56`. When both `.` and `,` appear the
  * last one is the decimal separator; a lone `,` is always a decimal separator. Spaces (incl. NBSP)
  * and `'` are thousands separators. Returns `null` for junk, empty input, negatives (unless
- * `allowNegative`), or more decimals than the currency allows.
+ * `allowNegative`), more decimals than the currency allows, or a magnitude above `MAX_AMOUNT_MINOR`
+ * (`amountTooLargeMessage` tells that case apart for the error message).
  */
 export function parseAmount(
   input: string,
@@ -31,9 +42,22 @@ export function parseAmount(
   if (d.frac.length > decimals) return null;
 
   const minor = Number(d.whole + d.frac.padEnd(decimals, "0"));
-  if (!Number.isSafeInteger(minor)) return null;
+  if (!Number.isSafeInteger(minor) || minor > MAX_AMOUNT_MINOR) return null;
   if (minor === 0) return 0;
   return d.negative ? -minor : minor;
+}
+
+/**
+ * When `parseAmount` refused `input` only because its magnitude is above `MAX_AMOUNT_MINOR`: "The largest amount is
+ * €100,000,000,000.00." Null otherwise (callers then show their usual precision message).
+ */
+export function amountTooLargeMessage(input: string, currency: string): string | null {
+  const d = splitDecimalInput(input);
+  if (!d) return null;
+  const decimals = currencyDecimals(currency);
+  if (d.frac.length > decimals) return null;
+  if (Number(d.whole + d.frac.padEnd(decimals, "0")) <= MAX_AMOUNT_MINOR) return null;
+  return `The largest amount is ${formatMoney(MAX_AMOUNT_MINOR, currency)}.`;
 }
 
 /**
@@ -75,7 +99,7 @@ export function splitDecimalInput(input: string): { negative: boolean; whole: st
  * Parse a plain signed decimal (`-24.5806912`, `+5`, `30`: dot as separator, no grouping) into integer minor units,
  * rounding extra decimals **half away from zero** with string/BigInt arithmetic (never floats):
  * `2.675` → 268, `-0.005` → 1 (negative), `-1500.4` JPY → 1500. Returns the magnitude plus the sign, and whether
- * a non-zero digit was dropped; `null` for anything else or a magnitude beyond `Number.MAX_SAFE_INTEGER`.
+ * a non-zero digit was dropped; `null` for anything else or a magnitude above `MAX_AMOUNT_MINOR`.
  * For importing other apps' exports; user input goes through `parseAmount`, which rejects extra decimals.
  */
 export function parseDecimalRounded(
@@ -91,7 +115,7 @@ export function parseDecimalRounded(
   const dropped = frac.slice(decimals);
   let digits = BigInt(whole + kept);
   if (dropped !== "" && dropped[0] >= "5") digits += BigInt(1);
-  if (digits > BigInt(Number.MAX_SAFE_INTEGER)) return null;
+  if (digits > BigInt(MAX_AMOUNT_MINOR)) return null;
   return { minor: Number(digits), negative: sign === "-", rounded: /[1-9]/.test(dropped) };
 }
 
@@ -109,7 +133,7 @@ export function formatMoney(
     minimumFractionDigits: decimals,
     maximumFractionDigits: decimals,
     signDisplay: opts.signed ? "exceptZero" : "auto",
-  }).format(minor / 10 ** decimals);
+  }).format(minor / 10 ** decimals + 0); // + 0 turns -0 into 0 ("€0.00", not "-€0.00")
 }
 
 /** Minor units → plain input value (no grouping, `.` decimal), e.g. 123450 EUR → "1234.50", -5 JPY → "-5". */

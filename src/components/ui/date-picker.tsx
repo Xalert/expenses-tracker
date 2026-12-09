@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { WEEKDAY_LABELS, WEEKDAY_NAMES, calendarWeeks, clampTo, dateInMonth, dateLabel, monthOf, moveDate } from "@/lib/calendar";
 import { cn } from "@/lib/cn";
 import { formatDate, formatMonth, isValidDate, shiftMonth } from "@/lib/dates";
@@ -45,13 +45,34 @@ export type DatePickerProps = {
   "aria-label"?: string;
   /** Replaces the trigger's field styling (e.g. a pill next to other date pills). */
   triggerClassName?: string;
+  /**
+   * The accessible name of the native date input that stands in without JavaScript, when no `<label for={id}>`
+   * names the control ("Date"; the trigger's `aria-label` describes a button, not the field).
+   */
+  fieldLabel?: string;
 };
+
+const noopSubscribe = () => () => {};
+/** False during SSR and hydration, true afterwards. */
+function useHydrated(): boolean {
+  return useSyncExternalStore(
+    noopSubscribe,
+    () => true,
+    () => false,
+  );
+}
 
 /**
  * A themed date picker: a button showing the date ("5 Nov 2026") that opens a calendar popover, plus a hidden
  * input posting `YYYY-MM-DD` under `name`, so forms submit exactly what an `<input type="date">` would.
  * Uncontrolled (starts from `defaultValue`) unless `value` is given; `display` / `triggerClassName` restyle the
  * trigger (the Add form's date pills).
+ *
+ * Without JavaScript the trigger opens nothing, so until hydration the field is a native `<input type="date">` under
+ * the same `id` and `name` (with `max`, `required` and the error wiring), and no hidden input: exactly one field
+ * posts `name` before and after hydration. The native input is hidden while scripts run and the trigger is hidden
+ * without them (`noscript:`, the CSS `scripting: none` media feature), so a normal load shows the trigger only and
+ * nothing moves when hydration swaps the native input for the hidden one. The trigger takes the `id` once hydrated.
  */
 export function DatePicker({
   id,
@@ -70,7 +91,9 @@ export function DatePicker({
   display,
   "aria-label": ariaLabel,
   triggerClassName,
+  fieldLabel,
 }: DatePickerProps) {
+  const hydrated = useHydrated();
   const [ownValue, setOwnValue] = useState(() => (isValidDate(defaultValue) ? defaultValue : ""));
   const controlled = controlledValue !== undefined;
   const value = controlled ? (isValidDate(controlledValue) ? controlledValue : "") : ownValue;
@@ -89,8 +112,8 @@ export function DatePicker({
       <button
         ref={trigger}
         type="button"
-        id={id}
-        className={triggerClassName ?? cn(controlClasses, "flex h-11 items-center gap-2 text-left")}
+        id={hydrated ? id : undefined}
+        className={cn(triggerClassName ?? cn(controlClasses, "flex h-11 items-center gap-2 text-left"), "noscript:hidden!")}
         // A select-only combobox: the label names it, its text is the value, and (unlike a plain button) the role
         // supports aria-invalid / aria-required, so <Field> errors still attach the way they do for <Input>.
         role="combobox"
@@ -118,7 +141,7 @@ export function DatePicker({
         <button
           type="button"
           aria-label="Clear date"
-          className="absolute inset-y-0 right-8 my-auto inline-flex size-6 items-center justify-center rounded-md text-muted-foreground hover:bg-surface-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+          className="absolute inset-y-0 right-8 my-auto inline-flex size-6 items-center justify-center rounded-md text-muted-foreground hover:bg-surface-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring noscript:hidden!"
           onClick={() => {
             setValue("");
             setOpen(false);
@@ -128,7 +151,22 @@ export function DatePicker({
           <XIcon className="size-4" />
         </button>
       )}
-      {(value || !allowEmpty) && <input type="hidden" name={name} value={value} />}
+      {hydrated ? (
+        (value || !allowEmpty) && <input type="hidden" name={name} value={value} />
+      ) : (
+        <input
+          type="date"
+          id={id}
+          name={name}
+          defaultValue={value}
+          max={max}
+          required={required}
+          aria-label={fieldLabel}
+          aria-invalid={error ? true : undefined}
+          aria-describedby={error ? `${id}-error` : undefined}
+          className={cn(controlClasses, "h-11 tabular-nums hidden! noscript:block!")}
+        />
+      )}
       <Popover
         open={open}
         onClose={() => setOpen(false)}
@@ -234,6 +272,7 @@ export function CalendarPanel({
           value={value ? monthOf(value) : null}
           thisMonth={monthOf(today)}
           focusMonth={viewMonth}
+          minMonth={MIN_MONTH}
           maxMonth={maxMonth}
           autoFocus
           onSelect={(month) => {

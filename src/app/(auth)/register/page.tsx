@@ -18,7 +18,7 @@ export default async function RegisterPage() {
             This server isn’t accepting new accounts. Ask its administrator for access.
           </p>
           <p className="text-sm">
-            <Link href="/login" className="font-medium text-accent hover:underline">
+            <Link href="/login" className="font-medium text-accent-hover hover:underline">
               Back to sign in
             </Link>
           </p>
@@ -36,7 +36,7 @@ export default async function RegisterPage() {
         <RegisterForm />
         <p className="text-center text-sm text-muted-foreground">
           Already have an account?{" "}
-          <Link href="/login" className="font-medium text-accent hover:underline">
+          <Link href="/login" className="font-medium text-accent-hover hover:underline">
             Sign in
           </Link>
         </p>

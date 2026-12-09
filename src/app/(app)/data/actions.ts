@@ -3,7 +3,14 @@
 import { revalidatePath } from "next/cache";
 import { requireUser } from "@/lib/auth";
 import { getGroupScope } from "@/lib/group-scope";
-import { IMPORT_MAX_BYTES, IMPORT_MAX_FILES } from "@/lib/constants";
+import { looksLikeBackup } from "@/lib/backup-format";
+import {
+  IMPORT_MAX_BACKUP_BYTES,
+  IMPORT_MAX_BYTES,
+  IMPORT_MAX_FILES,
+  backupTooLargeMessage,
+  importTooLargeMessage,
+} from "@/lib/constants";
 import {
   previewImport,
   runImport,
@@ -12,7 +19,7 @@ import {
   type ImportPreview,
   type ImportResult,
 } from "@/server/import";
-import { expandUploads } from "@/server/import-upload";
+import { expandUploads, isZip } from "@/server/import-upload";
 
 /**
  * What the /data import panel shows. `error` is a request-level failure (no file, too large, too many); problems
@@ -25,8 +32,6 @@ export type ImportActionState = {
   result?: ImportResult;
 };
 
-const MB = IMPORT_MAX_BYTES / 1024 / 1024;
-
 async function readUpload(
   formData: FormData,
 ): Promise<{ ok: true; files: ImportFileInput[]; opts: ImportOptions } | { ok: false; error: string }> {
@@ -37,16 +42,16 @@ async function readUpload(
   }
   const total = uploads.reduce((n, f) => n + f.size, 0);
   if (total > IMPORT_MAX_BYTES) {
-    return {
-      ok: false,
-      error:
-        uploads.length === 1
-          ? `The file is larger than ${MB} MB. Split it into smaller files and import them one by one.`
-          : `The selected files are larger than ${MB} MB in total. Import them in smaller groups.`,
-    };
+    // Only one backup (or one zip, which may hold one: its unpacked size is checked in expandUploads) may be larger;
+    // the first bytes say which, so a large CSV is refused here without being read.
+    const head = uploads.length === 1 ? new Uint8Array(await uploads[0].slice(0, 256).arrayBuffer()) : null;
+    const backup = head !== null && looksLikeBackup(new TextDecoder("utf-8").decode(head));
+    if (head === null || !(backup || isZip(head)) || total > IMPORT_MAX_BACKUP_BYTES) {
+      return { ok: false, error: backup ? backupTooLargeMessage(total) : importTooLargeMessage(uploads.length) };
+    }
   }
   if (uploads.length === 1 && uploads[0].size === 0) return { ok: false, error: "The file is empty." };
-  // Zips (Spendee's per-wallet CSVs packed together) are unpacked here; the unpacked size has the same limit.
+  // Zips (Spendee's per-wallet CSVs packed together) are unpacked here; the unpacked size has the same limits.
   const expanded = expandUploads(
     await Promise.all(uploads.map(async (f) => ({ name: f.name, bytes: new Uint8Array(await f.arrayBuffer()) }))),
   );

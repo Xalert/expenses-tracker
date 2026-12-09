@@ -48,6 +48,19 @@ describe("RateLimiter", () => {
     expect(l.size).toBe(1);
   });
 
+  it("undoFailure takes back one counted failure (AUTH-2: attempts are counted before the check)", () => {
+    const { l } = limiter(2);
+    l.recordFailure("k");
+    l.recordFailure("k");
+    expect(l.retryAfterMs("k")).toBeGreaterThan(0);
+    l.undoFailure("k");
+    expect(l.retryAfterMs("k")).toBe(0);
+    l.undoFailure("k"); // back to none: the key is forgotten
+    expect(l.size).toBe(0);
+    l.undoFailure("k"); // no failures: nothing happens
+    expect(l.size).toBe(0);
+  });
+
   it("bounds its memory: expired keys are pruned first, then the oldest", () => {
     const { l, clock } = limiter(5, 3);
     l.recordFailure("old");

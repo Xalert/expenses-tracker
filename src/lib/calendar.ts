@@ -109,7 +109,7 @@ export function moveMonth(month: string, key: string): string | null {
     PageUp: -12,
     PageDown: 12,
   };
-  if (!(key in delta)) return null;
+  if (!Object.hasOwn(delta, key)) return null;
   const next = shiftMonth(month, delta[key]);
   return isValidMonth(next) ? next : null;
 }

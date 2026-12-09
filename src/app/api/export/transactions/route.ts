@@ -2,6 +2,7 @@ import type { NextRequest } from "next/server";
 import { amountRangeErrors, parseListParams } from "@/components/transactions/list-params";
 import { getCurrentUser } from "@/lib/auth";
 import { todayInZone } from "@/lib/dates";
+import { parseIdText } from "@/lib/ids";
 import { buildTransactionsCsv } from "@/server/export";
 import { attachmentHeaders, unauthorized } from "../_shared";
 
@@ -25,10 +26,9 @@ export async function GET(request: NextRequest) {
   if (problem) {
     return Response.json({ error: problem }, { status: 400, headers: { "Cache-Control": "no-store" } });
   }
-  const group = Number(sp.get("group"));
   const csv = await buildTransactionsCsv(user.id, {
     walletId: params.wallet,
-    groupId: Number.isSafeInteger(group) && group > 0 ? group : undefined,
+    groupId: parseIdText(sp.get("group")) ?? undefined,
     kind: params.kind,
     categoryIds: params.categories,
     tagIds: params.tags,
