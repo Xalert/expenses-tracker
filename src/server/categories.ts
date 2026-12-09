@@ -118,7 +118,8 @@ export async function listCategoriesWithUsage(
       recurringCount: sql<number>`(select count(*) from ${recurringTransactions} where ${recurringTransactions.categoryId} = ${categories.id})`.mapWith(
         Number,
       ),
-      scopeCount: sql<number>`count(case when ${inGroup} then 1 end)`.mapWith(Number),
+      // Counts transaction ids, not rows: a category without entries still has the left join's one empty row.
+      scopeCount: sql<number>`count(case when ${inGroup} then ${transactions.id} end)`.mapWith(Number),
       monthCount: sql<number>`coalesce(sum(case when ${inMonth} and ${inGroup} then 1 else 0 end), 0)`.mapWith(Number),
       monthAmountMinor: sql<number>`coalesce(sum(case when ${inMonth} and ${inGroup} and ${inCurrency} then ${transactions.amountMinor} else 0 end), 0)`.mapWith(
         Number,
