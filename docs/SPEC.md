@@ -1076,7 +1076,10 @@ at a time it has a currency switch (`?currency=XXX`, see `pickDefaultCurrency`).
   each calendar day asked about in `exchange_rate_days`. The database is looked up first and only the days it has
   no current answer for are fetched (one request for the span from the first to the last such day). A day's answer
   is final once it was fetched after that day ended (UTC); a day fetched on or before itself (today) is fetched
-  again after 6 h. A response with no days is accepted for a weekend-only range, else it is a failure.
+  again after 6 h. A response with no days is accepted for a weekend-only range, else it is a failure. Days before
+  the provider's first day (`PROVIDER_FIRST_DATE`, 1999-01-04, the start of the ECB series; Frankfurter answers 404
+  for a range entirely before it) are never asked for: the fetch range is clamped to start there, a range entirely
+  before it fetches nothing and is neither a failure nor `incomplete` (those days simply have no provider rate).
 - **Outage**: the request fails → the most recent stored day on or before each date is used (the stored days of
   the range plus the latest stored day before it), the result carries `incomplete: true`, the notes say "rates
   from <date>", and the next try waits 10 min (in memory, per process). A date before every stored day then has no
