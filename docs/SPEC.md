@@ -793,7 +793,14 @@ All primitives are exported from `@/components/ui`. They take normal HTML props 
   Uncontrolled: it reads `defaultValue` once, so a form that must reset it remounts (`key`). Added in step 6:
   `value?` + `onChange?(value)` make it controlled (the Add form's Today / Yesterday pills set the same value);
   `display?: ReactNode` replaces the trigger's text, `'aria-label'?` names the trigger when no `<label for>` does, and
-  `triggerClassName?` replaces its field styling (the Add form draws it as a pill). The popover
+  `triggerClassName?` replaces its field styling (the Add form draws it as a pill). **Without JavaScript** the trigger
+  opens nothing, so until hydration (`useSyncExternalStore`) the field is a native `<input type="date" id={id}
+  name={name}>` instead of the hidden input (value, `max`, `required`, `aria-invalid` / `aria-describedby` as above;
+  `fieldLabel?` names it when no `<label for>` does, e.g. "Date"), and the trigger has no `id` until then: exactly one
+  field posts `name` before and after hydration, and a `<label for>` names whichever control is there. The native
+  input is `hidden!` and `noscript:block!`, the trigger and the clear button `noscript:hidden!` (Tailwind's
+  `noscript:` = the CSS `scripting: none` media feature), so a normal load shows only the trigger and hydration moves
+  nothing; a browser without that media feature keeps the old behaviour (the default date is still posted). The popover
   (`role="dialog"`, "Choose a date"): ‹ › month buttons, a "November 2026" button that switches to a `MonthGrid`
   (picking a month returns to the days; Escape there steps back instead of closing), a Monday-first 6-week grid
   (`role="grid"`, day buttons `role="gridcell"` with `aria-selected`, `aria-current="date"` for today and the full
@@ -855,7 +862,9 @@ All primitives are exported from `@/components/ui`. They take normal HTML props 
   - `PillPicker` `{ name; options: { value; label }[]; defaultValue?; error?; id?; 'aria-label'?;
     'aria-labelledby'?; required?; className? }` — radio group drawn as wrapping pills (category and wallet in the
     Add form, currency in the wallet form); a pill is at most as wide as its container and wraps a long unbroken name
-    (`max-w-full wrap-anywhere`). Uncontrolled (remount with `key` to reset). A `<label for>` cannot name
+    (`max-w-full wrap-anywhere`); its radius is half the one-line height (`rounded-[22px] sm:rounded-[20px]` for 44 / 40px)
+    with `py-2`, so a one-line pill is the usual full pill and a wrapped one a rounded box whose lines clear its
+    corners. Uncontrolled (remount with `key` to reset). A `<label for>` cannot name
     a group: label it with `aria-labelledby` pointing at a visible heading. With `id` and `error` it renders the
     error as `<id>-error` (same convention as `Field`) and sets `aria-invalid` / `aria-describedby` on the group.
     Step 6 added `onChange?(value)` (it stays uncontrolled; the Add form mirrors the wallet choice to show its
@@ -1521,10 +1530,19 @@ at a time it has a currency switch (`?currency=XXX`, see `pickDefaultCurrency`).
     (Enter in a field still submits) and shows the pending state from `useActionState`. **Page variant** (full page,
     edit pages): a `Card`, Cancel links to `returnTo`, the actions redirect as before; the edit pages keep Delete
     in their header. After any failed action the form remounts with the echoed values and focus moves to the first
-    `aria-invalid` control (the checked or first radio of a pill group), so it never drops to `<body>` inside the
+    `aria-invalid` control; the choices kept in React state (kind, wallet, category, the transfer's From / To, date,
+    Repeat) start from the result's echoed values when the first render already carries one — the server render after
+    a refused save without JavaScript — and from `initial` otherwise (the checked or first radio of a pill group), so it never drops to `<body>` inside the
     dialog.
     **Layout:** type switch = `Segmented` `name="kind"` (the transaction edit page offers Expense / Income, the
-    transfer edit page no switch). The amount is a 72px-tall box with a 44px (48px from `sm`) extrabold
+    transfer edit page no switch). Without JavaScript a radio cannot swap the fields, so on the full pages (`kindHrefs`, built by
+    `kindSwitchHrefs` in `transactions/form-options.ts`) the `Segmented` is hidden (`noscript:hidden!`; its checked
+    radio still posts `kind`) and a `<nav aria-label="Type">` of links drawn like it shows instead
+    (`hidden noscript:grid`, the current kind `aria-current="page"`): `/transactions/new?kind=…`, or
+    `/transactions/<id>/edit?kind=…` (the edit page takes `?kind=expense|income` as the starting kind and then drops the
+    stored category, which belongs to the other kind). The links keep the page's other parameters, `returnTo` only
+    through `safeReturnTo` (left out when it is the default), and drop `from` (Duplicate), which would win over the
+    kind; what was typed is not carried. The amount is a 72px-tall box with a 44px (48px from `sm`) extrabold
     `tabular-nums` input and the currency text beside it (`<id>-currency`, in the input's `aria-describedby`):
     "EUR · from Cash" for expense / income, the bare code for Sent / Received. Category: muted heading (the group's
     `aria-labelledby`), `PillPicker name="categoryId"` keyed on the kind (a category with a colour shows it as a
@@ -1538,9 +1556,10 @@ at a time it has a currency switch (`?currency=XXX`, see `pickDefaultCurrency`).
     every category and `InlineEditPanel` keeps only its own entry's archived one). Transfer: From → To selects (the arrow
     from `sm` up), Sent and Received side by side from `sm`, stacked below it, the no-rate line under them. Date:
     "Today" and "Yesterday" are `aria-pressed` buttons in a `role="group"` labelled "Date", followed by the
-    `DatePicker` (controlled, owns `<input type="hidden" name="date">`) drawn as a third pill: "Other date" with a
+    `DatePicker` (controlled, owns the field posting `date`) drawn as a third pill: "Other date" with a
     calendar icon, or the date itself (selected style, neither pill pressed) when it is neither today nor
-    yesterday. Note: one `Input` (`name="note"`, placeholder "Note (optional)", `maxLength` 500, `sr-only`
+    yesterday. Without JavaScript the three pills are hidden (`noscript:hidden!`) and the picker's native date input
+    ("Date") takes their place, so an entry can be dated (or re-dated) without scripts. Note: one `Input` (`name="note"`, placeholder "Note (optional)", `maxLength` 500, `sr-only`
     label). Tab order: type → amount → category → + New category → Manage categories → wallet → Today → Yesterday
     → calendar → note → footer.
     **+ New category** (`NewCategoryInline`, `components/transactions/new-category-inline.tsx`; every variant): the

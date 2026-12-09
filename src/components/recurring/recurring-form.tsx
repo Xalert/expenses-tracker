@@ -72,9 +72,13 @@ export function RecurringForm({
   const v = state.values ?? {};
   const err = state.fieldErrors ?? {};
   const pick = (name: keyof RecurringFormDefaults) => v[name] ?? String(defaults[name]);
-  const [walletId, setWalletId] = useState(String(defaults.walletId));
-  const [frequency, setFrequency] = useState<Frequency>(defaults.frequency);
-  const [every, setEvery] = useState(String(defaults.interval));
+  // State for the currency line and the unit: it survives the remount after a refused save. A first render that already
+  // carries a result (a refused save without JavaScript) starts from what was sent, like the fields do.
+  const [walletId, setWalletId] = useState(() => pick("walletId"));
+  const [frequency, setFrequency] = useState<Frequency>(() =>
+    RECURRING_FREQUENCY_VALUES.includes(v.frequency as Frequency) ? (v.frequency as Frequency) : defaults.frequency,
+  );
+  const [every, setEvery] = useState(() => pick("interval").trim());
   const wallet = wallets.find((w) => String(w.id) === walletId);
   const formRef = useRef<HTMLFormElement>(null);
 
