@@ -73,7 +73,8 @@ function RuleRow({ rule }: { rule: RecurringView }) {
       <StatusLine rule={rule} />
       {rule.status === "paused" && rule.blockedBy && (
         <p className="rounded-xl bg-surface-muted px-3 py-2 text-sm text-foreground">
-          {rule.blockedBy} Nothing is added while it is; unarchive it, then resume.
+          {rule.blockedBy} Nothing is added while it is;{" "}
+          {rule.blockedFix === "edit" ? "edit the amount, then resume." : "unarchive it, then resume."}
         </p>
       )}
       <div className="flex flex-wrap items-center gap-2">
