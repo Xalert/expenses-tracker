@@ -862,7 +862,9 @@ All primitives are exported from `@/components/ui`. They take normal HTML props 
   - `PillPicker` `{ name; options: { value; label }[]; defaultValue?; error?; id?; 'aria-label'?;
     'aria-labelledby'?; required?; className? }` — radio group drawn as wrapping pills (category and wallet in the
     Add form, currency in the wallet form); a pill is at most as wide as its container and wraps a long unbroken name
-    (`max-w-full wrap-anywhere`). Uncontrolled (remount with `key` to reset). A `<label for>` cannot name
+    (`max-w-full wrap-anywhere`); its radius is half the one-line height (`rounded-[22px] sm:rounded-[20px]` for 44 / 40px)
+    with `py-2`, so a one-line pill is the usual full pill and a wrapped one a rounded box whose lines clear its
+    corners. Uncontrolled (remount with `key` to reset). A `<label for>` cannot name
     a group: label it with `aria-labelledby` pointing at a visible heading. With `id` and `error` it renders the
     error as `<id>-error` (same convention as `Field`) and sets `aria-invalid` / `aria-describedby` on the group.
     Step 6 added `onChange?(value)` (it stays uncontrolled; the Add form mirrors the wallet choice to show its
