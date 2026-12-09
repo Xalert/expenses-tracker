@@ -10,7 +10,8 @@
 # For a server that should only change when you change it, pin both images there and turn the daily backup on:
 #   EXPENSES_TRACKER_VERSION=1.2.3   POSTGRES_VERSION=17.12-alpine   COMPOSE_PROFILES=backup-scheduled
 # (docs/SELF-HOSTING.md: "Pinning every version", "Scheduled backups").
-# Same project name as a clone of the repository, so both use the volume `expenses-tracker_pg-data`.
+# The volume is always `expenses-tracker_pg-data`; a clone's docker-compose.yml uses the same one only from a folder
+# called `expenses-tracker` (it takes its project name from the folder).
 name: expenses-tracker
 
 services:
@@ -54,7 +55,7 @@ services:
       TRUST_PROXY: ${TRUST_PROXY:-false}
       # Set to "false" once your accounts exist to close sign-ups.
       ALLOW_REGISTRATION: ${ALLOW_REGISTRATION:-true}
-      # "false" stops the requests to api.frankfurter.dev for the converted "All in" view on Overview.
+      # "false" stops the requests to api.frankfurter.dev for the converted "All in" views and budget progress.
       EXCHANGE_RATES: ${EXCHANGE_RATES:-true}
 
   # Backups: pg_dump custom-format files named expenses-<UTC date-time>.dump, written to ./backups next to this file

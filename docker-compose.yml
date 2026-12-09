@@ -42,7 +42,7 @@ services:
       TRUST_PROXY: "false"
       # Set to "false" once your accounts exist to close sign-ups.
       ALLOW_REGISTRATION: "true"
-      # "false" stops the requests to api.frankfurter.dev for the converted "All in" view on Overview.
+      # "false" stops the requests to api.frankfurter.dev for the converted "All in" views and budget progress.
       EXCHANGE_RATES: "true"
       # Port the server listens on inside the container (keep the right side of `ports:` in sync).
       PORT: 3000
