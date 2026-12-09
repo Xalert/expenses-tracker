@@ -1773,7 +1773,8 @@ per-bank presets) is **out of scope** for the app; the separate Statement Import
   categories[], transactions[], transfers[] }`. Wallets carry name, currency, initial balance and archived flag;
   an optional `group` (the wallet group's name; absent in files written before wallet groups, and the version stays
   1) and an optional `archivedAt` (ISO timestamp of when an archived wallet was archived; restored on import, absent
-  in older files, which then archive as of the import); an optional top-level `groups[]` (name, colour, archived flag, in display order; absent in older files — see
+  in older files, which then archive as of the import; the instant, in UTC, must fall between `FIRST_DATE` and
+  `LAST_DATE` of `src/lib/dates.ts`, 1900-01-01 to 2999-12-31, else it is a problem on that field); an optional top-level `groups[]` (name, colour, archived flag, in display order; absent in older files — see
   "Wallet groups"); categories name + kind and an optional `archived` flag (written since 2026-11-18, always as `true` / `false`;
   absent in older files, which import as active; the version stays 1) and an optional `archivedAt` (as for wallets:
   written for an archived category, restored on import; absent → archived as of the import); transactions date, kind (`expense`|`income`), wallet ref, category ref, amount, note;
@@ -2413,6 +2414,10 @@ ordinary entry on each of its dates. Built 2026-11-25 (decisions in DECISIONS "R
   wallet's group is archived or its category is archived, the rule is **paused** (no entry). The reason is shown with
   it (`blockedBy`, worked out at read time, not stored). Resuming is refused while the reason holds; after
   unarchiving, the user resumes by hand. Archiving alone does nothing until an occurrence is due.
+- **Amount above the cap:** a rule whose amount is above `MAX_AMOUNT_MINOR` (only one saved before the cap existed;
+  every write path refuses it now) is treated the same way: when an occurrence falls due it is paused with the reason
+  "The amount is above the largest this app stores." (`blockedFix: "edit"`; the page adds "edit the amount, then
+  resume", the archive reasons "unarchive it, then resume"). Editing it needs a valid amount; then the user resumes.
 - **Categories:** a rule counts as **use** for the kind change (refused while any rule uses the category). Removing a
   category "moving its entries to" a replacement moves its rules too, in the same DB transaction; a category used
   only by rules needs a replacement as well. Messages say "used by 3 transactions and 1 repeating entry". With
@@ -2431,7 +2436,7 @@ Action and the export route handlers reach the user through it before reading an
 one render await the same cached promise, so the entries exist before either queries. When nothing is due it costs
 one query (`user_id = ? and paused_at is null and next_date <= today`). Each due rule is caught up in **its own DB
 transaction**: `SELECT … FOR UPDATE` on the rule row, re-check `paused_at` / `next_date` under the lock, check the
-wallet / group / category (category read `FOR SHARE`), insert the entries, set the new `next_date`, commit. Two
+wallet / group / category (category read `FOR SHARE`) and the amount, insert the entries, set the new `next_date`, commit. Two
 requests at once: the second waits on the row lock, then finds nothing left. A failure is logged and does not fail
 the request. Mutations that change when a rule runs (create, edit, resume) catch the rule up inside their own DB
 transaction with the caller's today (a Server Action's redirect renders in the same request, after the hook ran).
@@ -2440,7 +2445,7 @@ transaction with the caller's today (a Server Action's redirect renders in the s
 
 - `RecurringView = { id; kind; walletId; walletName; currency; categoryId; categoryName; amountMinor; note;
   frequency; interval; startDate; endDate; nextDate; pausedAt; status: "active" | "paused" | "ended"; blockedBy:
-  string | null; entryCount }` (`status`: ended when `nextDate` is NULL, else paused when `pausedAt` is set).
+  string | null; blockedFix: "unarchive" | "edit" | null; entryCount }` (`status`: ended when `nextDate` is NULL, else paused when `pausedAt` is set).
 - `listRecurring(userId): RecurringView[]` — active by next date, then paused, then ended; `getRecurring(userId, id,
   tx?): RecurringView | null`; `countRecurringForWallet(userId, walletId): number`.
 - `createRecurringEntry(userId, input: TransactionInput, repeat: { frequency; interval?; endDate? }, today): {
@@ -2482,7 +2487,7 @@ transaction with the caller's today (a Server Action's redirect renders in the s
   listing the rules (`id="rule-<id>"`): dot by kind, category (`<h2>`), signed amount, "schedule in words · wallet ·
   note" (`describeSchedule`: "Every month on the 31st", "Every 2 weeks on Monday", "Every year on 29 February"), a
   badge Active / Paused / Ended with "Next 1 Dec 2026 · until … · 3 entries so far", the blocking reason when paused
-  by an archive, and Pause or Resume (plain forms, hidden Resume while blocked), Edit, Delete (confirms; says the
+  by an archive or an over-cap amount, and Pause or Resume (plain forms, hidden Resume while blocked), Edit, Delete (confirms; says the
   entries stay). Empty state "No repeating entries yet" with "New repeating entry".
 - **/recurring/<id>/edit** (full page only; null page at `@modal/recurring/[id]/edit/page.tsx`): `RecurringForm`
   (`components/recurring/recurring-form.tsx`) — amount (`BigAmount`, the chosen wallet's currency), category pills

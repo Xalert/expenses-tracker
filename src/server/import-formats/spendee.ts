@@ -159,7 +159,9 @@ function parseSpendeeCsv(fileText: string, ctx: ImportContext): ParsedFile {
     }
 
     const rawType = get("type").trim();
-    const type: RowType | null = TYPES[rawType.toLowerCase()] ?? null;
+    // `Object.hasOwn`: a Type cell such as "constructor" must not find an inherited property of the object.
+    const typeKey = rawType.toLowerCase();
+    const type: RowType | null = Object.hasOwn(TYPES, typeKey) ? TYPES[typeKey] : null;
     if (!type) {
       problem(
         "Type",

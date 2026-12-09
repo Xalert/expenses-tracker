@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import type { DB } from "@/db";
+import { moveMonth } from "@/lib/calendar";
 import { previewImport, runImport } from "@/server/import";
 import { listWallets } from "@/server/wallets";
 import { makeUser, useFreshDb } from "../helpers";
@@ -28,7 +29,7 @@ function backup(extra: Record<string, unknown> = {}) {
 }
 
 describe("SWEEP2 hostile imports", () => {
-  it.each(["constructor", "__proto__"])(
+  it.each(["constructor", "__proto__", "toString", "hasOwnProperty", "valueOf"])(
     "SWEEP2-1: a Spendee row of type %j is a problem in the preview, not a crash or an entry",
     async (type) => {
       const u = await makeUser(db, "a@example.com");
@@ -51,6 +52,49 @@ describe("SWEEP2 hostile imports", () => {
     const r = await runImport(u.id, text);
     expect(r.imported).toBe(true);
     expect((await listWallets(u.id, { includeArchived: true })).map((w) => w.name)).toContain("Cash");
+  });
+
+  it("SWEEP2-1: the month grid's key lookup ignores inherited property names", () => {
+    expect(moveMonth("2026-05", "constructor")).toBeNull();
+    expect(moveMonth("2026-05", "toString")).toBeNull();
+    expect(moveMonth("2026-05", "ArrowRight")).toBe("2026-06");
+  });
+
+  const archivedWallet = (archivedAt: string) =>
+    backup({ wallets: [{ id: 1, name: "Cash", currency: "EUR", initialBalanceMinor: 0, archived: true, archivedAt }] });
+  const archivedCategory = (archivedAt: string) =>
+    backup({
+      categories: [
+        { id: 1, name: "Food", kind: "expense" },
+        { id: 2, name: "Old", kind: "expense", archived: true, archivedAt },
+      ],
+    });
+
+  it.each([
+    ["wallets[0].archivedAt", archivedWallet("0000-01-01T00:00:00.000Z")],
+    ["wallets[0].archivedAt", archivedWallet("0001-01-01T00:30:00+01:00")],
+    ["wallets[0].archivedAt", archivedWallet("1900-01-01T00:30:00+01:00")], // 1899-12-31 in UTC
+    ["wallets[0].archivedAt", archivedWallet("3000-01-01T00:00:00.000Z")],
+    ["wallets[0].archivedAt", archivedWallet("9999-12-31T23:59:59.999Z")],
+    ["categories[1].archivedAt", archivedCategory("0000-01-01T00:00:00.000Z")],
+    ["categories[1].archivedAt", archivedCategory("3000-01-01T00:00:00.000Z")],
+  ])("SWEEP2-2: an archivedAt outside the app's dates is a problem on %s in the preview", async (field, text) => {
+    const u = await makeUser(db, "a@example.com");
+    const p = await previewImport(u.id, text);
+    expect(p.ok).toBe(false);
+    expect(p.problems).toContainEqual({ path: field, message: "Expected a time between 1900-01-01 and 2999-12-31 (UTC)." });
+  });
+
+  it.each([
+    archivedWallet("1900-01-01T00:00:00.000Z"),
+    archivedWallet("2999-12-31T23:59:59.999Z"),
+    archivedCategory("1900-01-01T00:00:00.000Z"),
+    archivedCategory("2999-12-31T23:30:00-00:29"),
+  ])("SWEEP2-2: an archivedAt on the first or last supported day imports (%#)", async (text) => {
+    const u = await makeUser(db, "a@example.com");
+    const p = await previewImport(u.id, text);
+    expect(p.problems).toEqual([]);
+    expect((await runImport(u.id, text)).imported).toBe(true);
   });
 });
 
