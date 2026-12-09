@@ -1,5 +1,10 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { IMPORT_MAX_REQUEST_BYTES, IMPORT_TOO_LARGE_MESSAGE } from "@/lib/constants";
+import {
+  ACTION_MAX_REQUEST_BYTES,
+  IMPORT_MAX_REQUEST_BYTES,
+  IMPORT_TOO_LARGE_MESSAGE,
+  REQUEST_TOO_LARGE_MESSAGE,
+} from "@/lib/constants";
 import { HOST_MISMATCH_MESSAGE, hostMismatch, hostMismatchLogLine } from "@/lib/origin-check";
 
 /**
@@ -14,7 +19,10 @@ import { HOST_MISMATCH_MESSAGE, hostMismatch, hostMismatchLogLine } from "@/lib/
  * Second, an import upload (a Server Action POST to /data) larger than the Server Action body limit: Next.js would refuse
  * it with an error the browser only sees as "An unexpected response was received from the server"; answering it
  * here with a 413 and a `text/plain` body makes the client throw an Error carrying IMPORT_TOO_LARGE_MESSAGE, which
- * the import panel shows. Requests without a Content-Length fall through to Next.js's own limit.
+ * the import panel shows. The body limits in next.config.ts are raised for that upload and apply to every action, so
+ * any other Server Action or form post (the sign-in and register forms included) larger than ACTION_MAX_REQUEST_BYTES
+ * (1 MB) is answered the same way with REQUEST_TOO_LARGE_MESSAGE. Requests without a Content-Length fall through to
+ * Next.js's own limit (a reverse proxy may re-chunk a body).
  *
  * Nothing else is touched: other methods and requests that pass the check go on unchanged (Next.js still runs its
  * own check). Not an auth layer — every action still calls requireUser().
@@ -27,7 +35,7 @@ export function proxy(request: NextRequest) {
   if (!isFetchAction && !isFormPost) return NextResponse.next();
 
   const mismatch = hostMismatch(request.headers);
-  if (!mismatch) return tooLargeImport(request) ?? NextResponse.next();
+  if (!mismatch) return tooLarge(request) ?? NextResponse.next();
 
   console.error(hostMismatchLogLine(mismatch, request.nextUrl.pathname));
   if (isFetchAction) {
@@ -36,12 +44,14 @@ export function proxy(request: NextRequest) {
   return new NextResponse(errorPage(), { status: 403, headers: { "content-type": "text/html; charset=utf-8" } });
 }
 
-/** The import upload's size answer (see above), or null. */
-function tooLargeImport(request: NextRequest): NextResponse | null {
-  if (request.nextUrl.pathname !== "/data" || !request.headers.has("next-action")) return null;
-  const length = Number(request.headers.get("content-length") ?? "");
-  if (!Number.isFinite(length) || length <= IMPORT_MAX_REQUEST_BYTES) return null;
-  return new NextResponse(IMPORT_TOO_LARGE_MESSAGE, {
+/** The size answer (see above) for a Server Action or form post, or null. */
+function tooLarge(request: NextRequest): NextResponse | null {
+  const header = request.headers.get("content-length");
+  const length = header === null ? NaN : Number(header);
+  if (!Number.isFinite(length)) return null;
+  const isImport = request.nextUrl.pathname === "/data" && request.headers.has("next-action");
+  if (length <= (isImport ? IMPORT_MAX_REQUEST_BYTES : ACTION_MAX_REQUEST_BYTES)) return null;
+  return new NextResponse(isImport ? IMPORT_TOO_LARGE_MESSAGE : REQUEST_TOO_LARGE_MESSAGE, {
     status: 413,
     headers: { "Content-Type": "text/plain", "Cache-Control": "no-store" },
   });

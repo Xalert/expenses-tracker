@@ -192,8 +192,10 @@ budgets explicitly, before the wallets and categories they point at.
   - User ID rules: 3–32 characters from `a–z`, `0–9`, `.`, `_`, `-`; must start with a letter or digit; compared
     and stored lowercased (so `Alex` and `alex` are the same account); never contains `@`, which is what keeps it
     distinguishable from an email. Unique.
-  - Email, when given: valid, stored lowercased, unique among accounts that have one. An empty field means "no
-    email" (stored as NULL, never as an empty string).
+  - Email, when given: valid, at most 320 characters (`EMAIL_MAX`), stored lowercased, unique among accounts that
+    have one. An empty field means "no email" (stored as NULL, never as an empty string).
+  - Password: 8–1024 characters (`MIN_PASSWORD_LENGTH`, `MAX_PASSWORD_LENGTH` in `src/lib/constants.ts`), at
+    registration, on a change and in `scripts/reset-password.mjs`; over the maximum → "Use at most 1024 characters."
   - First name / surname, when given: trimmed, at most 80 characters each; empty → NULL.
   - **Sign-in takes one identifier field, "User ID or email"**: a value containing `@` is looked up as an email,
     anything else as a user ID. Both are case-insensitive. 
@@ -380,7 +382,10 @@ budgets explicitly, before the wallets and categories they point at.
   Sign-out is `signOutAction` in `src/app/(app)/actions.ts`.
 - Login failures return one generic message ("Invalid user ID, email or password"), taking similar time whether
   or not the account exists (see "Rate limiting" for repeated failures). The login form field is named `identifier`; an empty or blank identifier never
-  matches an account (also not one without email).
+  matches an account (also not one without email). An identifier longer than `SIGN_IN_IDENTIFIER_MAX` (320, the
+  longest email; `src/lib/user-id.ts`) or a password longer than `MAX_PASSWORD_LENGTH` gets the same generic message
+  at once (the over-long identifier is not echoed back): it never becomes a rate-limiter key and is never hashed. On
+  `/account`, a current password over the maximum is answered "That is not your current password." without a check.
 
 ## Layout
 
@@ -2140,6 +2145,7 @@ escapeFormula(v) / unescapeFormula(v)
 //   backup, unpacked); IMPORT_MAX_REQUEST_BYTES = 65 MiB (= bodySizeLimit = proxyClientMaxBodySize),
 //   IMPORT_TOO_LARGE_MESSAGE (src/proxy.ts → the panel), importTooLargeMessage(fileCount), backupTooLargeMessage(bytes,
 //   zipName?), mayBeBackupFile(files) /* the browser's check: one .json or .zip */
+//   ACTION_MAX_REQUEST_BYTES = 1 MiB + REQUEST_TOO_LARGE_MESSAGE (src/proxy.ts: every other action / form post)
 // src/server/import-upload.ts: isZip(bytes), expandUploads({ name, bytes }[]) → { ok: true; files: ImportFileInput[] } | { ok: false; error }
 // src/lib/dates.ts: resolveTimeZone(value) → { timeZone /* canonical IANA or "UTC" */; fallback }, dateInTimeZone(instantMs, zone)
 
@@ -2229,7 +2235,11 @@ type BrokenTransferRow = { direction; walletKey | null; currency | null; amountM
   `next-action` header) answers a POST whose `Content-Length` exceeds `IMPORT_MAX_REQUEST_BYTES` (= the body limit, 65 MiB)
   with a 413 `text/plain` body `IMPORT_TOO_LARGE_MESSAGE` ("The upload is too large: the selected files can be at most
   5 MB in total, or 64 MB for a single backup…"); the Next.js client turns exactly that content type into an Error carrying the body, and the panel
-  shows it. Anything else that makes the action call fail shows "The upload failed. Check your connection (and any
+  shows it. Because the body limit is global, the same proxy holds every other Server Action / form post (any path
+  but a `/data` action, the sign-in and register forms included) to `ACTION_MAX_REQUEST_BYTES` (1 MiB, Next's
+  default; no other form posts a file or long text): a larger declared `Content-Length` gets a 413 `text/plain`
+  `REQUEST_TOO_LARGE_MESSAGE` ("The request is too large."). Requests without a `Content-Length` are left to Next's
+  limit (a reverse proxy may re-chunk a body). Anything else that makes the action call fail shows "The upload failed. Check your connection (and any
   proxy upload limit)…". The panel's file input accepts `.zip` too, and the "What can be imported" disclosure links
   to the user guide `docs/IMPORTING.md` (on GitHub: the app does not serve its docs).
 - Rules settled while building:

@@ -25,13 +25,14 @@ const R = 8;
 const P = 1;
 const KEYLEN = 64;
 export const MIN_PASSWORD_LENGTH = 8;
+export const MAX_PASSWORD_LENGTH = 1024;
 // Keep in step with DEFAULT_DEV_DATABASE_URL in src/db/index.ts (tests compare them).
 export const DEFAULT_DEV_DATABASE_URL = "postgres://expenses:expenses@localhost:5433/expenses";
 
 const USAGE = `Usage: node scripts/reset-password.mjs <user ID or email> [--stdin]
 
   (no option)  set a random password and print it
-  --stdin      read the new password from standard input instead (at least ${MIN_PASSWORD_LENGTH} characters;
+  --stdin      read the new password from standard input instead (${MIN_PASSWORD_LENGTH}–${MAX_PASSWORD_LENGTH} characters;
                one trailing newline is dropped)
 
 Every session of the user is deleted. Needs DATABASE_URL.`;
@@ -179,6 +180,10 @@ async function main(argv) {
   const password = fromStdin ? await readStdin() : generatePassword();
   if (password.length < MIN_PASSWORD_LENGTH) {
     console.error(`The password must have at least ${MIN_PASSWORD_LENGTH} characters.`);
+    return 1;
+  }
+  if (password.length > MAX_PASSWORD_LENGTH) {
+    console.error(`The password can have at most ${MAX_PASSWORD_LENGTH} characters (the sign-in form takes no more).`);
     return 1;
   }
 

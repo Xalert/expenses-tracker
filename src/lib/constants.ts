@@ -1,5 +1,16 @@
 // Client-safe constants shared by forms and services.
 export const MIN_PASSWORD_LENGTH = 8;
+/** The longest password accepted anywhere (sign-in, register, /account): a bound on what reaches the hash. */
+export const MAX_PASSWORD_LENGTH = 1024;
+
+/**
+ * The largest Server Action or form post accepted outside /data (Next's own default for actions). The body limits in
+ * next.config.ts are raised for the import upload and are global, so `src/proxy.ts` answers anything larger that
+ * declares its Content-Length with REQUEST_TOO_LARGE_MESSAGE. No other form posts a file or long text.
+ */
+export const ACTION_MAX_REQUEST_BYTES = 1024 * 1024;
+/** The proxy's answer (413, text/plain) to a post above ACTION_MAX_REQUEST_BYTES. */
+export const REQUEST_TOO_LARGE_MESSAGE = "The request is too large.";
 
 /** Import upload cap (/data), for the whole selection: checked in the browser before uploading and again on the server. */
 export const IMPORT_MAX_BYTES = 5 * 1024 * 1024;

@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { z } from "zod";
 import { clearSessionCookie, currentSessionTokenHash, requireUser } from "@/lib/auth";
-import { MIN_PASSWORD_LENGTH } from "@/lib/constants";
+import { MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH } from "@/lib/constants";
 import { formValues, serviceErrorState, zodErrorState, type FormState } from "@/lib/form";
 import { accountKey, passwordLimiters, tooManyAttemptsMessage } from "@/lib/rate-limit";
 import {
@@ -15,9 +15,13 @@ import {
   signOutOtherSessions,
   signOutSession,
   updateProfile,
+  WRONG_PASSWORD_MESSAGE,
 } from "@/server/users";
 
 const PASSWORD_FIELDS = ["currentPassword", "newPassword", "confirmPassword"];
+// No password longer than MAX_PASSWORD_LENGTH can be set, so a longer current password is simply wrong (and is not
+// hashed); a new one says the rule.
+const currentPassword = z.string().max(MAX_PASSWORD_LENGTH, WRONG_PASSWORD_MESSAGE);
 
 /**
  * Run `check` (a service call that verifies the user's current password) under the per-account limit shared by the
@@ -48,8 +52,11 @@ async function withPasswordLimit<T>(
 // Shape only; verifying the current password and the session cleanup live in changePassword.
 const passwordSchema = z
   .object({
-    currentPassword: z.string(),
-    newPassword: z.string().min(MIN_PASSWORD_LENGTH, `Use at least ${MIN_PASSWORD_LENGTH} characters.`),
+    currentPassword,
+    newPassword: z
+      .string()
+      .min(MIN_PASSWORD_LENGTH, `Use at least ${MIN_PASSWORD_LENGTH} characters.`)
+      .max(MAX_PASSWORD_LENGTH, `Use at most ${MAX_PASSWORD_LENGTH} characters.`),
     confirmPassword: z.string(),
   })
   .refine((d) => d.newPassword === d.confirmPassword, {
@@ -90,7 +97,7 @@ const profileSchema = z.object({
   lastName: optional,
   // Not defaulted: a form without the field leaves the time zone as it is ("" clears it).
   timeZone: z.string().optional(),
-  currentPassword: optional,
+  currentPassword: currentPassword.optional().default(""),
 });
 
 export async function updateProfileAction(_prev: FormState, formData: FormData): Promise<FormState> {
@@ -155,7 +162,7 @@ export async function signOutSessionAction(_prev: FormState, formData: FormData)
 }
 
 const deleteSchema = z.object({
-  currentPassword: z.string().min(1, "Enter your current password."),
+  currentPassword: currentPassword.min(1, "Enter your current password."),
   confirmUsername: z.string().trim().min(1, "Type your user ID to confirm."),
 });
 

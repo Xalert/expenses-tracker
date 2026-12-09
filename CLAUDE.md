@@ -78,8 +78,9 @@ inherited `DATABASE_URL` is replaced; a `DEMO_DATABASE_URL` naming any other dat
 mutations are Server Actions. The only route handlers are `GET /api/health` and the three `GET /api/export/*`
 downloads — route handlers are not covered by the `(app)` layout, so they check the session themselves.
 `src/proxy.ts` (Next 16's middleware) does only two things: it explains a reverse proxy that drops `Host` (the
-Server Action origin check, `src/lib/origin-check.ts`) and answers an over-limit import upload with the app's
-message. It is not an auth layer.
+Server Action origin check, `src/lib/origin-check.ts`) and answers an over-limit post with the app's message (an
+import upload to `/data` over 65 MB; any other action or form post over 1 MB, since the raised body limit is global).
+It is not an auth layer.
 
 ```
 page.tsx (Server Component) ──────────────► src/server/*.ts ──► Drizzle ──► PostgreSQL
