@@ -2036,8 +2036,12 @@ Date,Wallet,Type,Category name,Amount,Currency,Note,Labels,Author
   nested zips are skipped. The zip itself counts towards the 5 MB upload limit, and its unpacked files count towards
   the same 5 MB (checked against the sizes the zip declares before inflating, so a zip bomb is refused cheaply, then on
   the inflated data, then by the service on the text) and towards the 50 files. A zip that is the whole selection and
-  holds exactly one importable file, named `.json`, gets the backup limit (64 MB unpacked) in these checks; the
-  service then checks that the text really starts like a backup and applies 5 MB otherwise. Errors: "The files in
+  holds exactly one importable file, named `.json`, whose first 256 bytes start like a backup gets the backup limit
+  (64 MB unpacked) in these checks; only those first bytes are inflated to tell (`zipEntryHead`: fflate's streaming
+  `Unzip` fed 1 KiB at a time and stopped once it has them), so a `.json` that is not a backup keeps 5 MB and is
+  refused from its declared size before it is inflated. When the head cannot be read that way the file is inflated
+  and its first 256 bytes decide before it is decoded. The service then checks the text again and applies 5 MB to
+  anything that is not a backup. Errors: "The files in
   “x.zip” are larger than 5 MB in total once unpacked…", "The backup in “x.zip” is 70.2 MB once unpacked; a backup can
   be at most 64 MB.", "“x.zip” could not be read as a zip file (…)", "“x.zip” contains no CSV or JSON files to
   import.", "51 files were selected (counting the files inside zips)…". Zips and plain files can be mixed; the
@@ -2150,7 +2154,7 @@ escapeFormula(v) / unescapeFormula(v)
 //   IMPORT_TOO_LARGE_MESSAGE (src/proxy.ts → the panel), importTooLargeMessage(fileCount), backupTooLargeMessage(bytes,
 //   zipName?), mayBeBackupFile(files) /* the browser's check: one .json or .zip */
 //   ACTION_MAX_REQUEST_BYTES = 1 MiB + REQUEST_TOO_LARGE_MESSAGE (src/proxy.ts: every other action / form post)
-// src/server/import-upload.ts: isZip(bytes), expandUploads({ name, bytes }[]) → { ok: true; files: ImportFileInput[] } | { ok: false; error }
+// src/server/import-upload.ts: isZip(bytes), zipEntryHead(zip, name) → first 256 bytes | null, expandUploads({ name, bytes }[]) → { ok: true; files: ImportFileInput[] } | { ok: false; error }
 // src/lib/dates.ts: resolveTimeZone(value) → { timeZone /* canonical IANA or "UTC" */; fallback }, dateInTimeZone(instantMs, zone)
 
 // src/server/export.ts

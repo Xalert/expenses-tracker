@@ -10,7 +10,7 @@ import { IMPORT_MAX_BYTES } from "@/lib/constants";
 import { RateLimiter, setPasswordLimiters } from "@/lib/rate-limit";
 import { addDays } from "@/lib/dates";
 import { RATES_BASE_URL, getDailyRates, resetExchangeRatesCache } from "@/server/exchange-rates";
-import { expandUploads } from "@/server/import-upload";
+import { expandUploads, zipEntryHead } from "@/server/import-upload";
 import { proxy } from "@/proxy";
 import { useFreshDb } from "../helpers";
 
@@ -167,6 +167,12 @@ describe("REVIEW findings", () => {
       ok: false,
       error: "The files in “x.zip” are larger than 5 MB in total once unpacked. Import them in smaller groups.",
     });
+    // Decided from the first bytes of the entry, inflated alone: 60 MB of zeros (under the backup limit) are refused
+    // from the declared size without being inflated.
+    const zeros = zipSync({ "x.json": new Uint8Array(60 * 1024 * 1024) });
+    expect(zipEntryHead(zeros, "x.json")).toEqual(new Uint8Array(256));
+    expect(expandUploads([{ name: "x.zip", bytes: zeros }])).toMatchObject({ ok: false, error: expect.stringMatching(/larger than 5 MB/) });
+    expect(zipEntryHead(zipSync({ "a.csv": strToU8("x"), "x.json": strToU8("[1]") }), "x.json")).toEqual(strToU8("[1]"));
     // Stored without compression too.
     expect(expandUploads([{ name: "x.zip", bytes: zipSync({ "x.json": strToU8(notBackup) }, { level: 0 }) }])).toMatchObject({ ok: false });
 

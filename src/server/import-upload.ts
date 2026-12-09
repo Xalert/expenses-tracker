@@ -1,5 +1,5 @@
 import "server-only";
-import { unzipSync, type UnzipFileInfo } from "fflate";
+import { Unzip, UnzipInflate, unzipSync, type UnzipFileInfo } from "fflate";
 import { looksLikeBackup } from "@/lib/backup-format";
 import { IMPORT_MAX_BACKUP_BYTES, IMPORT_MAX_BYTES, IMPORT_MAX_FILES, backupTooLargeMessage } from "@/lib/constants";
 import type { ImportFileInput } from "./import";
@@ -29,8 +29,8 @@ const decode = (bytes: Uint8Array) => new TextDecoder("utf-8").decode(bytes);
 /**
  * Text of every upload, with zips unpacked (their files named `archive.zip › Joint.csv`). The unpacked size counts
  * towards the same limit as plain files: 5 MB for the selection, or IMPORT_MAX_BACKUP_BYTES when the selection is
- * one backup (a plain file that starts like one, or the only importable file in a zip, named `.json`; the importer
- * then checks the content again). It is checked against the sizes the zips declare before anything is inflated (so a
+ * one backup (a plain file, or the only importable file in a zip, named `.json`, that starts like one: for the zip,
+ * only the first bytes of that file are inflated to tell; the importer then checks the content again). It is checked against the sizes the zips declare before anything is inflated (so a
  * zip bomb is refused cheaply) and again on the inflated data. Folders, macOS metadata (`__MACOSX/`, dot files) and
  * other file types inside a zip are skipped; nested zips are not opened.
  */
@@ -53,7 +53,12 @@ export function expandUploads(uploads: UploadedFile[]): { ok: true; files: Impor
   const zipped = [...listed.values()].flat();
   let backup = false;
   if (plain.length === 1 && zipped.length === 0) backup = looksLikeBackup(decode(plain[0].bytes.subarray(0, 256)));
-  if (plain.length === 0 && zipped.length === 1) backup = /\.json$/i.test(zipped[0].name);
+  if (plain.length === 0 && zipped.length === 1 && /\.json$/i.test(zipped[0].name)) {
+    const [upload] = listed.keys();
+    const head = zipEntryHead(upload.bytes, zipped[0].name);
+    // A head that could not be read streaming leaves the decision to the inflated content below.
+    backup = head === null || looksLikeBackup(decode(head));
+  }
   const limit = backup ? IMPORT_MAX_BACKUP_BYTES : IMPORT_MAX_BYTES;
   const tooLarge = (zip: string, size: number) =>
     backup
@@ -77,6 +82,13 @@ export function expandUploads(uploads: UploadedFile[]): { ok: true; files: Impor
     const read = readZip(upload, (f) => importable(f.name));
     if (!read.ok) return read;
     const names = Object.keys(read.entries).sort((a, b) => a.localeCompare(b));
+    // The lone zipped `.json` whose head could not be read before: its content decides, before it is decoded.
+    if (backup && names.length === 1 && !looksLikeBackup(decode(read.entries[names[0]].subarray(0, HEAD_BYTES)))) {
+      const size = read.entries[names[0]].length;
+      if (size > IMPORT_MAX_BYTES) {
+        return { ok: false, error: `The files in “${upload.name}” are larger than ${MB} MB in total once unpacked. Import them in smaller groups.` };
+      }
+    }
     for (const name of names) {
       total += read.entries[name].length;
       files.push({ name: `${upload.name} › ${name}`, text: decode(read.entries[name]) });
@@ -88,6 +100,44 @@ export function expandUploads(uploads: UploadedFile[]): { ok: true; files: Impor
     return { ok: false, error: `${files.length} files were selected${counting}; the limit is ${IMPORT_MAX_FILES} per import.` };
   }
   return { ok: true, files };
+}
+
+const HEAD_BYTES = 256;
+/** Compressed bytes pushed at a time while looking for a head: each push inflates to at most about 1 MB. */
+const HEAD_CHUNK = 1024;
+
+/**
+ * The first HEAD_BYTES (fewer if it is shorter) of the file `name` in `zip`, inflating only as much of it as that
+ * takes (fflate's streaming Unzip, fed small chunks and stopped once the head is there); null when it cannot be read
+ * that way (the caller then decides on the fully inflated file).
+ */
+export function zipEntryHead(zip: Uint8Array, name: string): Uint8Array | null {
+  let head = new Uint8Array(0);
+  let done = false;
+  let failed = false;
+  try {
+    const unzip = new Unzip((file) => {
+      if (file.name !== name || done) return;
+      file.ondata = (err, data, final) => {
+        if (done) return;
+        if (err) {
+          failed = done = true;
+          return;
+        }
+        const next = new Uint8Array(Math.min(HEAD_BYTES, head.length + data.length));
+        next.set(head);
+        next.set(data.subarray(0, next.length - head.length), head.length);
+        head = next;
+        if (head.length >= HEAD_BYTES || final) done = true;
+      };
+      file.start();
+    });
+    unzip.register(UnzipInflate);
+    for (let i = 0; i < zip.length && !done; i += HEAD_CHUNK) unzip.push(zip.subarray(i, i + HEAD_CHUNK), i + HEAD_CHUNK >= zip.length);
+  } catch {
+    return null;
+  }
+  return done && !failed ? head : null;
 }
 
 /** Folders, macOS metadata, dot files and other file types inside a zip are not imported. */
