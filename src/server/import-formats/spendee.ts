@@ -1,7 +1,7 @@
 import "server-only";
 import type { CategoryKind } from "@/db/schema";
 import { dateInTimeZone, isValidDate } from "@/lib/dates";
-import { currencyDecimals, minorToInputValue, parseDecimalRounded } from "@/lib/money";
+import { MAX_AMOUNT_MINOR, currencyDecimals, formatMoney, minorToInputValue, parseDecimalRounded } from "@/lib/money";
 import { normalizeNote } from "../_validate";
 import {
   addTally,
@@ -182,7 +182,12 @@ function parseSpendeeCsv(fileText: string, ctx: ImportContext): ParsedFile {
       const negativeType = type === "expense" || type === "out";
       const typeName = type === "expense" ? "an expense" : type === "income" ? "an income" : type === "out" ? "an outgoing transfer" : "an incoming transfer";
       if (!parsed) {
-        problem("Amount", `“${rawAmount}” is not a valid amount (expected a number with a dot, like -30.50).`);
+        problem(
+          "Amount",
+          /^[+-]?\d+(\.\d+)?$/.test(rawAmount)
+            ? `“${rawAmount}”: the largest amount is ${formatMoney(MAX_AMOUNT_MINOR, currency)}.`
+            : `“${rawAmount}” is not a valid amount (expected a number with a dot, like -30.50).`,
+        );
       } else if (parsed.minor === 0) {
         problem(
           "Amount",

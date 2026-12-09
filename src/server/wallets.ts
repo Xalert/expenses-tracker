@@ -4,6 +4,7 @@ import { getDb, type DBOrTx } from "@/db";
 import { transactions, walletGroups, wallets, type Wallet } from "@/db/schema";
 import { isValidCurrency } from "@/lib/currencies";
 import { ServiceError } from "@/lib/errors";
+import { MAX_AMOUNT_MINOR } from "@/lib/money";
 import { assertDate, assertId, isPgId, normalizeName } from "./_validate";
 import { getDefaultGroupId, getOpenGroupRow } from "./wallet-groups";
 
@@ -162,6 +163,9 @@ export function closedWalletMessage(
 function assertInitialBalance(value: unknown): number {
   if (typeof value !== "number" || !Number.isSafeInteger(value)) {
     throw new ServiceError("VALIDATION", "Enter a valid initial balance.", "initialBalance");
+  }
+  if (Math.abs(value) > MAX_AMOUNT_MINOR) {
+    throw new ServiceError("VALIDATION", "That initial balance is too large.", "initialBalance");
   }
   return value;
 }

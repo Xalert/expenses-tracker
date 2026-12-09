@@ -103,7 +103,7 @@ async function validate(
         "receivedAmount",
       );
     }
-    receivedAmountMinor = r;
+    receivedAmountMinor = assertPositiveAmount(r, "receivedAmount");
   }
   return { fromWalletId, toWalletId, amountMinor, receivedAmountMinor, date, note };
 }

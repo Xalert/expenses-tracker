@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import type { DB } from "@/db";
 import { categories, transactions, transfers, wallets } from "@/db/schema";
 import { toCsv } from "@/lib/csv";
-import { parseDecimalRounded } from "@/lib/money";
+import { MAX_AMOUNT_MINOR, parseDecimalRounded } from "@/lib/money";
 import { listCategories } from "@/server/categories";
 import { buildBackup, buildTransactionsCsv } from "@/server/export";
 import { previewImport, runImport, type ImportPreview } from "@/server/import";
@@ -118,9 +118,11 @@ describe("parseDecimalRounded", () => {
     expect(parseDecimalRounded(input, "EUR")).toBeNull();
   });
 
-  it("rejects magnitudes beyond the safe integer range instead of losing precision", async () => {
-    expect(parseDecimalRounded("90071992547409.91", "EUR")).toEqual({ minor: Number.MAX_SAFE_INTEGER, negative: false, rounded: false });
-    expect(parseDecimalRounded("90071992547409.915", "EUR")).toBeNull();
+  it("rejects magnitudes above MAX_AMOUNT_MINOR (CORE-4) instead of storing them", async () => {
+    expect(parseDecimalRounded("100000000000.00", "EUR")).toEqual({ minor: MAX_AMOUNT_MINOR, negative: false, rounded: false });
+    expect(parseDecimalRounded("-100000000000.004", "EUR")).toEqual({ minor: MAX_AMOUNT_MINOR, negative: true, rounded: true });
+    expect(parseDecimalRounded("100000000000.01", "EUR")).toBeNull();
+    expect(parseDecimalRounded("90071992547409.91", "EUR")).toBeNull();
   });
 });
 

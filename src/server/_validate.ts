@@ -2,6 +2,7 @@ import "server-only";
 import { isValidDate } from "@/lib/dates";
 import { ServiceError } from "@/lib/errors";
 import { MAX_ID } from "@/lib/ids";
+import { MAX_AMOUNT_MINOR } from "@/lib/money";
 
 // Internal helpers shared by the services. Not part of the public service API.
 
@@ -22,10 +23,12 @@ export function assertId(value: unknown, field: string, label: string): number {
   return value;
 }
 
+/** A positive amount in minor units, at most `MAX_AMOUNT_MINOR`; VALIDATION on `field` otherwise. */
 export function assertPositiveAmount(value: unknown, field = "amount"): number {
   if (typeof value !== "number" || !Number.isSafeInteger(value) || value <= 0) {
     throw new ServiceError("VALIDATION", "Enter an amount greater than zero.", field);
   }
+  if (value > MAX_AMOUNT_MINOR) throw new ServiceError("VALIDATION", "That amount is too large.", field);
   return value;
 }
 

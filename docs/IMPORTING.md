@@ -57,7 +57,8 @@ date,type,wallet,currency,amount,category,note,to_wallet,to_currency,to_amount,g
 - **Dates**: `2026-03-31` or `31.03.2026`. Slashed dates (`03/04/2026`) are refused, because they are ambiguous.
 - **Types**: `expense`, `income`, `transfer`, `wallet` and `category`.
 - **Amounts** are positive, in the wallet's currency, with no more decimals than the currency has (JPY none, EUR 2,
-  KWD 3). The type says which way the money goes.
+  KWD 3). The type says which way the money goes. The largest amount (and initial balance, either way) is 10^13 minor
+  units: 100,000,000,000.00 EUR, 10,000,000,000,000 JPY; the same cap applies to Spendee files and backups.
 - **Transfers** are one row: from `wallet` to `to_wallet`. `to_currency` defaults to the same currency; when the
   currencies differ, `to_amount` (the amount received) is required.
 - **Categories** are needed for expenses and income and are created if missing (matched ignoring case). Transfers

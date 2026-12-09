@@ -2,7 +2,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import type { DB } from "@/db";
 import { compareCategoryNames } from "@/lib/category-order";
-import { formatMoney, parseAmount } from "@/lib/money";
+import { MAX_AMOUNT_MINOR, amountTooLargeMessage, formatMoney, parseAmount } from "@/lib/money";
 import { sortTagNames } from "@/lib/tags";
 import { changeCategoryKind, deleteCategory, listCategoriesWithUsage } from "@/server/categories";
 import { createTransaction } from "@/server/transactions";
@@ -58,20 +58,45 @@ describe("CORE findings", () => {
     expect(sortTagNames(["😀", "Ａ"])).toEqual(["Ａ", "😀"]);
   });
 
-  it("CORE-4: an amount the services accept keeps its exact value in a balance and when formatted", async () => {
-    // parseAmount / assertPositiveAmount / assertInitialBalance accept anything up to Number.MAX_SAFE_INTEGER minor.
-    expect(parseAmount("90071992547409.91", "EUR")).toBe(9007199254740991);
-    expect(formatMoney(9007199254740991, "EUR")).toBe("€90,071,992,547,409.91");
-    const w = await createWallet(user.id, { name: "Big", currency: "EUR", initialBalanceMinor: 9007199254740991 });
-    await createTransaction(user.id, { walletId: w.id, kind: "income", categoryId: user.cat("Salary"), amountMinor: 2, date: "2026-11-01" });
+  it("CORE-4: amounts above MAX_AMOUNT_MINOR (10^13 minor units) are refused everywhere; the largest accepted formats exactly", async () => {
+    expect(MAX_AMOUNT_MINOR).toBe(10 ** 13);
+    // parseAmount: the cap itself is accepted, one minor unit more is refused (null, like other invalid input).
+    expect(parseAmount("100,000,000,000.00", "EUR")).toBe(MAX_AMOUNT_MINOR);
+    expect(parseAmount("-100000000000", "EUR", { allowNegative: true })).toBe(-MAX_AMOUNT_MINOR);
+    expect(parseAmount("100000000000.01", "EUR")).toBeNull();
+    expect(parseAmount("90071992547409.91", "EUR")).toBeNull();
+    expect(parseAmount("10000000000001", "JPY")).toBeNull();
+    // The forms tell "too large" apart from a precision problem.
+    expect(amountTooLargeMessage("100000000000.01", "EUR")).toBe("The largest amount is €100,000,000,000.00.");
+    expect(amountTooLargeMessage("12.345", "EUR")).toBeNull();
+    expect(amountTooLargeMessage("12", "EUR")).toBeNull();
+    // The largest accepted amounts format exactly.
+    expect(formatMoney(MAX_AMOUNT_MINOR, "EUR")).toBe("€100,000,000,000.00");
+    expect(formatMoney(MAX_AMOUNT_MINOR - 1, "EUR")).toBe("€99,999,999,999.99");
+    expect(formatMoney(-MAX_AMOUNT_MINOR + 1, "JPY")).toBe("-¥9,999,999,999,999");
+
+    // The services refuse anything above the cap (VALIDATION on the amount field).
+    const field = (f: string) => expect.objectContaining({ code: "VALIDATION", field: f });
+    await expect(
+      createWallet(user.id, { name: "Big", currency: "EUR", initialBalanceMinor: -(MAX_AMOUNT_MINOR + 1) }),
+    ).rejects.toThrow(field("initialBalance"));
+    const w = await createWallet(user.id, { name: "Big", currency: "EUR", initialBalanceMinor: MAX_AMOUNT_MINOR });
+    const usd = await createWallet(user.id, { name: "Usd", currency: "USD", initialBalanceMinor: 0 });
+    await expect(
+      createTransaction(user.id, { walletId: w.id, kind: "income", categoryId: user.cat("Salary"), amountMinor: MAX_AMOUNT_MINOR + 1, date: "2026-11-01" }),
+    ).rejects.toThrow(field("amount"));
+    await expect(
+      createTransfer(user.id, { fromWalletId: w.id, toWalletId: usd.id, amountMinor: 1, receivedAmountMinor: MAX_AMOUNT_MINOR + 1, date: "2026-11-01" }),
+    ).rejects.toThrow(field("receivedAmount"));
+    await createTransaction(user.id, { walletId: w.id, kind: "income", categoryId: user.cat("Salary"), amountMinor: MAX_AMOUNT_MINOR, date: "2026-11-01" });
     const got = (await getWallet(user.id, w.id, { balanceOn: "2026-12-31" }))!;
-    // 9007199254740993 cannot be a JS number: the balance must be refused or kept exact, not silently rounded.
-    expect(Number.isSafeInteger(got.balanceMinor)).toBe(true);
+    expect(got.balanceMinor).toBe(2 * MAX_AMOUNT_MINOR);
   });
 
-  it("CORE-5: '1,500' typed for a three-decimal currency is not silently read as 1.500", () => {
-    // For EUR / USD the same text is refused (three decimals); for KWD / BHD / OMR / JOD / TND it becomes 1.5 dinars.
+  it("CORE-5 (known gap, see DECISIONS): '1,500' in a three-decimal currency is read as 1.500", () => {
+    // SPEC "Money": a lone comma is always the decimal separator. For EUR / USD the same text is refused (three
+    // decimals); for KWD / BHD / OMR / JOD / TND it becomes 1.5 dinars. Kept on purpose; this pins the behaviour.
     expect(parseAmount("1,500", "EUR")).toBeNull();
-    expect(parseAmount("1,500", "KWD")).not.toBe(1500);
+    expect(parseAmount("1,500", "KWD")).toBe(1500);
   });
 });

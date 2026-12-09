@@ -6,6 +6,7 @@
 
 import { z } from "zod";
 import { IMPORT_MAX_ROWS } from "./constants";
+import { MAX_AMOUNT_MINOR } from "./money";
 
 export const BACKUP_APP = "expenses-tracker";
 export const BACKUP_VERSION = 1;
@@ -34,6 +35,13 @@ const safeInt = z
   .number({ error: "Expected a whole number." })
   .refine(Number.isSafeInteger, { error: "Expected a whole number (integer minor units)." });
 const positiveInt = safeInt.refine((v) => v > 0, { error: "Must be greater than zero." });
+/** An amount in minor units: at most `MAX_AMOUNT_MINOR` either way (initial balances may be negative). */
+const signedAmount = safeInt.refine((v) => Math.abs(v) <= MAX_AMOUNT_MINOR, {
+  error: `Amounts are at most ${MAX_AMOUNT_MINOR} minor units.`,
+});
+const positiveAmount = positiveInt.refine((v) => v <= MAX_AMOUNT_MINOR, {
+  error: `Amounts are at most ${MAX_AMOUNT_MINOR} minor units.`,
+});
 const localId = z
   .number({ error: "Expected a numeric id." })
   .refine((v) => Number.isSafeInteger(v) && v > 0, { error: "Ids are positive whole numbers." });
@@ -61,7 +69,7 @@ export const backupWalletSchema = z.object({
   id: localId,
   name: text,
   currency: currencyCode,
-  initialBalanceMinor: safeInt,
+  initialBalanceMinor: signedAmount,
   initialBalance: decimal.optional(),
   archived: z.boolean({ error: "Expected true or false." }).optional().default(false),
   archivedAt,
@@ -101,7 +109,7 @@ export const backupCategorySchema = z.object({
 export const backupBudgetSchema = z.object({
   category: text.nullable().optional(),
   currency: currencyCode,
-  amountMinor: positiveInt,
+  amountMinor: positiveAmount,
   amount: decimal.optional(),
 });
 
@@ -121,7 +129,7 @@ export const backupTransactionSchema = z.object({
   kind: z.enum(["expense", "income"], { error: "Expected expense or income." }),
   walletId: localId,
   categoryId: localId,
-  amountMinor: positiveInt,
+  amountMinor: positiveAmount,
   amount: decimal.optional(),
   note,
   /** Optional (added after version 1 shipped): the `recurring[].id` of the repeating entry that made it. */
@@ -148,7 +156,7 @@ export const backupRecurringSchema = z.object({
   walletId: localId,
   kind: z.enum(["expense", "income"], { error: "Expected expense or income." }),
   category: text,
-  amountMinor: positiveInt,
+  amountMinor: positiveAmount,
   amount: decimal.optional(),
   note,
   frequency: z.enum(["daily", "weekly", "monthly", "yearly"], { error: "Expected daily, weekly, monthly or yearly." }),
@@ -164,10 +172,10 @@ export const backupTransferSchema = z.object({
   note,
   fromWalletId: localId,
   toWalletId: localId,
-  amountMinor: positiveInt,
+  amountMinor: positiveAmount,
   amount: decimal.optional(),
   /** Required when the two wallets' currencies differ; must equal `amountMinor` when they are the same. */
-  receivedAmountMinor: positiveInt.optional(),
+  receivedAmountMinor: positiveAmount.optional(),
   receivedAmount: decimal.optional(),
 });
 

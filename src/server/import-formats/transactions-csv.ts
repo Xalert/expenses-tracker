@@ -2,7 +2,7 @@ import "server-only";
 import type { CategoryKind } from "@/db/schema";
 import { unescapeFormula } from "@/lib/csv";
 import { isValidDate } from "@/lib/dates";
-import { parseAmount } from "@/lib/money";
+import { amountTooLargeMessage, parseAmount } from "@/lib/money";
 import { splitTagInput } from "@/lib/tags";
 import { normalizeName, normalizeNote } from "../_validate";
 import { MAX_GROUP_NAME_LENGTH } from "../wallet-groups";
@@ -135,7 +135,10 @@ function parseTransactionsCsv(fileText: string): ParsedFile {
       const rawAmount = get("amount").trim();
       if (rawAmount && currency) {
         initial = parseAmount(rawAmount, currency, { allowNegative: true });
-        if (initial === null) problem("amount", `“${rawAmount}” is not a valid ${currency} initial balance (${amountHint(currency)}).`);
+        if (initial === null) {
+          const tooLarge = amountTooLargeMessage(rawAmount, currency);
+          problem("amount", tooLarge ? `“${rawAmount}”: ${tooLarge}` : `“${rawAmount}” is not a valid ${currency} initial balance (${amountHint(currency)}).`);
+        }
       }
       const archivedOn = archivedCell(get("archived"), "wallet", problem);
       const filled = NOT_ON_WALLET_ROWS.filter((c) => get(c).trim() !== "");
@@ -280,7 +283,8 @@ function amountCell(
   if (!currency) return null; // the currency problem is already reported
   const minor = parseAmount(v, currency);
   if (minor === null) {
-    problem(column, `“${v}” is not a valid ${currency} amount (${amountHint(currency)}).`);
+    const tooLarge = amountTooLargeMessage(v, currency);
+    problem(column, tooLarge ? `“${v}”: ${tooLarge}` : `“${v}” is not a valid ${currency} amount (${amountHint(currency)}).`);
     return null;
   }
   if (minor === 0) {

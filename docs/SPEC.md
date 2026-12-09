@@ -85,6 +85,14 @@ this file in the same change and call the deviation out in your final report.
 - **Money** is stored as integer **minor units** (`amountMinor`), never floats. The number of decimals comes
   from the currency (`Intl.NumberFormat(..., {style:'currency', currency}).resolvedOptions().maximumFractionDigits`
   — JPY 0, EUR 2, KWD 3). Stored amounts are always **positive**; the sign comes from the transaction kind.
+  **Cap:** an amount (an entry's, a transfer's received amount, a budget) and the absolute value of an initial
+  balance or a reconciled balance are at most `MAX_AMOUNT_MINOR` = 10^13 minor units (`src/lib/money.ts`; e.g.
+  €100,000,000,000.00, ¥10,000,000,000,000, KWD 10,000,000,000.000), so formatting stays exact and sums keep their
+  precision. `parseAmount` returns null above it (the forms then say "The largest amount is €100,000,000,000.00.",
+  `amountTooLargeMessage`), the services refuse it (VALIDATION on the amount field: `assertPositiveAmount` "That
+  amount is too large.", "That initial balance is too large.", "That balance is too large."), and every import
+  format refuses it as a problem (CSV through `parseAmount`, Spendee through `parseDecimalRounded`, the backup's
+  zod schema), so nothing above it can be stored by any path.
 - **Wallet** (a.k.a. account): belongs to one user and to exactly one **wallet group** (see "Wallet groups"), has a name, one ISO-4217 currency (immutable after
   creation), and an initial balance. `balance = initial + Σ income + Σ transfer_in − Σ expense − Σ transfer_out`,
   over the entries dated **on or before a day**. A wallet's balance, wherever it is shown as its current balance
@@ -513,7 +521,8 @@ listWalletClosingBalances(userId, walletId, through): { initialBalanceMinor; clo
 reconcileWallet(userId, walletId, { actualBalanceMinor, date }, { today }):
   { trackedBalanceMinor; actualBalanceMinor; differenceMinor; transaction: TransactionView | null; categoryCreated: boolean }
 //   the rule under Domain rules → Reconciling. NOT_FOUND (no field) for a missing / another user's wallet; VALIDATION
-//   (no field) for an archived wallet or group, field `actualBalance` (not a safe integer, or a difference beyond it),
+//   (no field) for an archived wallet or group, field `actualBalance` (not a safe integer, its absolute value or the
+//   difference above MAX_AMOUNT_MINOR),
 //   field `date` (invalid, or after `today`: "Choose today or an earlier date."). One DB transaction: the wallet row
 //   is locked FOR UPDATE, the balance read, the category found or created (insert … on conflict do nothing, then
 //   read; read FOR SHARE like createTransaction) and the entry inserted, so two submissions cannot both add it.
@@ -582,7 +591,7 @@ deleteTransaction(userId, id): void                                // rejects tr
 // "This wallet is in the archived group “X”. Unarchive the group first.") — except that an existing transaction may stay
 // on the wallet it already belongs to when edited (`closedWalletMessage` in wallets.ts); category owned (NOT_FOUND) with kind === transaction kind
 // (VALIDATION, field categoryId) and not archived (VALIDATION, field categoryId) — except that an existing
-// transaction may keep the archived category it already has when edited; amountMinor safe integer > 0; valid date; note trimmed, ≤ 500 chars, '' → null.
+// transaction may keep the archived category it already has when edited; amountMinor safe integer > 0 and ≤ MAX_AMOUNT_MINOR; valid date; note trimmed, ≤ 500 chars, '' → null.
 
 // transfers.ts
 type TransferView = { id; date; note; from: { walletId; walletName; currency; amountMinor }; to: { walletId; walletName; currency; amountMinor } }
@@ -718,7 +727,8 @@ as the message for another kind). See "/transactions/new".
 
 `src/lib/money.ts`: `currencyDecimals(code)`, `parseAmount(input: string, currency, opts?: { allowNegative?: boolean }): number | null`
 (accepts `12`, `12.5`, `12,50`, `1 234.56`, `1,234.56`, `1.234,56`; a lone `,` is always the decimal separator; rejects
-more decimals than the currency allows, negatives unless `allowNegative` (use it for a wallet's initial balance), junk;
+more decimals than the currency allows, negatives unless `allowNegative` (use it for a wallet's initial balance), junk,
+a magnitude above `MAX_AMOUNT_MINOR` (`amountTooLargeMessage(input, currency)` gives the message for that case, null otherwise);
 returns `0` for zero — callers that need > 0 must check), `formatMoney(minor, currency, opts?: { signed?: boolean })`
 (en-US, narrow symbol, e.g. `-€12.50`, `+$3.00`, `¥1,500`), `minorToInputValue(minor, currency)` (e.g. `"1234.50"`).
 `src/lib/currencies.ts`: `CURRENCIES: { code, name }[]` from `Intl.supportedValuesOf('currency')` with English display
@@ -1663,7 +1673,7 @@ type MonthBudgets = { month; budgets: BudgetProgress[] /* overall first, then th
 listBudgets(userId): BudgetView[]                                              // overall first, then by category id
 setBudget(userId, { categoryId: number | null; currency; amountMinor }): BudgetView   // create or replace in place.
 //   VALIDATION: currency not a code (field currency) or not held ("Choose the currency of one of your wallets (EUR, JPY).",
-//   or "Add a wallet first…" without wallets; field currency); amountMinor not a positive safe integer (field amount);
+//   or "Add a wallet first…" without wallets; field currency); amountMinor not a positive safe integer ≤ MAX_AMOUNT_MINOR (field amount);
 //   an income category (field categoryId). NOT_FOUND (field categoryId): missing or another user's category.
 //   Reads the category FOR SHARE (a concurrent kind change waits); a unique violation from a simultaneous first
 //   write retries as a replace.
@@ -1864,7 +1874,7 @@ per-bank presets) is **out of scope** for the app; the separate Statement Import
   it showed (transactions, transfers, duplicates, new wallets / groups / categories) and lists each number that
   differs ("11 transactions (preview: 12)"), or that problems appeared that the preview did not have.
 - The file is untrusted input: validate with zod, cap sizes and string lengths with the same rules as the
-  services (names, notes, amounts > 0, safe integers, valid ISO currencies, kind/category match, from ≠ to,
+  services (names, notes, amounts > 0 and ≤ MAX_AMOUNT_MINOR, |initial balance| ≤ MAX_AMOUNT_MINOR, valid ISO currencies, kind/category match, from ≠ to,
   cross-currency transfers need a received amount), ignore unknown fields, reject unknown `version`s.
 - Everything is created under the signed-in user; nothing in the file can reference or affect another user.
 
@@ -1905,8 +1915,8 @@ There is no export in provider formats.
   - Date: `YYYY-MM-DD`, optionally followed by ` HH:MM` or ` HH:MM:SS` (or `T` instead of the space); an impossible
     date or time is a problem. Other formats (e.g. `29.04.2019`) are problems — Spendee doesn't write them.
   - Amount: `[+|-]digits[.digits]` only (no decimal comma, grouping or exponent). `-0` / `0` is "must not be zero";
-    an amount that only becomes zero by rounding says what it rounds to. Magnitudes beyond `Number.MAX_SAFE_INTEGER`
-    minor units are rejected. A rounded amount is one where a **non-zero** digit was dropped (`-30.500` is not
+    an amount that only becomes zero by rounding says what it rounds to. Magnitudes above `MAX_AMOUNT_MINOR`
+    (10^13 minor units) are rejected ("the largest amount is …"). A rounded amount is one where a **non-zero** digit was dropped (`-30.500` is not
     counted). One notice per currency, counting rows that are otherwise valid:
     `{ code: "amounts-rounded", count, message: "31 amounts had more decimals than RON allows and were rounded to 2 decimals." }`
     (0-decimal currencies: "…rounded to whole units.").

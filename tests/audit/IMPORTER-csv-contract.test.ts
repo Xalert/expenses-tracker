@@ -33,7 +33,7 @@ describe("checked: CSV writer through the app importer", () => {
     const items = [
       { date: "2026-01-01", kind: "expense", direction: "out", wallet: W("=Cash", "JPY"), minor: 1200, category: "Food", note: "-1 x, \"q\"\nnext", other: null, otherMinor: null },
       { date: "2026-01-02", kind: "income", direction: "in", wallet: W("Kuwait", "KWD"), minor: 1234567, category: "+Plus", note: "@x Plată ș", other: null, otherMinor: null },
-      { date: "2026-01-03", kind: "expense", direction: "out", wallet: W("Big", "EUR"), minor: 999999999999999, category: "Food", note: "x".repeat(600), other: null, otherMinor: null },
+      { date: "2026-01-03", kind: "expense", direction: "out", wallet: W("Big", "EUR"), minor: 10000000000000 /* MAX_AMOUNT_MINOR (CORE-4) */, category: "Food", note: "x".repeat(600), other: null, otherMinor: null },
       { date: "2026-01-04", kind: "transfer", direction: "out", wallet: W("Big", "EUR"), minor: 10000, category: null, note: "'quoted", other: W("=Cash", "JPY"), otherMinor: 16000 },
       { date: "2026-01-05", kind: "transfer", direction: "in", wallet: W("Big", "EUR"), minor: 10000, category: null, note: "", other: W("Kuwait", "KWD"), otherMinor: 30500 },
       { date: "2026-01-06", kind: "transfer", direction: "in", wallet: W("Big", "EUR"), minor: 5, category: null, note: "\t tab", other: W("Big2", "EUR"), otherMinor: null },

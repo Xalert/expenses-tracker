@@ -7,7 +7,7 @@ import { requireUser } from "@/lib/auth";
 import { isValidDate, todayInZone } from "@/lib/dates";
 import { isServiceError } from "@/lib/errors";
 import { formValues, serviceErrorState, zodErrorState, type FormState } from "@/lib/form";
-import { currencyDecimals, formatMoney, parseAmount } from "@/lib/money";
+import { amountTooLargeMessage, currencyDecimals, formatMoney, parseAmount } from "@/lib/money";
 import { MAX_RECURRING_INTERVAL, describeSchedule, isFrequency } from "@/lib/recurrence";
 import { safeReturnTo } from "@/lib/return-to";
 import { splitTagInput } from "@/lib/tags";
@@ -67,9 +67,10 @@ function amountFor(raw: string, currency: string): { minor: number } | { error: 
     const decimals = currencyDecimals(currency);
     return {
       error:
-        decimals === 0
+        amountTooLargeMessage(raw, currency) ??
+        (decimals === 0
           ? `Enter a whole amount in ${currency} (no decimals).`
-          : `Enter a valid amount in ${currency} (up to ${decimals} decimals).`,
+          : `Enter a valid amount in ${currency} (up to ${decimals} decimals).`),
     };
   }
   if (minor <= 0) return { error: "Enter an amount greater than zero." };

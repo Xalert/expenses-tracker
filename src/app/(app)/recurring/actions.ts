@@ -6,7 +6,7 @@ import { requireUser } from "@/lib/auth";
 import { isValidDate, todayInZone } from "@/lib/dates";
 import { isServiceError } from "@/lib/errors";
 import { formValues, serviceErrorState, type FormState } from "@/lib/form";
-import { currencyDecimals, parseAmount } from "@/lib/money";
+import { amountTooLargeMessage, currencyDecimals, parseAmount } from "@/lib/money";
 import { MAX_RECURRING_INTERVAL, isFrequency } from "@/lib/recurrence";
 import {
   deleteRecurring,
@@ -121,9 +121,10 @@ export async function updateRecurringAction(ruleId: number, _prev: FormState, fo
       const decimals = currencyDecimals(wallet.currency);
       if (minor === null) {
         fieldErrors.amount =
-          decimals === 0
+          amountTooLargeMessage(str("amount"), wallet.currency) ??
+          (decimals === 0
             ? `Enter a whole amount in ${wallet.currency} (no decimals).`
-            : `Enter a valid amount in ${wallet.currency} (up to ${decimals} decimals).`;
+            : `Enter a valid amount in ${wallet.currency} (up to ${decimals} decimals).`);
       } else if (minor <= 0) fieldErrors.amount = "Enter an amount greater than zero.";
       else amountMinor = minor;
     }
