@@ -9,6 +9,7 @@ import { parseListParams } from "@/components/transactions/list-params";
 import { convertMinor } from "@/lib/fx";
 import { formatMoney } from "@/lib/money";
 import { EntryForm } from "@/components/transactions/entry-form";
+import { RecurringForm } from "@/components/recurring/recurring-form";
 import { NoScriptFilters } from "@/components/transactions/no-script-filters";
 import { resolveWalletFilter } from "@/app/(app)/transactions/form-options";
 import { createWalletGroup } from "@/server/wallet-groups";
@@ -97,28 +98,65 @@ describe("UICODE: negative zero in converted amounts", () => {
 });
 
 describe("UICODE: the Add dialog over a full edit page", () => {
-  it("UICODE-5: the edit page's form and the Add dialog's form share no element ids", () => {
-    // /transactions/<id>/edit renders EntryForm without `idPrefix` (src/app/(app)/transactions/[id]/edit/page.tsx:53);
-    // the floating Add button (or N) opens @modal/(.)transactions/new over it, another EntryForm without one. The
-    // layout renders the page before the modal slot, so every label / aria reference in the dialog resolves to the
-    // page's field behind the scrim.
-    const wallets = [{ id: 1, name: "Cash", currency: "EUR", archived: false }];
-    const categories = [{ id: 10, name: "Food", kind: "expense" as const }];
-    const noop = async () => ({});
-    const html = renderToStaticMarkup(
-      <>
-        <main>
-          <EntryForm wallets={wallets} categories={categories} initial={{ kind: "expense", walletId: 1, categoryId: 10, amount: "5.00", date: "2026-12-01" }}
-            today="2026-12-09" transactionAction={noop} returnTo="/transactions" submitLabel="Save changes" canTransfer={false} draftKey="edit-5" />
-        </main>
-        <div role="dialog">
-          <EntryForm variant="dialog" wallets={wallets} categories={categories} initial={{ kind: "expense", walletId: 1, date: "2026-12-09" }}
-            today="2026-12-09" transactionAction={noop} transferAction={noop} returnTo="/" canTransfer={false} draftKey="new" />
-        </div>
-      </>,
-    );
-    const ids = [...html.matchAll(/ id="([^"]+)"/g)].map((m) => m[1]);
-    const dupes = [...new Set(ids.filter((id, i) => ids.indexOf(id) !== i))];
-    expect(dupes).toEqual([]);
+  // The floating Add button (or N) opens @modal/(.)transactions/new over any page; the layout renders the page before
+  // the modal slot, so a dialog id equal to one of the page's would make the dialog's labels and aria references
+  // resolve to the page's field behind the scrim. The dialog's EntryForm prefixes its ids ("add-").
+  const wallets = [
+    { id: 1, name: "Cash", currency: "EUR", archived: false },
+    { id: 2, name: "Bank", currency: "USD", archived: false },
+  ];
+  const categories = [{ id: 10, name: "Food", kind: "expense" as const }];
+  const noop = async () => ({});
+  const pages = {
+    "/transactions/<id>/edit": (
+      <EntryForm wallets={wallets} categories={categories} initial={{ kind: "expense", walletId: 1, categoryId: 10, amount: "5.00", date: "2026-12-01" }}
+        today="2026-12-09" transactionAction={noop} returnTo="/transactions" submitLabel="Save changes" canTransfer={false} draftKey="edit-5" />
+    ),
+    "/transactions/transfers/<id>/edit": (
+      <EntryForm wallets={wallets} categories={categories} initial={{ kind: "transfer", fromWalletId: 1, toWalletId: 2, amount: "5.00", receivedAmount: "6.00", date: "2026-12-01" }}
+        today="2026-12-09" transferAction={noop} returnTo="/transactions" submitLabel="Save changes" canTransfer draftKey="transfer-5" />
+    ),
+    "/recurring/<id>/edit": (
+      <RecurringForm action={noop} kind="expense" today="2026-12-09" wallets={wallets} categories={categories}
+        defaults={{ walletId: 1, categoryId: 10, amount: "5.00", note: "", frequency: "monthly", interval: 1, nextDate: "2026-12-20", endDate: "" }} />
+    ),
+  };
+  const dialogs = {
+    expense: (
+      <EntryForm variant="dialog" wallets={wallets} categories={categories} initial={{ kind: "expense", walletId: 1, date: "2026-12-09" }}
+        today="2026-12-09" transactionAction={noop} transferAction={noop} returnTo="/" canTransfer draftKey="new" repeat={{ frequency: "monthly" }} />
+    ),
+    transfer: (
+      <EntryForm variant="dialog" wallets={wallets} categories={categories} initial={{ kind: "transfer", fromWalletId: 1, toWalletId: 2, date: "2026-12-09" }}
+        today="2026-12-09" transactionAction={noop} transferAction={noop} returnTo="/" canTransfer draftKey="new" />
+    ),
+  };
+
+  for (const [path, page] of Object.entries(pages)) {
+    for (const [kind, dialog] of Object.entries(dialogs)) {
+      it(`UICODE-5: ${path} and the Add dialog (${kind}) share no element ids`, () => {
+        const html = renderToStaticMarkup(
+          <>
+            <main>{page}</main>
+            <div role="dialog">{dialog}</div>
+          </>,
+        );
+        const ids = [...html.matchAll(/ id="([^"]+)"/g)].map((m) => m[1]);
+        const dupes = [...new Set(ids.filter((id, i) => ids.indexOf(id) !== i))];
+        expect(dupes).toEqual([]);
+      });
+    }
+  }
+
+  it("UICODE-5: every id and id reference inside the dialog carries the prefix", () => {
+    for (const dialog of Object.values(dialogs)) {
+      const html = renderToStaticMarkup(dialog);
+      const refs = [...html.matchAll(/ (?:id|for|aria-labelledby|aria-describedby|aria-controls)="([^"]+)"/g)]
+        .flatMap((m) => m[1].split(" "))
+        // useId() ids (the form, popovers) are unique by construction.
+        .filter((id) => !id.startsWith("_") && !id.startsWith("«") && !id.startsWith(":"));
+      expect(refs.length).toBeGreaterThan(0);
+      expect(refs.filter((id) => !id.startsWith("add-"))).toEqual([]);
+    }
   });
 });

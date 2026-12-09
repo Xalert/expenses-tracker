@@ -127,6 +127,8 @@ function WalletSelectOptions({ wallets, disabledId }: { wallets: WalletOption[];
  * the form (`footerStart` holds the Delete form and the "Open as page" link), Cancel calls `onCancel`, and a result
  * with `ok` calls `onSaved(message)` (the inline update actions return form state instead of redirecting). Its ids
  * carry `idPrefix` so they cannot clash with the Add dialog opened over the list; the posted names are unchanged.
+ * The dialog's ids carry `idPrefix` too, "add-" by default: the floating Add button and N open it over any page,
+ * including the full edit pages (entry, transfer, repeating entry), whose forms use the plain ids.
  *
  * The category picker ends with "+ New category" (creates one of the current kind through `categoryAction` and
  * selects it, without leaving the form) and "Manage categories" (a link to /categories that first saves what was
@@ -144,7 +146,7 @@ export function EntryForm({
   submitLabel,
   canTransfer,
   variant = "page",
-  idPrefix = "",
+  idPrefix = variant === "dialog" ? "add-" : "",
   onCancel,
   onSaved,
   footerStart,
@@ -169,7 +171,7 @@ export function EntryForm({
   /** False when fewer than two wallets can take part in a transfer. */
   canTransfer: boolean;
   variant?: "page" | "dialog" | "inline";
-  /** Prefix for every element id (not for the field names), e.g. "edit-42-". */
+  /** Prefix for every element id (not for the field names), e.g. "edit-42-". Default "add-" in a dialog, else none. */
   idPrefix?: string;
   /** Inline: the Cancel button. */
   onCancel?: () => void;

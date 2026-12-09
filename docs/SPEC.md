@@ -1494,7 +1494,9 @@ at a time it has a currency switch (`?currency=XXX`, see `pickDefaultCurrency`).
   - As built (step 6): one `EntryForm` (`components/transactions/entry-form.tsx`) with `variant: 'page' | 'dialog'`
     serves the dialog (`NewEntry variant="dialog"` from the intercepted route), the full page and both edit pages;
     it also takes `today` (the user's, `todayInZone(user.timeZone)` on the server, so the pills are in the account's zone and render the same on server and client).
-    **Dialog variant:** no `Card`; posts a hidden `mode=dialog`. With it `createTransactionAction` /
+    **Dialog variant:** no `Card`; its element ids are prefixed `add-` (the `idPrefix` default for the dialog; names
+    unchanged), since the Add button and N open it over any page, the full edit pages (entry, transfer, repeating
+    entry) included, whose forms use the plain ids; posts a hidden `mode=dialog`. With it `createTransactionAction` /
     `createTransferAction` call `revalidatePath("/", "layout")` and return `{ ok: true, message }` instead of
     redirecting — `message` is "Added €12.40 to Food" or "Moved €20.00 from Cash to Revolut USD", formatted on the
     server. On `ok`: with "Keep open for another" checked, the form remounts (amount and note empty; type, wallet,
