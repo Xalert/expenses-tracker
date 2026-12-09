@@ -110,12 +110,16 @@ describe("maintenance", () => {
 });
 
 describe("demo login line", () => {
+  let db: DB;
+  beforeEach(async () => {
+    db = await useFreshDb();
+  });
+
   it("reads the same everywhere", () => {
     expect(demoLoginLine()).toBe("[demo] Sign in with user ID demo / password demo-password (if unchanged)");
   });
 
   it("is logged once, outside production, only when the demo user exists", async () => {
-    const db = await useFreshDb();
     const log = vi.spyOn(console, "log").mockImplementation(() => {});
     try {
       expect(await logDemoLogin(db, "development")).toBe(false); // no demo user yet

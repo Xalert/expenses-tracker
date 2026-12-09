@@ -1,6 +1,6 @@
 // Audit UICODE: component-level findings, rendered to HTML (the test setup has no DOM).
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: () => {}, refresh: () => {}, back: () => {} }) }));
 
@@ -14,9 +14,16 @@ import { NoScriptFilters } from "@/components/transactions/no-script-filters";
 import { resolveWalletFilter } from "@/app/(app)/transactions/form-options";
 import { createWalletGroup } from "@/server/wallet-groups";
 import { archiveWallet, createWallet, listWallets } from "@/server/wallets";
+import type { DB } from "@/db";
 import { makeUser, useFreshDb } from "../helpers";
 
 describe("UICODE: FilterChips with a wallet filter outside the offered wallets", () => {
+  // In a hook, not the test body: the database's start-up must not count against the test's timeout (REVIEW-5).
+  let db: DB;
+  beforeEach(async () => {
+    db = await useFreshDb();
+  });
+
   it("UICODE-3: ?wallet=<a wallet of another group> marks the Wallet chip active, as the list is filtered by it", () => {
     // SPEC "wallet groups": an explicit `wallet` filter wins over the selected group, so the list shows wallet 9's
     // entries; the page passes only the selected group's wallets to the chips (transactions/page.tsx:98, 196).
@@ -66,7 +73,6 @@ describe("UICODE: FilterChips with a wallet filter outside the offered wallets",
   });
 
   it("UICODE-3: the page resolves ?wallet= across all the user's wallets (another group, archived), not another user's", async () => {
-    const db = await useFreshDb();
     const alice = await makeUser(db, "alice@example.com");
     const bob = await makeUser(db, "bob@example.com");
     const home = await createWallet(alice.id, { name: "Cash", currency: "EUR", initialBalanceMinor: 0 });
