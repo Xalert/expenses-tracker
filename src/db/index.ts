@@ -88,7 +88,9 @@ export function migrationNotice(status: MigrationStatus): { warn: boolean; text:
 
 /** Open a pooled connection and apply pending migrations (one transaction; rolled back as a whole on error). */
 export async function createDatabase(url?: string): Promise<DB> {
-  const pool = new Pool({ connectionString: resolveDatabaseUrl(url), max: 10 });
+  // A database host that drops packets fails a connection after 10 s instead of the OS TCP timeout (minutes); the
+  // same limit applies to a request waiting for a free client of the 10.
+  const pool = new Pool({ connectionString: resolveDatabaseUrl(url), max: 10, connectionTimeoutMillis: 10_000 });
   // An idle client dropping (server restart) must not crash the process; the pool replaces it.
   pool.on("error", (err) => console.error("[db] idle client error:", err.message));
   const db = drizzlePg({ client: pool, schema });

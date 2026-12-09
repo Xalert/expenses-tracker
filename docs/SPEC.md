@@ -159,10 +159,10 @@ bigint is `numeric`, `count` is `bigint`) are mapped to `number` in the queries.
 | `users` | `id`, `username` (the "user ID": stored lowercased, required), `email` (nullable; stored lowercased), `firstName` (nullable), `lastName` (nullable), `passwordHash`, `timeZone` (`time_zone`, nullable: the account's IANA time zone, canonical spelling; migration `0004_account-time-zone`), `createdAt`; unique expression indexes `users_username_lower_uq` on `lower(username)` and `users_email_lower_uq` on `lower(email)` (migration `0002_lower-unique-users`; NULL emails never collide) |
 | `sessions` | `id`, `tokenHash` (unique, sha256 of the cookie token), `userId` → users (cascade), `expiresAt`, `createdAt`, `userAgent` (`user_agent`, nullable: the `User-Agent` at sign-in, trimmed, at most 256 characters), `lastUsedAt` (`last_used_at`, default now; migration `0006_sessions-devices`, which sets it to `created_at` for sessions that already existed) |
 | `wallet_groups` | `id`, `userId` → users (cascade), `name`, `position` (int, display order), `color` (nullable, a palette key), `archivedAt` (nullable), `createdAt`; index on `userId` (names are unique per user ignoring case, checked in the service) |
-| `wallets` | `id`, `userId` → users (cascade), `groupId` → wallet_groups (restrict), `name`, `currency` (3-letter code), `initialBalanceMinor` (int, may be negative), `archivedAt` (nullable), `createdAt`; indexes on `userId` and `groupId` |
+| `wallets` | `id`, `userId` → users (cascade), `groupId` → wallet_groups (restrict), `name`, `currency` (3-letter code), `initialBalanceMinor` (bigint, may be negative), `archivedAt` (nullable), `createdAt`; indexes on `userId` and `groupId` |
 | `categories` | `id`, `userId` → users (cascade), `name`, `kind` (`expense`\|`income`), `archivedAt` (nullable, added by `0003_categories-archive`), `color` (nullable, a key of the wallet-group palette; migration `0007`), `createdAt`; unique (`userId`, `kind`, `name`) |
 | `transfers` | `id`, `userId` → users (cascade), `date`, `note` (nullable), `createdAt` |
-| `transactions` | `id`, `userId` → users (cascade), `walletId` → wallets (restrict), `kind` (`expense`\|`income`\|`transfer_out`\|`transfer_in`), `categoryId` → categories (restrict, null for transfer legs), `amountMinor` (int > 0), `date` (`YYYY-MM-DD`), `note` (nullable), `transferId` → transfers (cascade, null for non-transfers), `recurringId` → recurring_transactions (**set null**; the rule that created the entry, migration `0007`), `createdAt`; indexes on (`userId`, `date`), (`walletId`, `date`), (`transferId`), (`recurringId`) |
+| `transactions` | `id`, `userId` → users (cascade), `walletId` → wallets (restrict), `kind` (`expense`\|`income`\|`transfer_out`\|`transfer_in`), `categoryId` → categories (restrict, null for transfer legs), `amountMinor` (bigint > 0), `date` (`YYYY-MM-DD`), `note` (nullable), `transferId` → transfers (cascade, null for non-transfers), `recurringId` → recurring_transactions (**set null**; the rule that created the entry, migration `0007`), `createdAt`; indexes on (`userId`, `date`), (`walletId`, `date`), (`transferId`), (`recurringId`) |
 | `budgets` | a monthly spending limit: `id`, `userId` → users (cascade), `categoryId` → categories (cascade; **NULL = the overall budget**), `currency` (3 letters), `amountMinor` (> 0), `createdAt`; partial unique indexes: one per (`userId`, `categoryId`) where a category is set, one per `userId` where it is NULL. One amount for every month (no history) |
 | `recurring_transactions` | a repeating expense or income: `id`, `userId` → users (cascade), `walletId` → wallets (cascade), `kind` (`expense`\|`income`), `categoryId` → categories (restrict), `amountMinor` (> 0), `note` (nullable), `frequency` (`daily`\|`weekly`\|`monthly`\|`yearly`), `interval` (int ≥ 1), `startDate`, `endDate` (nullable, inclusive), `nextDate` (nullable: the next occurrence not yet turned into an entry, NULL once ended), `pausedAt` (nullable), `createdAt`; index on `userId` |
 | `tags` | `id`, `userId` → users (cascade), `name`, `createdAt`; unique (`userId`, `lower(name)`) |
@@ -415,14 +415,14 @@ scripts/seed.ts  scripts/generate-icons.mjs  tests/  drizzle/
 
 `src/db/index.ts`: `getDb(): Promise<DB>` (a memoized promise on `globalThis`, so it survives HMR: connects, applies
 pending migrations once, then resolves; concurrent first calls share it; a failed attempt clears it so the next call
-retries), `createDatabase(url)` (async, for scripts), `createTestDatabase()` (async; in-memory PGlite plus its
-migrator, for tests), `setDb(db | undefined)` (tests), `describeDatabase(url)` (the URL with the password masked),
+retries), `createDatabase(url)` (async, for scripts), `setDb(db | undefined)` (tests), `describeDatabase(url)` (the URL with the password masked),
 `DEFAULT_DEV_DATABASE_URL`, `type DB` (`PgDatabase<PgQueryResultHKT, typeof schema>`, so node-postgres and PGlite
 both fit) and `type DBOrTx`. `DATABASE_URL` is a `postgres://` / `postgresql://` URL (required in production; the
 development default is `postgres://expenses:expenses@localhost:5433/expenses`). The runtime driver is `pg`'s `Pool`
-(max 10). Migrations folder: `MIGRATIONS_DIR` or `<cwd>/drizzle`; `next.config.ts` traces `drizzle/**` into
-`.next/standalone`, so `node server.js` run from `.next/standalone` auto-migrates without extra copying.
-`.next/standalone` auto-migrates without extra copying.
+(max 10, `connectionTimeoutMillis` 10 000: a host that drops packets fails the connection, and so the first
+`getDb()`, after 10 s instead of the OS TCP timeout; a request waiting for a free client gives up after the same 10 s). Migrations folder: `MIGRATIONS_DIR` or `<cwd>/drizzle`; `next.config.ts` traces `drizzle/**` into
+`.next/standalone`, so `node server.js` run from `.next/standalone` auto-migrates without extra copying. `src/db/test.ts` (not
+imported by the app) holds `createTestDatabase()` (async; in-memory PGlite plus its migrator, for tests).
 
 ## Service layer (`src/server/*`, server-only, every function takes `userId` first)
 
@@ -2868,8 +2868,8 @@ Vercel or any hosted platform; remove any create-next-app Vercel boilerplate (RE
 - `next.config`: `output: 'standalone'` (+ `outputFileTracingIncludes` for `drizzle/**` and
   `scripts/reset-password.mjs`, so the migrations are inside `.next/standalone/drizzle` and the script in
   `.next/standalone/scripts`). The standalone server still needs `.next/static` → `.next/standalone/.next/static`
-  and `public/` → `.next/standalone/public` copied in (Next's standard standalone step). `public/` only holds a
-  `.gitkeep` today. `pg` is in `serverExternalPackages`; it is pure JavaScript and is traced into
+  and `public/` → `.next/standalone/public` copied in (Next's standard standalone step). `public/` holds the
+  home-screen icons (`apple-touch-icon.png`, `icons/`) and a `.gitkeep`. `pg` is in `serverExternalPackages`; it is pure JavaScript and is traced into
   `.next/standalone/node_modules` like any other dependency.
   No telemetry (`NEXT_TELEMETRY_DISABLED=1` in the image).
 - **Runtime configuration is environment-only** (documented in `.env.example` and `docs/SELF-HOSTING.md` → Settings):
@@ -3013,8 +3013,9 @@ Vercel or any hosted platform; remove any create-next-app Vercel boilerplate (RE
   (`id-token: write`, `cosign sign --yes ghcr.io/<repo>@<digest>`). The workflow passes actionlint.
 - **Image contents.** The build stage removes `sharp`, `@img/*` (libvips), `detect-libc` and `semver` from
   `.next/standalone/node_modules`: Next's own server trace pulls them in for the image optimiser, which is off
-  (`images.unoptimized`), and `outputFileTracingExcludes` does not apply to that trace. The runner stage has a
-  marked place for operator scripts (one `COPY` per script).
+  (`images.unoptimized`), and `outputFileTracingExcludes` does not apply to that trace. Operator scripts
+  (`reset-password.mjs`) are copied into `.next/standalone/scripts` in the build stage, so the runner stage's single
+  `COPY` of the standalone output brings them; they may import only what that output ships (e.g. `pg`).
 - **Releases.** `make release VERSION=X.Y.Z [DRY_RUN=1] [PUSH=1]` → `node scripts/release.mjs X.Y.Z [--dry-run]
   [--push]`. Refuses unless: `X.Y.Z` (no pre-release), newer than the newest `vX.Y.Z` tag and not an existing tag;
   on `main`; `git status --porcelain` empty; after `git fetch --tags origin main`, `HEAD` equals `origin/main`;
