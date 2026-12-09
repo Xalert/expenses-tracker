@@ -1,6 +1,8 @@
 // Tag names (pure; shared by the services, the importer and the entry form). A tag is a free label on an expense or
 // income ("holiday 2026", "reimbursable"); see SPEC "Tags".
 
+import { compareCategoryNames } from "./category-order";
+
 export const MAX_TAG_NAME_LENGTH = 40;
 export const MAX_TAGS_PER_ENTRY = 10;
 /** What separates tags in the entry form's text field and in the CSV `tags` cell (written as ", "). */
@@ -58,13 +60,12 @@ export function tagListProblem(names: readonly string[]): string | null {
   return null;
 }
 
-/** Display / storage order: lower-cased name by code point, then as given (stable). */
+/** Tag names lower-cased, by code point: the same comparison as category names (`compareCategoryNames`). */
+export const compareTagNames = compareCategoryNames;
+
+/** Display / storage order: lower-cased name by code point (`compareTagNames`), then as given (stable). */
 export function sortTagNames(names: readonly string[]): string[] {
-  return [...names].sort((a, b) => {
-    const x = tagKey(a);
-    const y = tagKey(b);
-    return x < y ? -1 : x > y ? 1 : 0;
-  });
+  return [...names].sort(compareTagNames);
 }
 
 /** The text of an entry's tags in a form field or a CSV cell: "holiday 2026, reimbursable". */

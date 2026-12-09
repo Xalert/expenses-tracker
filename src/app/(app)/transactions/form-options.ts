@@ -1,6 +1,7 @@
 import "server-only";
 import type { CategoryOption, EntryInitialValues, WalletOption } from "@/components/transactions/entry-form";
 import type { TagOption } from "@/components/transactions/tags-field";
+import { parseIdText } from "@/lib/ids";
 import { minorToInputValue } from "@/lib/money";
 import { joinTags } from "@/lib/tags";
 import { listCategories, type CategoryView } from "@/server/categories";
@@ -85,10 +86,7 @@ export function param(value: string | string[] | undefined): string | undefined 
 
 /** Positive integer id from a route/search param, else null. */
 export function parseId(value: string | string[] | undefined): number | null {
-  const v = param(value);
-  if (!v || !/^[1-9]\d{0,14}$/.test(v)) return null;
-  const id = Number(v);
-  return id <= 2147483647 ? id : null; // a Postgres integer
+  return parseIdText(param(value));
 }
 
 type Initial = EntryInitialValues;

@@ -26,15 +26,24 @@ export async function loginAction(_prev: FormState, formData: FormData): Promise
   const addrKey = address === null ? null : `ip:${address}`;
   const wait = Math.max(limits.identifier.retryAfterMs(idKey), addrKey ? limits.address.retryAfterMs(addrKey) : 0);
   if (wait > 0) return { message: tooManyAttemptsMessage(wait), values };
+  // Counted as a failure before the (slow) password check, in the same synchronous step as the test above, so
+  // parallel attempts cannot all get past the limit; a success takes it back.
+  limits.identifier.recordFailure(idKey);
+  if (addrKey) limits.address.recordFailure(addrKey);
 
-  const user = await authenticateUser(parsed.data.identifier, parsed.data.password);
-  if (!user) {
-    limits.identifier.recordFailure(idKey);
-    if (addrKey) limits.address.recordFailure(addrKey);
-    return { message: "Invalid user ID, email or password", values };
+  let user: Awaited<ReturnType<typeof authenticateUser>>;
+  try {
+    user = await authenticateUser(parsed.data.identifier, parsed.data.password);
+  } catch (err) {
+    // No answer (e.g. the database is down) is not a wrong password.
+    limits.identifier.undoFailure(idKey);
+    if (addrKey) limits.address.undoFailure(addrKey);
+    throw err;
   }
+  if (!user) return { message: "Invalid user ID, email or password", values };
 
   limits.identifier.reset(idKey);
+  if (addrKey) limits.address.undoFailure(addrKey); // a success never counts against the address
   // The browser's zone (hidden field) becomes the account's only when it has none yet; invalid values are ignored.
   await adoptTimeZoneIfUnset(user.id, formData.get("timeZone"));
   await deleteExpiredSessions(); // every account's; createSession then only adds one

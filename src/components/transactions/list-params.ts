@@ -13,6 +13,7 @@
 import { isValidCurrency } from "@/lib/currencies";
 import { MAX_BOUND_LENGTH, parseAmountRange, type AmountRangeErrors } from "@/lib/amount-filter";
 import { formatDate, formatMonth, isValidDate, isValidPeriodMonth } from "@/lib/dates";
+import { parseIdText } from "@/lib/ids";
 // Type-only: this module also runs in the browser (the chip row).
 import type { TransactionFilters } from "@/server/transactions";
 
@@ -51,8 +52,9 @@ type SearchParams = Record<string, string | string[] | undefined>;
 
 const first = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v);
 
+/** A positive id a Postgres integer can hold (`parseIdText`), else undefined. */
 function id(v: string | undefined): number | undefined {
-  return v && /^[1-9]\d{0,14}$/.test(v) ? Number(v) : undefined;
+  return parseIdText(v) ?? undefined;
 }
 
 /** Every id in every value of the key (comma-separated), valid ones only, ascending, deduped, at most MAX_LIST_IDS. */

@@ -18,11 +18,12 @@ beforeEach(async () => {
 });
 
 describe("UICODE: URL ids and months", () => {
-  it("UICODE-1: /transactions?wallet=3000000000 (accepted by parseListParams) lists nothing instead of throwing", async () => {
+  it("UICODE-1: /transactions?wallet=3000000000 lists nothing instead of throwing (the parser drops the id)", async () => {
     const u = await makeUser(db, "a@example.com");
-    // What src/app/(app)/transactions/page.tsx:68-91 does with the URL.
+    // What src/app/(app)/transactions/page.tsx:68-91 does with the URL. An id past a Postgres integer is dropped like
+    // any other invalid value.
     const params = parseListParams({ wallet: "3000000000" });
-    expect(params.wallet).toBe(3000000000);
+    expect(params.wallet).toBeUndefined();
     const filters = listFilters(params, "2026-12");
     await expect(listTransactions(u.id, { ...filters, limit: 50, offset: 0 })).resolves.toMatchObject({ total: 0 });
   });

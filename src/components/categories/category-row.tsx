@@ -81,7 +81,7 @@ export function CategorySummary({
         </span>
         <span className="block truncate text-xs text-muted-foreground sm:inline sm:text-[13px]">
           <span className="hidden sm:inline"> · </span>
-          {category.monthCount} this month · {category.transactionCount} in all
+          {category.monthCount} this month · {category.scopeCount} in all
         </span>
       </span>
       {currency && share && (

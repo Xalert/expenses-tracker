@@ -11,6 +11,7 @@ import {
   changePassword,
   deleteAccount,
   isWrongPasswordError,
+  profileChangeChecksPassword,
   signOutOtherSessions,
   signOutSession,
   updateProfile,
@@ -21,7 +22,9 @@ const PASSWORD_FIELDS = ["currentPassword", "newPassword", "confirmPassword"];
 /**
  * Run `check` (a service call that verifies the user's current password) under the per-account limit shared by the
  * password, profile and deletion forms: refused while the account is locked out, a wrong password counts as a
- * failure, a success clears the count. Other errors pass through untouched.
+ * failure, a success clears the count. Other errors pass through untouched. The attempt is counted before the (slow)
+ * check, in the same synchronous step as the lockout test, so parallel attempts cannot all get through; it is taken
+ * back when the check ends any other way than with a wrong password.
  */
 async function withPasswordLimit<T>(
   userId: number,
@@ -31,12 +34,13 @@ async function withPasswordLimit<T>(
   const key = accountKey(userId);
   const wait = limiter.retryAfterMs(key);
   if (wait > 0) return { locked: true, message: tooManyAttemptsMessage(wait, "password") };
+  limiter.recordFailure(key);
   try {
     const value = await check();
     limiter.reset(key);
     return { locked: false, value };
   } catch (err) {
-    if (isWrongPasswordError(err)) limiter.recordFailure(key);
+    if (!isWrongPasswordError(err)) limiter.undoFailure(key);
     throw err;
   }
 }
@@ -97,8 +101,9 @@ export async function updateProfileAction(_prev: FormState, formData: FormData):
 
   let saved: Awaited<ReturnType<typeof updateProfile>>;
   try {
-    // The limit only applies when a password was given (a names-only change checks none).
-    const result = parsed.data.currentPassword
+    // The limit applies only when the password is really checked (the user ID or email changes): a names-only change
+    // checks none, so it is never refused and its "success" must not clear the count.
+    const result = (await profileChangeChecksPassword(user.id, parsed.data))
       ? await withPasswordLimit(user.id, () => updateProfile(user.id, parsed.data))
       : { locked: false as const, value: await updateProfile(user.id, parsed.data) };
     if (result.locked) return { message: result.message, values };

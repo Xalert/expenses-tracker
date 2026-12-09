@@ -93,6 +93,14 @@ this file in the same change and call the deviation out in your final report.
 - **Money** is stored as integer **minor units** (`amountMinor`), never floats. The number of decimals comes
   from the currency (`Intl.NumberFormat(..., {style:'currency', currency}).resolvedOptions().maximumFractionDigits`
   — JPY 0, EUR 2, KWD 3). Stored amounts are always **positive**; the sign comes from the transaction kind.
+  **Cap:** an amount (an entry's, a transfer's received amount, a budget) and the absolute value of an initial
+  balance or a reconciled balance are at most `MAX_AMOUNT_MINOR` = 10^13 minor units (`src/lib/money.ts`; e.g.
+  €100,000,000,000.00, ¥10,000,000,000,000, KWD 10,000,000,000.000), so formatting stays exact and sums keep their
+  precision. `parseAmount` returns null above it (the forms then say "The largest amount is €100,000,000,000.00.",
+  `amountTooLargeMessage`), the services refuse it (VALIDATION on the amount field: `assertPositiveAmount` "That
+  amount is too large.", "That initial balance is too large.", "That balance is too large."), and every import
+  format refuses it as a problem (CSV through `parseAmount`, Spendee through `parseDecimalRounded`, the backup's
+  zod schema), so nothing above it can be stored by any path.
 - **Wallet** (a.k.a. account): belongs to one user and to exactly one **wallet group** (see "Wallet groups"), has a name, one ISO-4217 currency (immutable after
   creation), and an initial balance. `balance = initial + Σ income + Σ transfer_in − Σ expense − Σ transfer_out`,
   over the entries dated **on or before a day**. A wallet's balance, wherever it is shown as its current balance
@@ -247,6 +255,9 @@ budgets explicitly, before the wallets and categories they point at.
     needed for it; NOT_FOUND for an unknown user; a unique violation from a
     lost race is mapped to the field by `userConflictFromError(err)` (shared with `registerUser`, keyed on the index
     names `USERNAME_UNIQUE_INDEX` / `EMAIL_UNIQUE_INDEX` exported by `src/db/schema.ts`).
+    `profileChangeChecksPassword(userId, input): Promise<boolean>` says whether `updateProfile` would verify the
+    password (one was given and the user ID or email changes, the same rule; false for input it would refuse first
+    and for an unknown user): the action applies the password limit only then.
   - Action: `updateProfileAction` (`requireUser()`, zod shape, service, `serviceErrorState`); never echoes the
     password; success returns `{ ok: true, message: "Profile saved.", values: <saved values> }` and the form is keyed
     on the result.
@@ -262,7 +273,7 @@ budgets explicitly, before the wallets and categories they point at.
   - Services (`src/server/users.ts`): `listSessions(userId, currentTokenHash, now?): Promise<SessionView[]>`
     (`SessionView = { id, userAgent, createdAt, lastUsedAt, current }`, never the token hash);
     `signOutSession(userId, sessionId, keepTokenHash): Promise<void>` (deletes only a session of that user other
-    than `keepTokenHash`; NOT_FOUND otherwise); `signOutOtherSessions(userId, keepTokenHash): Promise<number>`
+    than `keepTokenHash`; NOT_FOUND otherwise, also for an id a Postgres integer cannot hold); `signOutOtherSessions(userId, keepTokenHash): Promise<number>`
     (`keepTokenHash: string | null`, null = all). Actions: `signOutSessionAction`, `signOutOtherDevicesAction()`.
   - **Recording:** `createSession` stores the request's `User-Agent` (`storedUserAgent`). `getCurrentUser` marks
     the session used when its `lastUsedAt` is at least `SESSION_TOUCH_INTERVAL_MS` (5 minutes) old
@@ -291,11 +302,16 @@ budgets explicitly, before the wallets and categories they point at.
     a trusted proxy a value cannot be told from a forged one); `true` → the first hop; `N` → the Nth hop from the
     right, and no address when the header has fewer hops. No address → only the identifier limit. A refused attempt does not check the password and
     answers "Too many sign-in attempts. Try again in N minutes." (N rounded up), whether or not the account exists.
-    A successful sign-in resets the identifier's counter (not the address's).
+    A successful sign-in resets the identifier's counter (not the address's). An attempt is counted as a failure
+    before its password check, in the same synchronous step as the lockout test, so parallel attempts cannot all be
+    checked (`RateLimiter.recordFailure` first); a success takes it back (`reset` on the identifier, `undoFailure`
+    on the address), as does a check that ends with an error instead of an answer.
   - `/account`: the current-password checks of the password change, the profile change and the deletion share one
     counter per signed-in user (5 failures / 15 minutes, "Too many password attempts. Try again in N minutes.").
-    Only a wrong password counts (`isWrongPasswordError`); a missing one does not. A names-only profile change
-    checks no password and is never refused.
+    Only a wrong password counts (`isWrongPasswordError`); a missing one does not. The attempt is counted before the
+    check and taken back (`undoFailure`) when it ends any other way than with a wrong password, so parallel attempts
+    cannot all be checked. A names-only profile change checks no password and is never refused, even with text in
+    the password field (`profileChangeChecksPassword`); it neither counts nor clears the count.
   - The memory is bounded: at 10 000 keys expired entries are pruned, then the oldest.
 - **Forgotten password.** There is no email-based reset. `/login` says "Forgot your password? Ask the administrator
   of this server to reset it." The administrator runs `scripts/reset-password.mjs <user ID or email>` (in the
@@ -502,7 +518,8 @@ getWallet(userId, walletId, { balanceOn }): WalletWithBalance | null
 createWallet(userId, { name, currency, initialBalanceMinor }): WalletView      // name trimmed 1–60 chars; currency upper-cased + validated; initial may be negative
 updateWallet(userId, walletId, { name, initialBalanceMinor }): WalletView     // currency is immutable
 archiveWallet(userId, walletId): WalletView / unarchiveWallet(userId, walletId): WalletView
-deleteWallet(userId, walletId): void                                           // CONFLICT if it has transactions
+deleteWallet(userId, walletId): void                                           // CONFLICT if it has transactions; the wallet row is
+                                                                               // locked FOR UPDATE first, so an entry being added commits first and is seen
 
 // reconcile.ts
 BALANCE_ADJUSTMENT = "Balance adjustment"                                      // the category name (the entry has no note)
@@ -513,7 +530,8 @@ listWalletClosingBalances(userId, walletId, through): { initialBalanceMinor; clo
 reconcileWallet(userId, walletId, { actualBalanceMinor, date }, { today }):
   { trackedBalanceMinor; actualBalanceMinor; differenceMinor; transaction: TransactionView | null; categoryCreated: boolean }
 //   the rule under Domain rules → Reconciling. NOT_FOUND (no field) for a missing / another user's wallet; VALIDATION
-//   (no field) for an archived wallet or group, field `actualBalance` (not a safe integer, or a difference beyond it),
+//   (no field) for an archived wallet or group, field `actualBalance` (not a safe integer, its absolute value or the
+//   difference above MAX_AMOUNT_MINOR),
 //   field `date` (invalid, or after `today`: "Choose today or an earlier date."). One DB transaction: the wallet row
 //   is locked FOR UPDATE, the balance read, the category found or created (insert … on conflict do nothing, then
 //   read; read FOR SHARE like createTransaction) and the entry inserted, so two submissions cannot both add it.
@@ -536,7 +554,8 @@ changeCategoryKind(userId, categoryId, { kind }): CategoryView & { budgetRemoved
 archiveCategory(userId, categoryId): CategoryView / unarchiveCategory(userId, categoryId): CategoryView   // NOT_FOUND; idempotent (first archive date kept)
 deleteCategory(userId, categoryId, opts?: { moveToCategoryId?: number | null; moveToNewCategoryName?: string | null }):
   { movedTransactions: number; movedTo: CategoryView | null }
-// deleteCategory: NOT_FOUND if not owned. Unused → deleted (both options ignored, nothing created). In use:
+// deleteCategory: NOT_FOUND if not owned. The category row is locked FOR UPDATE first (as for a kind change), so an
+// entry being filed under it commits first and counts as use. Unused → deleted (both options ignored, nothing created). In use:
 // - moveToNewCategoryName (a string; wins over moveToCategoryId) → a new category of the same kind, same name rules
 //   as createCategory, errors on field moveToNewCategoryName (VALIDATION, or CONFLICT when the name is taken —
 //   including by the category being removed);
@@ -582,7 +601,7 @@ deleteTransaction(userId, id): void                                // rejects tr
 // "This wallet is in the archived group “X”. Unarchive the group first.") — except that an existing transaction may stay
 // on the wallet it already belongs to when edited (`closedWalletMessage` in wallets.ts); category owned (NOT_FOUND) with kind === transaction kind
 // (VALIDATION, field categoryId) and not archived (VALIDATION, field categoryId) — except that an existing
-// transaction may keep the archived category it already has when edited; amountMinor safe integer > 0; valid date; note trimmed, ≤ 500 chars, '' → null.
+// transaction may keep the archived category it already has when edited; amountMinor safe integer > 0 and ≤ MAX_AMOUNT_MINOR; valid date; note trimmed, ≤ 500 chars, '' → null.
 
 // transfers.ts
 type TransferView = { id; date; note; from: { walletId; walletName; currency; amountMinor }; to: { walletId; walletName; currency; amountMinor } }
@@ -592,7 +611,7 @@ createTransfer(userId, TransferInput): TransferView
 updateTransfer(userId, transferId, TransferInput): TransferView     // rewrites the transfer row and both legs atomically
 deleteTransfer(userId, transferId): void                            // removes the transfer and both legs
 // Rules: from ≠ to (VALIDATION, field toWalletId); both wallets owned (NOT_FOUND, field fromWalletId/toWalletId) and not
-// archived — except a wallet the transfer already used on the same side when editing; same currency ⇒ received = sent
+// archived — except a wallet the transfer already used (on either side) when editing; same currency ⇒ received = sent
 // (receivedAmountMinor ignored); different currency ⇒ receivedAmountMinor required and > 0 (field receivedAmount).
 
 // bulk.ts (bulk edit on /transactions; each call one DB transaction, all or nothing, target rows locked FOR UPDATE)
@@ -695,9 +714,12 @@ listDayTotals(userId, filters: TransactionFilters, dates: string[]): { date; cur
 // TransactionFilters gains `month?: 'YYYY-MM'`: the month's first to last day, unless `from` or `to` is given (then
 // the month is ignored, but still validated: invalid → VALIDATION, field `month`). It applies to the CSV export too.
 // categories.ts change
-type CategoryWithMonthUsage = CategoryWithUsage & { monthCount: number; monthAmountMinor: number }
-listCategoriesWithUsage(userId, opts?: { month?: string; currency?: string }): CategoryWithMonthUsage[]
+type CategoryWithMonthUsage = CategoryWithUsage & { scopeCount: number; monthCount: number; monthAmountMinor: number }
+listCategoriesWithUsage(userId, opts?: { month?: string; currency?: string; groupId?: number }): CategoryWithMonthUsage[]
 //   monthCount over all currencies; monthAmountMinor in opts.currency only (0 without it); both 0 without opts.month.
+//   opts.groupId narrows scopeCount ("M in all" on /categories), monthCount and monthAmountMinor to the group's
+//   wallets; transactionCount and recurringCount are always account-wide, like the usage checks of deleteCategory /
+//   changeCategoryKind, and are what the row uses to offer plain Remove, move-and-remove and the kind change.
 //   Invalid month / currency → VALIDATION (field month / currency)
 ```
 
@@ -715,7 +737,8 @@ as the message for another kind). See "/transactions/new".
 
 `src/lib/money.ts`: `currencyDecimals(code)`, `parseAmount(input: string, currency, opts?: { allowNegative?: boolean }): number | null`
 (accepts `12`, `12.5`, `12,50`, `1 234.56`, `1,234.56`, `1.234,56`; a lone `,` is always the decimal separator; rejects
-more decimals than the currency allows, negatives unless `allowNegative` (use it for a wallet's initial balance), junk;
+more decimals than the currency allows, negatives unless `allowNegative` (use it for a wallet's initial balance), junk,
+a magnitude above `MAX_AMOUNT_MINOR` (`amountTooLargeMessage(input, currency)` gives the message for that case, null otherwise);
 returns `0` for zero — callers that need > 0 must check), `formatMoney(minor, currency, opts?: { signed?: boolean })`
 (en-US, narrow symbol, e.g. `-€12.50`, `+$3.00`, `¥1,500`), `minorToInputValue(minor, currency)` (e.g. `"1234.50"`).
 `src/lib/currencies.ts`: `CURRENCIES: { code, name }[]` from `Intl.supportedValuesOf('currency')` with English display
@@ -1150,7 +1173,9 @@ at a time it has a currency switch (`?currency=XXX`, see `pickDefaultCurrency`).
       valid bounds), `from`, `to`, `q`, `page`, `currency` (a valid uppercase code; only picks the strip's currency,
       not a filter) and `select` (`1` = selection mode, `page` = selection mode with every shown row ticked; not a filter;
       kept by `listHref`, dropped by `exportCsvHref`). `listHref` writes commas unencoded; `toggleIdHref(params,
-      'categories' | 'tags', id)` adds or removes one id (page 1). Other invalid values are dropped. `resolveView(params, thisMonth)` → `{ type: 'month', month }`,
+      'categories' | 'tags', id)` adds or removes one id (page 1). Other invalid values are dropped, including an id a
+      Postgres integer cannot hold (above 2147483647; every URL and form id goes through `parseIdText` in
+      `src/lib/ids.ts`). `resolveView(params, thisMonth)` → `{ type: 'month', month }`,
       `{ type: 'all' }` or `{ type: 'range', from?, to? }` (any `from`/`to` wins over `month`); `listFilters` turns
       that into `TransactionFilters`. `hasFilters` counts a month only when it differs from the current one
       (`?month=<current>` is not a filter) and ignores `currency` and `page`. `monthHref` / `dayHref` keep the other
@@ -1671,7 +1696,7 @@ type MonthBudgets = { month; budgets: BudgetProgress[] /* overall first, then th
 listBudgets(userId): BudgetView[]                                              // overall first, then by category id
 setBudget(userId, { categoryId: number | null; currency; amountMinor }): BudgetView   // create or replace in place.
 //   VALIDATION: currency not a code (field currency) or not held ("Choose the currency of one of your wallets (EUR, JPY).",
-//   or "Add a wallet first…" without wallets; field currency); amountMinor not a positive safe integer (field amount);
+//   or "Add a wallet first…" without wallets; field currency); amountMinor not a positive safe integer ≤ MAX_AMOUNT_MINOR (field amount);
 //   an income category (field categoryId). NOT_FOUND (field categoryId): missing or another user's category.
 //   Reads the category FOR SHARE (a concurrent kind change waits); a unique violation from a simultaneous first
 //   write retries as a replace.
@@ -1784,7 +1809,7 @@ per-bank presets) is **out of scope** for the app; the separate Statement Import
   the signed-in user, and answer with `Content-Disposition: attachment` and `Cache-Control: no-store`.
 - The CSV export accepts the same filter query parameters as `/transactions` (wallet, kind, category and tag — one
   id or several, comma-separated —, min, max, from, to, q; an invalid amount bound answers 400 with the reason as
-  `{ error }`, and the list's link leaves such a bound out) and `group` (a wallet group id, ignored when `wallet` is given) and exports **all** matching rows (no pagination). It
+  `{ error }`, and the list's link leaves such a bound out) and `group` (a wallet group id, `parseIdText`, dropped when invalid; ignored when `wallet` is given) and exports **all** matching rows (no pagination). It
   starts with one wallet row per name + currency for every wallet the exported rows use and, when no filter other than
   `wallet` / `group` is given, for every wallet in that scope (unused ones too). Same-named wallets of one currency
   share one wallet row (a CSV merges them): initial balances summed, archived only when all are (latest date), the
@@ -1879,7 +1904,7 @@ per-bank presets) is **out of scope** for the app; the separate Statement Import
   it showed (transactions, transfers, duplicates, new wallets / groups / categories) and lists each number that
   differs ("11 transactions (preview: 12)"), or that problems appeared that the preview did not have.
 - The file is untrusted input: validate with zod, cap sizes and string lengths with the same rules as the
-  services (names, notes, amounts > 0, safe integers, valid ISO currencies, kind/category match, from ≠ to,
+  services (names, notes, amounts > 0 and ≤ MAX_AMOUNT_MINOR, |initial balance| ≤ MAX_AMOUNT_MINOR, valid ISO currencies, kind/category match, from ≠ to,
   cross-currency transfers need a received amount), ignore unknown fields, reject unknown `version`s.
 - Everything is created under the signed-in user; nothing in the file can reference or affect another user.
 
@@ -1920,8 +1945,8 @@ There is no export in provider formats.
   - Date: `YYYY-MM-DD`, optionally followed by ` HH:MM` or ` HH:MM:SS` (or `T` instead of the space); an impossible
     date or time is a problem. Other formats (e.g. `29.04.2019`) are problems — Spendee doesn't write them.
   - Amount: `[+|-]digits[.digits]` only (no decimal comma, grouping or exponent). `-0` / `0` is "must not be zero";
-    an amount that only becomes zero by rounding says what it rounds to. Magnitudes beyond `Number.MAX_SAFE_INTEGER`
-    minor units are rejected. A rounded amount is one where a **non-zero** digit was dropped (`-30.500` is not
+    an amount that only becomes zero by rounding says what it rounds to. Magnitudes above `MAX_AMOUNT_MINOR`
+    (10^13 minor units) are rejected ("the largest amount is …"). A rounded amount is one where a **non-zero** digit was dropped (`-30.500` is not
     counted). One notice per currency, counting rows that are otherwise valid:
     `{ code: "amounts-rounded", count, message: "31 amounts had more decimals than RON allows and were rounded to 2 decimals." }`
     (0-decimal currencies: "…rounded to whole units.").
@@ -2262,7 +2287,8 @@ model"; migration `0007`).
   entries get the other tag (one link where an entry had both), the renamed tag is deleted, all in one DB transaction;
   the other tag keeps its spelling. Changing only the letter case of its own name is a plain rename.
 - **Deleting** a tag takes it off its entries; the entries stay.
-- Order wherever tags are listed: name lower-cased by code point, then id (sorted in JS). An entry's tags in the same
+- Order wherever tags are listed: name lower-cased by code point (`compareTagNames` in `src/lib/tags.ts`, the same
+  comparison as `compareCategoryNames`), then id (sorted in JS). An entry's tags in the same
   order.
 - Every query is scoped by `userId`; another user's tag behaves like a missing one (the filter by it matches nothing).
 
@@ -2610,8 +2636,10 @@ As built (step 1, data model and services):
   `listWalletGroups` counts archived wallets in `walletCount`.
 - Group narrowing is a condition on `wallets.group_id` (joined) or, in `filterConditions` and
   `listCategoriesWithUsage`, a subquery `wallet_id in (select id from wallets where group_id = ? and user_id = ?)`.
-  `listCategoriesWithUsage` puts it in the join on transactions, so categories without matching entries still
-  appear with zeros. An invalid (non-positive) `groupId` is VALIDATION on `groupId`; an id of another user
+  `listCategoriesWithUsage` puts it in the `CASE` of its scoped figures (`scopeCount`, `monthCount`,
+  `monthAmountMinor`), so categories without matching entries still appear with zeros and `transactionCount` stays
+  account-wide (since the 2026-12 audit, CORE-1: with a group selected, a category used only in another group was
+  offered plain Remove and the kind change, which the services then refused). An invalid (non-positive) `groupId` is VALIDATION on `groupId`; an id of another user
   is just empty.
 - `getMonthTimeline` takes `groupId` (ignored when `walletId` is set); `getMonthInsights` takes `groupId` and no
   `walletId`. `getWalletMonth` is per wallet and unchanged. `getDashboard`'s `recent` list is narrowed too.

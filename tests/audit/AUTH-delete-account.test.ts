@@ -37,14 +37,18 @@ async function fill(username: string) {
 
 const TABLES = ["wallet_groups", "wallets", "categories", "budgets", "recurring_transactions", "transfers", "transactions", "tags", "manual_exchange_rates", "sessions"];
 
+type Rows = { rows: { n: number }[] };
+
 async function counts(userId: number) {
   const out: Record<string, number> = {};
   for (const t of TABLES) {
-    const r = await db.execute(sql.raw(`select count(*)::int as n from "${t}" where user_id = ${userId}`));
-    out[t] = Number((r.rows[0] as { n: number }).n);
+    const r = (await db.execute(sql.raw(`select count(*)::int as n from "${t}" where user_id = ${userId}`))) as unknown as Rows;
+    out[t] = Number(r.rows[0]!.n);
   }
-  const tt = await db.execute(sql.raw(`select count(*)::int as n from transaction_tags tt join transactions t on t.id = tt.transaction_id where t.user_id = ${userId}`));
-  out.transaction_tags = Number((tt.rows[0] as { n: number }).n);
+  const tt = (await db.execute(
+    sql.raw(`select count(*)::int as n from transaction_tags tt join transactions t on t.id = tt.transaction_id where t.user_id = ${userId}`),
+  )) as unknown as Rows;
+  out.transaction_tags = Number(tt.rows[0]!.n);
   return out;
 }
 
