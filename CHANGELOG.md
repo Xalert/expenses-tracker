@@ -66,6 +66,17 @@ the last tag are used instead) and starts a new one. See [`docs/DEVELOPMENT.md`]
     backup keeps the 5 MB limit.
   - A repeating entry saved with an amount above the largest the app stores (possible only before that limit) is
     paused instead of adding entries; Repeating says why, and it runs again once its amount is edited.
+  - Without JavaScript: a refused save of an entry keeps the chosen type, category, wallets and date; every date
+    field is a native date input, so an entry, a repeating entry, a reconcile or a rate can be given any date;
+    Expense / Income / Transfer on the Add page and on an entry's edit page are links that switch the form.
+  - Amounts in the Overview, wallet and Reports cards and on the wallet cards are never cut off: a long amount gets
+    smaller, and a very long one wraps.
+  - Long names without spaces (wallet groups, wallets, categories, your own name) no longer make Wallets, Repeating,
+    Categories, Reports or Account scroll sideways on a phone; a pill whose name wraps is a rounded box with room
+    around the text.
+  - Changing the wallet group from the keyboard keeps focus on the group switcher; small links ("This month", "All
+    of 2026" and others) and the "Paused" badge have more contrast in the light theme; empty-page messages no
+    longer skip a heading level.
 - Scheduled backups are now their own Compose service, `backup-scheduled`: put `COMPOSE_PROFILES=backup-scheduled`
   in `.env` and every `docker compose up -d` runs it. It dumps every 24 hours (`BACKUP_INTERVAL_HOURS`), comes back
   after a reboot without taking an extra dump, and tries a failed dump again after 10 minutes.

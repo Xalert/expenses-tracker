@@ -12,7 +12,6 @@ the fixes they are the regression tests.
 
 **How to read the status column.** *Fixed*: changed in the same pull request as this report. *Recorded*: left as
 it is on purpose and written into `docs/DECISIONS.md` "Known gaps", with the reason given under the finding.
-*Open*: proven and not yet fixed.
 
 Severity: **high** = wrong money, data loss, or a crash on a normal path; **medium** = a wrong result or a blocked
 task on a realistic path; **low** = an edge case, a cosmetic fault, or a document that is out of date.
@@ -80,20 +79,20 @@ After the fixes, a code review of the whole change and a second sweep (see "Seco
 | SWEEP2-1 | low | A Spendee row of type `constructor` or `__proto__` crashes the import preview | Fixed |
 | SWEEP2-2 | low | A backup with `archivedAt` in year 0 passes the preview and fails in the write | Fixed |
 | SWEEP2-4 | low | A repeating entry saved before the amount cap keeps writing entries above it | Fixed |
-| LIVE2-1 | medium | The Add dialog opened over a directly loaded `/wallets/<id>/edit` or `/wallets/new` turns into the full page and loses what was typed | Open |
-| LIVE2-2 | medium | Without JavaScript, a refused save of an entry drops the chosen category and wallet | Open |
-| LIVE2-3 | medium | Without JavaScript, the entry form can only save today's date | Open |
-| LIVE2-4 | low | Without JavaScript, the Expense / Income / Transfer switch on `/transactions/new` does not change the form | Open |
-| LIVE2-5 | low | The group switcher drops keyboard focus after a change | Open |
-| LIVE2-6 | low | A 40-character group name without spaces scrolls /wallets sideways on a phone | Open |
-| LIVE2-7 | low | A 60-character wallet name scrolls /recurring sideways on a phone | Open |
-| LIVE2-8 | low | Stat-card figures are cut with an ellipsis and the full value is shown nowhere | Open |
-| LIVE2-9 | low | Accent-coloured links on the page background have 4.19:1 contrast in the light theme | Open |
-| LIVE2-10 | low | Empty states put an `h3` straight under the page's `h1` | Open |
-| LIVE2-11 | low | A wrapped pill draws its text into its rounded corners (from the UILIVE-2 fix) | Open |
+| LIVE2-1 | medium | The Add dialog opened over a directly loaded `/wallets/<id>/edit` or `/wallets/new` turns into the full page and loses what was typed | Recorded |
+| LIVE2-2 | medium | Without JavaScript, a refused save of an entry drops the chosen category and wallet | Fixed |
+| LIVE2-3 | medium | Without JavaScript, the entry form can only save today's date | Fixed |
+| LIVE2-4 | low | Without JavaScript, the Expense / Income / Transfer switch on `/transactions/new` does not change the form | Fixed |
+| LIVE2-5 | low | The group switcher drops keyboard focus after a change | Fixed |
+| LIVE2-6 | low | A 40-character group name without spaces scrolls /wallets sideways on a phone | Fixed |
+| LIVE2-7 | low | A 60-character wallet name scrolls /recurring sideways on a phone | Fixed |
+| LIVE2-8 | low | Stat-card figures are cut with an ellipsis and the full value is shown nowhere | Fixed |
+| LIVE2-9 | low | Accent-coloured links on the page background have 4.19:1 contrast in the light theme | Fixed |
+| LIVE2-10 | low | Empty states put an `h3` straight under the page's `h1` | Fixed |
+| LIVE2-11 | low | A wrapped pill draws its text into its rounded corners (from the UILIVE-2 fix) | Fixed |
 
-Twenty more: four medium, sixteen low. The nine from the review and the service sweep are fixed. The eleven from
-the second browser pass are *Open*: proven, and not yet fixed when this report was written.
+Twenty more: four medium, sixteen low; nineteen fixed and one recorded. In all, sixty findings: fifty-seven fixed
+and three recorded.
 
 ## Operations and documents (OPS)
 
@@ -431,33 +430,54 @@ CORE-4 capped every path that takes an amount, but a repeating entry saved earli
 entries of that amount, which the account's own backup could then not import. Such a rule is now paused when due,
 like one whose wallet is archived, and says to edit the amount.
 
-### LIVE2-1 to LIVE2-11: the second browser pass (open)
+### LIVE2-1 to LIVE2-11: the second browser pass
 
-Proof: Playwright scripts against the production build, re-run by the lead session for LIVE2-1, 2, 5, 6 and 7. The
-scripts are not in the repository.
+Proof: Playwright scripts against the production build, re-run by the lead session for LIVE2-1, 2, 5, 6 and 7
+before the fixes and again on the final build. The scripts are not in the repository; the fixes are pinned by
+`tests/audit/LIVE2-entry-form.test.tsx` and `LIVE2-layout.test.tsx`. Each item says what was found, then what was
+done.
 
 - **LIVE2-1 (medium).** Load `/wallets/<id>/edit` or `/wallets/new` directly (a reload or a new tab), press N, and
   use "+ New category" or save: the dialog becomes the full `/transactions/new`, the amount, note and wallet are
   reset, and an unsaved wallet edit behind it is gone. Every other page, the entry, transfer and repeating edit
-  pages included, behaves.
+  pages included, behaves. The cause is in Next.js: it intercepts the dialog routes for any request that carries
+  `Next-URL`, and a refresh behind the open dialog refetches the page with `Next-URL` set to that page's own path,
+  so the page came back as its own dialog. *Recorded, not fixed.* A rule in the proxy that drops `Next-URL` when it
+  equals the path fixed the dialog and passed its own end-to-end test, and then the whole suite hung: every page's
+  own filter and month links are prefetched with `Next-URL` equal to their path, Next.js answered each changed
+  request with a redirect to a new `_rsc` value, and the client retried without end (1,656 requests in four seconds
+  on /transactions). Narrowed to the three dialog routes it still looped on `/transactions/new`, because Next.js
+  removes the prefetch header before the proxy runs. The rule was taken out; DECISIONS has the gap and the two
+  options left.
 - **LIVE2-2 (medium).** Scripts off, `/transactions/new` or an entry's edit page: after a refused save the amount,
   note and tags are kept, but no category is selected and the wallet falls back to the first one, while the error
   still names the submitted wallet's currency. On an edit page a changed category goes back to the stored one.
+  *Fix:* the form's state starts from the echoed values on the render that follows a refusal.
 - **LIVE2-3 (medium).** Scripts off: the date is a hidden input and its three buttons do nothing, so a new entry is
   always dated today and an entry's date cannot be changed. DECISIONS says every form works without scripts.
+  *Fix:* until hydration every date picker is a native date input, shown only when scripts are off.
 - **LIVE2-4 (low).** Scripts off: ticking Income or Transfer on `/transactions/new` leaves the expense form;
-  `?kind=income` and `?kind=transfer` work, but the page links to neither.
+  `?kind=income` and `?kind=transfer` work, but the page links to neither. *Fix:* without scripts the switch is
+  three links; an entry's edit page takes `?kind=` too.
 - **LIVE2-5 (low).** Changing the group from the keyboard moves focus to the document (the select is remounted).
+  *Fix:* focus returns to the switcher after a change made in it, and only then.
 - **LIVE2-6, LIVE2-7 (low).** A group name of 40 characters without a space widens /wallets to 581 pixels at 320
-  and 375; a 60-character wallet name widens /recurring to 519.
+  and 375; a 60-character wallet name widens /recurring to 519. *Fix:* both wrap. A hunt over 37 routes and open
+  states with maximum-length names found eight more of the family (form labels, card headers, empty states, the
+  Overview's small heading, the group panel's buttons, the /reports group pills, the wallet page's heading, a
+  3-pixel overflow on /reports); all fixed, none left at 320, 375, 768 or 1440.
 - **LIVE2-8 (low).** The Overview's Net and Pace cards, a wallet page's In / Out cards and the /reports Income and
   Expenses cards truncate without a `title`: at 320 pixels ordinary amounts read "€5,724.…", and at 375
-  "+lei 29,463…".
+  "+lei 29,463…". *Fix:* a figure in a card is never cut: it shrinks to fit the card's width and wraps below
+  14 pixels; the wallet cards on /wallets follow the same rule.
 - **LIVE2-9 (low).** `--accent` #BC522C on `--background` #F4EFE7 is 4.19:1 at 12 to 13 pixels: "This month",
-  "This year" and "All of 2026" on /reports, "Day by day on the Overview", "This month" on /categories.
+  "This year" and "All of 2026" on /reports, "Day by day on the Overview", "This month" on /categories. *Fix:* link
+  text uses the link token everywhere (5.15:1); the accent badge's text, 3.8:1 on its own fill, uses the soft
+  foreground. No failures left on 17 pages, two accounts, two themes.
 - **LIVE2-10 (low).** `EmptyState` renders an `h3` under the page `h1` on the Overview, /transactions, /wallets,
-  /reports and /recurring.
-- **LIVE2-11 (low).** A name that wraps inside a pill touches the pill's rounded corners at 320 and 375.
+  /reports and /recurring. *Fix:* an `h2` by default, an `h3` inside the Add dialog.
+- **LIVE2-11 (low).** A name that wraps inside a pill touches the pill's rounded corners at 320 and 375. *Fix:* the
+  radius is half the one-line height and the pill has vertical padding; a one-line pill is unchanged.
 
 Found sound in the second browser pass: the Add dialog over thirteen kinds of page with its `add-` ids; a wallet
 filter outside the selected group; the group switcher with and without scripts; the month lower bound on every
@@ -466,6 +486,11 @@ period page; the import limits; reports navigation and drill-down; the same mont
 entries on the 31st and 29 February; a Spendee pair with a transfer; the backup round trip (identical except two
 category colours, which an existing category keeps by rule); one `h1`, names for every control and no broken
 `aria-` reference on fifteen pages.
+
+**The final state.** With the second pass's fixes in: typecheck and lint clean, 1,381 unit tests and 239 end-to-end
+tests pass (2 skipped: the 66 MB upload runs in one browser only). The second browser pass's scripts were re-run on
+the final build: no overflow on any route at 320 or 375 for the demo and edge accounts, no contrast failure, no
+skipped heading level, the no-JavaScript entry form keeps its picks, takes a date and switches kind.
 
 Found sound in the second sweep: 23 hostile backups (dangling and duplicate ids, legs that disagree, amounts and
 dates out of range, a name of a million characters, wrong types, a future version, `__proto__` keys) each give a

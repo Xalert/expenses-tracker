@@ -744,6 +744,12 @@ the finding's ID. The rows below are the decisions the fixes needed.
 | **A lookup keyed by text from a file, a form or a URL uses a `Map`, a `Set` / `includes`, or `Object.hasOwn`**, never `key in obj` or a bare `obj[key]` on a plain object | A Spendee Type cell of `constructor` found `Object` and crashed the preview (SWEEP2-1) | planner |
 | **A backup's `archivedAt` must fall on a supported date in UTC** (`FIRST_DATE` to the new `LAST_DATE`, 2999-12-31, both in `src/lib/dates.ts`) | Anything `Date.parse` reads passed the preview, and Postgres then refused year 0 in the write (SWEEP2-2) | planner |
 | **A repeating entry whose amount is above `MAX_AMOUNT_MINOR` is blocked like one with an archived wallet or category**: paused when due, creating nothing, with the reason on /recurring; editing the amount lifts it (`RecurringView.blockedFix` tells the page which remedy to name). The amount is not clamped | Only a rule saved before the cap can be in that state, and it kept writing entries no other path accepts (SWEEP2-4) | planner |
+| **A control that needs scripts keeps its native fallback in the server markup, hidden while scripts run** (Tailwind's `noscript:`, the CSS `scripting: none` media feature), and swaps it out at hydration: the date picker is an `<input type="date">` until then | A `<noscript>` input cannot give exactly one posted `date` field before and after hydration (LIVE2-3). A browser without the media feature keeps the old behaviour | planner |
+| **Without scripts the entry form's Expense / Income / Transfer switch is links to `?kind=`**, on the Add page and on an entry's edit page (which then drops the stored category) | Categories belong to a kind, so the switch has to re-render the form; a second form would duplicate it (LIVE2-4) | planner |
+| **A money figure in a card is never cut**: `InsightCard` and the wallet cards size the figure to the card (`cqi`) from its width estimated per character (`figureEms` in `src/components/ui/fit-figure.ts`, measured against Plus Jakarta Sans 800), down to a floor, then wrap. A text value (a category name) may end in an ellipsis with a `title` | "€5,724.…" on a 320px phone hid the cents and nothing showed the full value (LIVE2-8). The estimate is tuned to this font: a font change needs it measured again | planner |
+| **Link text is `--accent-hover` (the `--link` token) on every background**; `--accent` as text only inside popovers on `--surface` (4.68:1). The accent badge's text is `--accent-soft-foreground` | `--accent` on the Sand background is 4.19:1 at 12 to 13px (LIVE2-9); the token values did not change | planner |
+| **`Label`, `CardHeader` and `EmptyState` text wraps anywhere; a button label or a pill that holds a name cuts the name, never an amount**; a pill's radius is half its one-line height, so a wrapped pill is a rounded box | Maximum-length names without spaces widened seven pages on a phone (LIVE2-6, LIVE2-7 and the hunt that followed); wrapped text ran into a full pill's corners (LIVE2-11) | planner |
+| **`EmptyState` renders an `h2`** (`headingLevel={3}` inside the Add dialog, under its `h2` title) | It was an `h3` straight under the page's `h1` (LIVE2-10) | planner |
 | **Left as they are, and recorded under Known gaps:** a lone comma in a three-decimal currency (CORE-5) and a CSV transfer between two wallets with one name (IMPEXP-2) | Both follow a rule SPEC states; changing either would refuse input that is correct today | planner |
 
 ### Process
@@ -953,6 +959,18 @@ for now, so none of this is queued)
     error (a 500), because `createTransaction` does not read the wallet `FOR SHARE`. Not reproducible on PGlite.
   - *Without JavaScript, the Categories filter still drops an id it cannot name* when another filter is applied; the
     Tags and Wallet selects keep one as "Unknown …".
+  - *The Add dialog over a reloaded wallet form (LIVE2-1).* Load `/wallets/new` or `/wallets/<id>/edit` directly (a
+    reload, a new tab), press N, then use "+ New category" or save: the dialog turns into the full
+    `/transactions/new` and what was typed in it, and in the wallet form behind, is lost (a saved entry is saved).
+    The cause is in Next.js: the dialog routes are intercepted for any request that carries `Next-URL`, and a refresh
+    behind the open dialog refetches the page with `Next-URL` set to its own path, so the page comes back as its own
+    dialog. Two fixes in `src/proxy.ts` (dropping `Next-URL` when it equals the path, then only on the dialog routes)
+    were tried and taken out: Next.js answers the changed header with a redirect to a new `_rsc` value and the client
+    retries without end, first on every page with same-path filter links, then on `/transactions/new` itself; the
+    proxy cannot single out the refresh, because Next.js removes the prefetch header before it runs. What is left to
+    choose from: take interception off the wallet routes, or make N a full navigation on those pages.
+  - *Without JavaScript, "+ New category" in the entry form is shown and does nothing*; a category is created on
+    /categories ("Manage categories", which keeps the draft).
   - *Amounts stored above the cap before it existed* (entries, budgets, initial balances) still list, add up and
     export, but the import refuses the backup that holds them (a problem on the row, not a crash); edit them first.
     `tests/audit/SWEEP2-amount-cap.test.ts` pins it. A repeating entry in that state is paused (see the decision).
