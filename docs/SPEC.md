@@ -695,9 +695,12 @@ listDayTotals(userId, filters: TransactionFilters, dates: string[]): { date; cur
 // TransactionFilters gains `month?: 'YYYY-MM'`: the month's first to last day, unless `from` or `to` is given (then
 // the month is ignored, but still validated: invalid → VALIDATION, field `month`). It applies to the CSV export too.
 // categories.ts change
-type CategoryWithMonthUsage = CategoryWithUsage & { monthCount: number; monthAmountMinor: number }
-listCategoriesWithUsage(userId, opts?: { month?: string; currency?: string }): CategoryWithMonthUsage[]
+type CategoryWithMonthUsage = CategoryWithUsage & { scopeCount: number; monthCount: number; monthAmountMinor: number }
+listCategoriesWithUsage(userId, opts?: { month?: string; currency?: string; groupId?: number }): CategoryWithMonthUsage[]
 //   monthCount over all currencies; monthAmountMinor in opts.currency only (0 without it); both 0 without opts.month.
+//   opts.groupId narrows scopeCount ("M in all" on /categories), monthCount and monthAmountMinor to the group's
+//   wallets; transactionCount and recurringCount are always account-wide, like the usage checks of deleteCategory /
+//   changeCategoryKind, and are what the row uses to offer plain Remove, move-and-remove and the kind change.
 //   Invalid month / currency → VALIDATION (field month / currency)
 ```
 
@@ -2571,8 +2574,10 @@ As built (step 1, data model and services):
   `listWalletGroups` counts archived wallets in `walletCount`.
 - Group narrowing is a condition on `wallets.group_id` (joined) or, in `filterConditions` and
   `listCategoriesWithUsage`, a subquery `wallet_id in (select id from wallets where group_id = ? and user_id = ?)`.
-  `listCategoriesWithUsage` puts it in the join on transactions, so categories without matching entries still
-  appear with zeros. An invalid (non-positive) `groupId` is VALIDATION on `groupId`; an id of another user
+  `listCategoriesWithUsage` puts it in the `CASE` of its scoped figures (`scopeCount`, `monthCount`,
+  `monthAmountMinor`), so categories without matching entries still appear with zeros and `transactionCount` stays
+  account-wide (since the 2026-12 audit, CORE-1: with a group selected, a category used only in another group was
+  offered plain Remove and the kind change, which the services then refused). An invalid (non-positive) `groupId` is VALIDATION on `groupId`; an id of another user
   is just empty.
 - `getMonthTimeline` takes `groupId` (ignored when `walletId` is set); `getMonthInsights` takes `groupId` and no
   `walletId`. `getWalletMonth` is per wallet and unchanged. `getDashboard`'s `recent` list is narrowed too.

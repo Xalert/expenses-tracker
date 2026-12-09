@@ -216,18 +216,22 @@ describe("transactions, dashboard, categories and insights by group", () => {
     expect((await getDashboard(alice.id, { month: MONTH, balanceOn: EVERY_ENTRY })).wallets).toHaveLength(3);
   });
 
-  it("listCategoriesWithUsage counts only the group's wallets; the list itself is not narrowed", async () => {
+  it("listCategoriesWithUsage counts only the group's wallets in its scoped figures; the list itself is not narrowed", async () => {
     const { personal, business } = await setup();
     const usage = async (groupId?: number) =>
       Object.fromEntries(
-        (await listCategoriesWithUsage(alice.id, { month: MONTH, currency: "EUR", groupId })).map((c) => [c.name, [c.transactionCount, c.monthAmountMinor]]),
+        (await listCategoriesWithUsage(alice.id, { month: MONTH, currency: "EUR", groupId })).map((c) => [
+          c.name,
+          [c.scopeCount, c.monthAmountMinor, c.transactionCount],
+        ]),
       );
-    expect(await usage()).toMatchObject({ Food: [2, 1000], Bills: [2, 3200] });
-    expect(await usage(personal)).toMatchObject({ Food: [1, 1000], Bills: [1, 200], Salary: [0, 0] });
-    expect(await usage(business)).toMatchObject({ Food: [1, 0], Bills: [1, 3000], Salary: [1, 9000] });
+    expect(await usage()).toMatchObject({ Food: [2, 1000, 2], Bills: [2, 3200, 2] });
+    // transactionCount stays account-wide (CORE-1: what decides Remove and the kind change).
+    expect(await usage(personal)).toMatchObject({ Food: [1, 1000, 2], Bills: [1, 200, 2], Salary: [0, 0, 1] });
+    expect(await usage(business)).toMatchObject({ Food: [1, 0, 2], Bills: [1, 3000, 2], Salary: [1, 9000, 1] });
     const other = await listCategoriesWithUsage(alice.id, { groupId: await getDefaultGroupId(bob.id) });
     expect(other).toHaveLength((await listCategoriesWithUsage(alice.id)).length);
-    expect(other.every((c) => c.transactionCount === 0)).toBe(true);
+    expect(other.every((c) => c.scopeCount === 0 && c.monthCount === 0)).toBe(true);
   });
 
   it("insights, currencies and the default currency narrow by group", async () => {

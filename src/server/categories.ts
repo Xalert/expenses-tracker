@@ -18,7 +18,12 @@ export type CategoryView = { id: number; name: string; kind: CategoryKind; archi
 /** `recurringCount`: repeating entries (src/server/recurring.ts) filed under it; they count as use too. */
 export type CategoryWithUsage = CategoryView & { transactionCount: number; recurringCount: number };
 export type CategoryWithMonthUsage = CategoryWithUsage & {
-  /** Transactions in `opts.month`, every currency (0 without a month). */
+  /**
+   * Transactions in the selected wallet group (`opts.groupId`; every wallet without it): the "M in all" figure.
+   * `transactionCount` stays account-wide, as the usage checks of the remove / kind-change services are.
+   */
+  scopeCount: number;
+  /** Transactions in `opts.month` (and the group), every currency (0 without a month). */
   monthCount: number;
   /** Their total in `opts.currency` only (0 without a month or currency). */
   monthAmountMinor: number;
@@ -83,6 +88,8 @@ export async function listCategories(
 /**
  * All the user's categories, archived included, with how many transactions use each; same order as `listCategories`.
  * With `opts.month` also the month's count (all currencies) and, with `opts.currency`, the month's amount in it.
+ * `opts.groupId` narrows `scopeCount`, `monthCount` and `monthAmountMinor` to that group's wallets; `transactionCount`
+ * and `recurringCount` are always account-wide (what decides whether a category may be removed or change kind).
  */
 export async function listCategoriesWithUsage(
   userId: number,
@@ -102,7 +109,7 @@ export async function listCategoriesWithUsage(
   if (opts.groupId !== undefined) assertId(opts.groupId, "groupId", "group");
   const inGroup =
     opts.groupId === undefined
-      ? undefined
+      ? sql`true`
       : sql`${transactions.walletId} in (select id from wallets where group_id = ${opts.groupId} and user_id = ${userId})`;
   const rows = await (await getDb())
     .select({
@@ -111,11 +118,14 @@ export async function listCategoriesWithUsage(
       recurringCount: sql<number>`(select count(*) from ${recurringTransactions} where ${recurringTransactions.categoryId} = ${categories.id})`.mapWith(
         Number,
       ),
-      monthCount: sql<number>`coalesce(sum(case when ${inMonth} then 1 else 0 end), 0)`.mapWith(Number),
-      monthAmountMinor: sql<number>`coalesce(sum(case when ${inMonth} and ${inCurrency} then ${transactions.amountMinor} else 0 end), 0)`.mapWith(Number),
+      scopeCount: sql<number>`count(case when ${inGroup} then 1 end)`.mapWith(Number),
+      monthCount: sql<number>`coalesce(sum(case when ${inMonth} and ${inGroup} then 1 else 0 end), 0)`.mapWith(Number),
+      monthAmountMinor: sql<number>`coalesce(sum(case when ${inMonth} and ${inGroup} and ${inCurrency} then ${transactions.amountMinor} else 0 end), 0)`.mapWith(
+        Number,
+      ),
     })
     .from(categories)
-    .leftJoin(transactions, and(eq(transactions.categoryId, categories.id), eq(transactions.userId, userId), inGroup))
+    .leftJoin(transactions, and(eq(transactions.categoryId, categories.id), eq(transactions.userId, userId)))
     .leftJoin(wallets, eq(wallets.id, transactions.walletId))
     .where(eq(categories.userId, userId))
     .groupBy(categories.id);

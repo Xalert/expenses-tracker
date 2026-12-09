@@ -35,6 +35,7 @@ const cat = (
   monthAmountMinor,
   monthCount,
   transactionCount,
+  scopeCount: transactionCount,
   recurringCount: 0,
 });
 const archive = (c: CategoryWithMonthUsage): CategoryWithMonthUsage => ({ ...c, archivedAt: new Date("2026-10-01T00:00:00Z") });
