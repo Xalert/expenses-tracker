@@ -183,8 +183,11 @@ Put Caddy, Traefik, nginx or similar in front for HTTPS and point it at port 300
   `[origin-check] Refused a form post to …` naming the `Origin` and host it saw. Without the check Next.js
   would answer with a bare `500`;
 - set `X-Forwarded-Proto` to `https`;
-- accept uploads of 6 MB. Imports on `/data` take up to 5 MB of files; nginx's `client_max_body_size` defaults to
-  **1 MB**, and without raising it large imports fail with `413 Request Entity Too Large`.
+- accept uploads of 65 MB. Imports on `/data` take up to 5 MB of files, and a single backup (`.json`, plain or
+  zipped) up to 64 MB: that is how an account moves to another instance, and a large account's backup is well over
+  5 MB (about 10 MB for 50 000 entries). nginx's `client_max_body_size` defaults to **1 MB**; with a lower limit
+  than 65 MB, imports past it fail with `413 Request Entity Too Large` before they reach the app, and the app can only
+  say "The upload failed. Check your connection (and any proxy upload limit)…".
 
 Then set `TRUST_PROXY=1` (one proxy in front; `2` for two, …) so the per-address sign-in limit can see client
 addresses; see [Sign-in limits](#accounts-forgotten-passwords-sign-in-limits).
@@ -198,7 +201,7 @@ location / {
     proxy_set_header Host              $http_host;   # not $host: it drops a non-default port (:8443)
     proxy_set_header X-Forwarded-Proto $scheme;
     proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;
-    client_max_body_size 6m;          # imports on /data accept files up to 5 MB (nginx default: 1 MB)
+    client_max_body_size 65m;         # imports on /data: 5 MB of files, or one backup up to 64 MB (nginx default: 1 MB)
 }
 ```
 
@@ -536,7 +539,9 @@ you no longer need it. To bring data across, use each account's JSON backup:
 1. On the **old** version, each user signs in, opens `/data` and downloads **Full backup (JSON)**.
 2. Start the new version (empty PostgreSQL database) and register the account again (any user ID; it does not have
    to be the old one).
-3. Signed in to the new instance, import the backup on `/data`: preview, then confirm.
+3. Signed in to the new instance, import the backup on `/data`: preview, then confirm. A backup may be up to 64 MB
+   (other imports 5 MB); behind a reverse proxy, its upload limit must allow that
+   ([Behind a reverse proxy](#behind-a-reverse-proxy-https)).
 
 The import recreates wallets (name, currency, initial balance, archived flag, wallet group), categories,
 transactions and transfers, all under the signed-in account. It does **not** carry over the account itself (user ID,

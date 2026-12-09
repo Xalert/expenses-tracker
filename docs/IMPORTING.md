@@ -34,9 +34,14 @@ The format is recognised from the content, not the file name.
 ### Limits
 
 - **5 MB in total** for one import (for a zip: also once unpacked), **50 000 rows** and **50 files**. Split larger
-  data into several imports; duplicates make overlapping imports harmless.
-- If the app runs behind a reverse proxy, the proxy must allow uploads of 6 MB (nginx allows 1 MB by default) — see
-  [`SELF-HOSTING.md`](SELF-HOSTING.md).
+  CSV data into several imports, one after the other: each import skips the entries the earlier ones added (see
+  [Duplicates](#duplicates)), so files that overlap are harmless when they are imported **separately**. Files chosen
+  together in one import are not compared with each other, so do not select overlapping files together.
+- **A backup** of this app has its own limit: **64 MB** (plain or as the only file in a zip, counted unpacked). A
+  backup cannot be split, and every backup the app writes is far below that (about 10 MB for 50 000 entries). A larger
+  one is refused with its size and the limit.
+- If the app runs behind a reverse proxy, the proxy must allow uploads of 65 MB (nginx allows 1 MB by default), or
+  large backups cannot be imported — see [`SELF-HOSTING.md`](SELF-HOSTING.md).
 
 ## The transactions CSV
 
@@ -53,7 +58,7 @@ date,type,wallet,currency,amount,category,note,to_wallet,to_currency,to_amount,g
 
 - Required columns: `date`, `type`, `wallet`, `currency`, `amount`. The others are optional, header names are not
   case-sensitive, columns can be in any order and unknown columns are ignored.
-- **Separators**: comma, semicolon or tab (detected from the first line). Decimal commas (`12,50`) are fine.
+- **Separators**: comma, semicolon or tab (detected from the first non-empty line). Decimal commas (`12,50`) are fine.
 - **Dates**: `2026-03-31` or `31.03.2026`. Slashed dates (`03/04/2026`) are refused, because they are ambiguous.
 - **Types**: `expense`, `income`, `transfer`, `wallet` and `category`.
 - **Amounts** are positive, in the wallet's currency, with no more decimals than the currency has (JPY none, EUR 2,
@@ -63,7 +68,10 @@ date,type,wallet,currency,amount,category,note,to_wallet,to_currency,to_amount,g
 - **Categories** are needed for expenses and income and are created if missing (matched ignoring case). Transfers
   have none.
 - **Wallets** are identified by name and currency (ignoring case): an existing wallet is used, a missing one is
-  created. Two wallets of yours with the same name and currency count as one in a CSV.
+  created. Two wallets of yours with the same name and currency count as one in a CSV. So a transfer **between**
+  two such wallets cannot be written in a CSV: its row names the same wallet twice, and an import refuses the file
+  ("A transfer needs two different wallets…"). To move an account that has one, use the full backup (JSON), which
+  keeps such wallets apart; or rename one of the wallets before exporting the CSV.
 - **Tags** (optional column `tags`): an expense's or income's tags, separated by commas inside the cell
   (`"holiday 2026, reimbursable"`; quote the cell when the file is comma-separated). Each tag is 1–40 characters, at
   most 10 per entry; a tag you already have is used (matched ignoring case), a missing one is created. Tags are not
@@ -145,7 +153,9 @@ With **Skip transactions that already exist** on (the default), an entry is skip
 one with the same wallet, type, category, date, amount and note (a transfer: both wallets, date, both amounts and
 note; tags are not compared, and a skipped entry keeps the tags it has). It is counted one for one: if the file has 3 identical entries and your account has 1, 2 are added. So
 importing the same file twice adds nothing the second time, while repeated purchases inside one file are kept. A file
-selected twice in one import is used once.
+selected twice in one import is used once. Entries are compared with your account only, not between the files of one
+import: two different files that share some entries, chosen together, add those entries twice. Import such files one
+after the other instead.
 
 ## Preview and confirmation
 

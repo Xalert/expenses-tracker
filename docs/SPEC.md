@@ -1811,10 +1811,16 @@ per-bank presets) is **out of scope** for the app; the separate Statement Import
 
 - Accepts a backup JSON or a transactions CSV (detected from content, not the file name), or several files at once
   (see "Importing several files at once"), or a .zip of such files (see below). Limits: 5 MB and 50 000 rows (for the
-  whole selection, unpacked); raise the Server Action / request body limit accordingly and reject anything larger with
-  a clear message.
+  whole selection, unpacked); a selection that is exactly one backup (plain or the only file in a zip) may be up to
+  64 MB instead (`IMPORT_MAX_BACKUP_BYTES`, unpacked size), because a backup cannot be split and the app must read
+  back any backup it writes (about 207 bytes per plain entry pretty-printed, so 50 000 entries are about 10 MB). The
+  larger limit applies only once the selection is known to be one backup: the file starts like every backup the app
+  writes (`{` then `"app": "expenses-tracker"`, `looksLikeBackup` in `src/lib/backup-format.ts`, which reads only the
+  first 256 characters), so a large CSV is still refused by its size before it is parsed. A backup over its limit
+  gets "The backup is 70.2 MB; a backup can be at most 64 MB." (no advice to split it). Raise the Server Action /
+  request body limit accordingly and reject anything larger with a clear message.
 - CSV reading is tolerant of what spreadsheets do to files: optional BOM, `,` / `;` / tab delimiter (auto-detected
-  from the header line), CRLF or LF, quoted cells with embedded newlines, header names case-insensitive and in
+  from the header line, the first non-empty one), CRLF or LF, quoted cells with embedded newlines, header names case-insensitive and in
   any order, unknown columns ignored, blank lines skipped. Broken quoting (a quote never closed, text after a closing
   quote) is a problem at that line; the reader then drops that record and resyncs on the next physical line, so the
   rows after it are still checked and every problem shows in one preview (a broken header stops there). Amounts go through `parseAmount` with the wallet's
@@ -1974,22 +1980,28 @@ Date,Wallet,Type,Category name,Amount,Currency,Note,Labels,Author
   transfer's two rows live in different files.
 - A selection may mix native CSVs and provider CSVs. A **backup must be imported on its own** (its wallets are
   identified by position, which cannot be merged with other files); combining it with other files is a problem.
-- Limits apply to the selection as a whole: 5 MB in total, 50 000 rows in total, at most 50 files.
+- Limits apply to the selection as a whole: 5 MB in total (64 MB when the selection is one backup, see "Import"),
+  50 000 rows in total, at most 50 files.
 - **Zip uploads** (added 2026-11-18): a selected file whose content starts with a zip header (`PK\x03\x04`, or
   `PK\x05\x06` for an empty zip; recognised by content, not name) is unpacked in the action
   (`expandUploads` in `src/server/import-upload.ts`, with `fflate`) into its `.csv` / `.tsv` / `.txt` / `.json`
   files, named `archive.zip › path/in/zip.csv` and sorted by path; folders, `__MACOSX/`, dot files, other types and
   nested zips are skipped. The zip itself counts towards the 5 MB upload limit, and its unpacked files count towards
   the same 5 MB (checked against the sizes the zip declares before inflating, so a zip bomb is refused cheaply, then on
-  the inflated data, then by the service on the text) and towards the 50 files. Errors: "The files in “x.zip” are
-  larger than 5 MB in total once unpacked…", "“x.zip” could not be read as a zip file (…)", "“x.zip” contains no CSV
-  or JSON files to import.", "51 files were selected (counting the files inside zips)…". Zips and plain files can be
-  mixed; the unpacked files are one import like any selection.
+  the inflated data, then by the service on the text) and towards the 50 files. A zip that is the whole selection and
+  holds exactly one importable file, named `.json`, gets the backup limit (64 MB unpacked) in these checks; the
+  service then checks that the text really starts like a backup and applies 5 MB otherwise. Errors: "The files in
+  “x.zip” are larger than 5 MB in total once unpacked…", "The backup in “x.zip” is 70.2 MB once unpacked; a backup can
+  be at most 64 MB.", "“x.zip” could not be read as a zip file (…)", "“x.zip” contains no CSV or JSON files to
+  import.", "51 files were selected (counting the files inside zips)…". Zips and plain files can be mixed; the
+  unpacked files are one import like any selection.
 - Problems and notices name the file they came from (file name + line) whenever more than one file is selected.
 - The same file selected twice (identical content) is used once, with a notice — otherwise its entries would
   count double inside the multiset duplicate rule.
 - Duplicate skipping, wallet/category matching and creation work across the whole selection exactly as for one
-  file. The preview lists the files with the format detected for each.
+  file. The preview lists the files with the format detected for each. Duplicates are found against the account only,
+  as for one file: an entry that is in two different files of one selection is two entries (like a repeated
+  purchase inside one file) and is added twice; overlapping files are harmless only when imported one after the other.
 - Rules settled while building (Spendee per-wallet dialect and multi-file):
   - Both Spendee dialects accept all four types; `Note` is used when present, else `Notes`; problem messages use the
     column name as written (`Note: …`). A note that exceeds 500 characters only once the labels are added is a
@@ -2026,7 +2038,10 @@ Date,Wallet,Type,Category name,Amount,Currency,Note,Labels,Author
     time zone in Account settings)"), `labels` (rows with labels), `amounts-rounded` (per currency,
     as before), `unpaired-transfers`. A file selected twice adds `duplicate-file` first, with `file` set.
   - Selection checks, in order: no files → "No file was received."; more than 50 files; total UTF-8 size over 5 MB
-    ("The selected files are larger than 5 MB in total."; one file keeps the old message); identical texts are
+    ("The selected files are larger than 5 MB in total. Import them in smaller groups."; one file: "The file is
+    larger than 5 MB. Split it into smaller files and import them one by one."), unless the selection is one file
+    that `looksLikeBackup`, which may be up to 64 MB ("The backup is 70.2 MB; a backup can be at most 64 MB.");
+    identical texts are
     used once; a backup with any other (distinct) file → one problem naming the backup(s), nothing parsed; each
     file is parsed by its own detected format (an empty file is a problem for that file); total rows over 50 000;
     then each format's `finalize`. Problems are ordered by file, then line; whole-file problems first.
@@ -2078,13 +2093,15 @@ parseCsv(text, opts?: { delimiter?; maxRecords? }): { delimiter; records: { line
 detectDelimiter(text) / stripBom(text) / toCsv(rows, opts?: { delimiter?; bom? = true; newline? = "\r\n" })
 escapeFormula(v) / unescapeFormula(v)
 // src/lib/backup-format.ts (pure): BACKUP_APP, BACKUP_VERSION = 1, BACKUP_LIMITS, backupSchema (zod), types Backup…,
-//   formatIssuePath(path) → "transactions[3].amountMinor"
+//   formatIssuePath(path) → "transactions[3].amountMinor", looksLikeBackup(text) /* first 256 chars: `{` + "app": BACKUP_APP */
 // src/lib/context-format.ts (pure): CONTEXT_KIND = "context", CONTEXT_VERSION = 1, contextSchema (zod; strips unknown
 //   fields), types ContextExport, ContextWallet, ContextCategory. Nothing in the app imports a context file yet; the
 //   schema is there so it can be validated the same way when something does.
 // src/lib/constants.ts: IMPORT_MAX_BYTES = 5 MiB, IMPORT_MAX_ROWS = 50 000, IMPORT_MAX_FILES = 50 — all for the whole
-//   selection (shared by the browser check and the server); IMPORT_MAX_REQUEST_BYTES = 6 MiB (= bodySizeLimit),
-//   IMPORT_TOO_LARGE_MESSAGE (src/proxy.ts → the panel)
+//   selection (shared by the browser check and the server); IMPORT_MAX_BACKUP_BYTES = 64 MiB (a selection that is one
+//   backup, unpacked); IMPORT_MAX_REQUEST_BYTES = 65 MiB (= bodySizeLimit = proxyClientMaxBodySize),
+//   IMPORT_TOO_LARGE_MESSAGE (src/proxy.ts → the panel), importTooLargeMessage(fileCount), backupTooLargeMessage(bytes,
+//   zipName?), mayBeBackupFile(files) /* the browser's check: one .json or .zip */
 // src/server/import-upload.ts: isZip(bytes), expandUploads({ name, bytes }[]) → { ok: true; files: ImportFileInput[] } | { ok: false; error }
 // src/lib/dates.ts: resolveTimeZone(value) → { timeZone /* canonical IANA or "UTC" */; fallback }, dateInTimeZone(instantMs, zone)
 
@@ -2150,7 +2167,9 @@ type BrokenTransferRow = { direction; walletKey | null; currency | null; amountM
   the same DB transaction it writes in; with any problem it writes nothing and returns `imported: false`.
   Inserts are chunked multi-row `INSERT`s (≤ 1000 rows); transfer ids come back from `RETURNING`, sorted (assigned
   in VALUES order). Measured on SQLite before the move to Postgres: 50 000 CSV rows (45 000 entries + 5 000 transfers, 2.5 MB) into a
-  file-backed DB in ≈ 1 s; preview ≈ 0.1 s; re-import of the same file (all duplicates) ≈ 0.25 s.
+  file-backed DB in ≈ 1 s; preview ≈ 0.1 s; re-import of the same file (all duplicates) ≈ 0.25 s. On PGlite (the
+  test database, 2026-12): the app's backup of 50 000 entries (≈ 10 MB pretty-printed) is written in ≈ 0.5 s,
+  previewed in ≈ 0.2 s and imported in ≈ 3 s (`tests/audit/IMPEXP-backup-size.test.ts`).
 - Upload: two Server Actions in `src/app/(app)/data/actions.ts` (`previewImportAction(formData)`,
   `runImportAction(formData)` → `ImportActionState = { error?; fileNames?; preview?; result? }`). The FormData has
   one `file` entry per selected file, `skipDuplicates` (`off` turns it off), `unpairedTransfers` (`on` turns it on)
@@ -2161,13 +2180,17 @@ type BrokenTransferRow = { direction; walletKey | null; currency | null; amountM
   `notices` under "Good to know" (also next to problems) and after a successful import, prefixes problems with their
   file, and shows the "Import unpaired transfers as income / expense" checkbox whenever `unpairedTransfers > 0` or
   it is on; toggling it re-runs the preview, choosing other files turns it off.
-  `experimental.serverActions.bodySizeLimit = "6mb"` (5 MB of files + multipart overhead; this limit applies to all
-  actions). The 5 MB / 50-file caps are checked in the browser, again in the action (`file.size` sum, count) and
-  in the service (UTF-8 byte length), with the same messages. A request over the body limit never reaches the action
+  `experimental.serverActions.bodySizeLimit = "65mb"` (one 64 MB backup + multipart overhead; this limit applies to
+  all actions), and `experimental.proxyClientMaxBodySize = "65mb"` (with a proxy, Next.js buffers request bodies and
+  silently truncates them past this size, 10 MB by default). The 5 MB / 50-file caps are checked in the browser
+  (which allows the backup limit for one `.json` or `.zip` file, by name), again in the action (`file.size` sum,
+  count; one upload over 5 MB is let through only if its first 256 bytes start like a backup, or it is a zip, and it
+  is at most 64 MB), in `expandUploads` (unpacked sizes) and in the service (UTF-8 byte length + `looksLikeBackup`),
+  with the same messages. A request over the body limit never reaches the action
   (Next.js refuses it, and the browser only sees "An unexpected response…"), so `src/proxy.ts` (matcher: `/data` with a
-  `next-action` header) answers a POST whose `Content-Length` exceeds `IMPORT_MAX_REQUEST_BYTES` (= the body limit, 6 MiB)
+  `next-action` header) answers a POST whose `Content-Length` exceeds `IMPORT_MAX_REQUEST_BYTES` (= the body limit, 65 MiB)
   with a 413 `text/plain` body `IMPORT_TOO_LARGE_MESSAGE` ("The upload is too large: the selected files can be at most
-  5 MB in total…"); the Next.js client turns exactly that content type into an Error carrying the body, and the panel
+  5 MB in total, or 64 MB for a single backup…"); the Next.js client turns exactly that content type into an Error carrying the body, and the panel
   shows it. Anything else that makes the action call fail shows "The upload failed. Check your connection (and any
   proxy upload limit)…". The panel's file input accepts `.zip` too, and the "What can be imported" disclosure links
   to the user guide `docs/IMPORTING.md` (on GitHub: the app does not serve its docs).
@@ -2190,7 +2213,11 @@ type BrokenTransferRow = { direction; walletKey | null; currency | null; amountM
   - **Same-named wallets**: in a backup, the k-th file wallet with a given name + currency matches the k-th such
     wallet in the account (by id), so two "Cash · EUR" wallets survive a round trip. In a CSV a wallet *is* its name
     + currency: rows go to the matching active wallet (else the oldest archived one), and duplicate detection treats
-    all same-named wallets of that currency as one, so re-importing the CSV of such an account adds nothing.
+    all same-named wallets of that currency as one, so re-importing the CSV of such an account adds nothing — except
+    that a transfer **between** two same-named wallets of one currency cannot be expressed in a CSV: the export writes
+    a row whose two sides are the same wallet, which the importer refuses ("A transfer needs two different wallets.
+    Two wallets with the same name and currency cannot be told apart in a CSV: use the JSON backup to move such an
+    account."), so the whole file is refused. A known gap of the format (DECISIONS); the backup carries such accounts.
   - Categories in a backup that differ only by case are merged into one. Unused categories travel in the backup
     (they are created); the CSV export writes category rows only for archived categories its rows use, but an import
     creates any category a (hand-written) category row describes. Unused wallets travel in both (the CSV as wallet rows, in an unfiltered

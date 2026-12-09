@@ -83,6 +83,8 @@ describe("parseCsv", () => {
     expect(detectDelimiter("date\ttype\twallet")).toBe("\t");
     expect(detectDelimiter('"a;b;c;d",x,y')).toBe(",");
     expect(detectDelimiter("single")).toBe(",");
+    // Empty lines before the header are skipped, as the parser skips them.
+    expect(detectDelimiter("\r\n\ndate;type;wallet\n")).toBe(";");
     expect(cells("a;b\n1,5;2,5")).toEqual([["a", "b"], ["1,5", "2,5"]]);
     expect(cells("a\tb\n\"x\ty\"\tz")).toEqual([["a", "b"], ["x\ty", "z"]]);
   });

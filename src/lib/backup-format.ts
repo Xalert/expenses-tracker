@@ -9,6 +9,16 @@ import { IMPORT_MAX_ROWS } from "./constants";
 
 export const BACKUP_APP = "expenses-tracker";
 export const BACKUP_VERSION = 1;
+const BACKUP_HEAD = new RegExp(`^\\uFEFF?\\s*\\{\\s*"app"\\s*:\\s*"${BACKUP_APP}"`);
+
+/**
+ * Whether a file starts the way every backup the app writes does (`{` then `"app": "expenses-tracker"`, after an
+ * optional BOM and white space). Reads only the first characters, so a large file can be classified before it is
+ * parsed: this is what lets a backup have its own, larger size limit (IMPORT_MAX_BACKUP_BYTES).
+ */
+export function looksLikeBackup(text: string): boolean {
+  return BACKUP_HEAD.test(text.slice(0, 256));
+}
 
 /** Caps for untrusted files (also enforced for CSV where they apply). */
 export const BACKUP_LIMITS = {

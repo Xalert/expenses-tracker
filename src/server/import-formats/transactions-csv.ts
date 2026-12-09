@@ -217,7 +217,12 @@ function parseTransactionsCsv(fileText: string): ParsedFile {
         toCurrency &&
         walletKey(walletName, currency) === walletKey(toName, toCurrency)
       ) {
-        problem("to_wallet", "A transfer needs two different wallets.");
+        // In a CSV a wallet is its name + currency, so this is also what the export of a transfer between two
+        // same-named wallets of one currency reads as (a known gap of the format; the backup carries it).
+        problem(
+          "to_wallet",
+          "A transfer needs two different wallets. Two wallets with the same name and currency cannot be told apart in a CSV: use the JSON backup to move such an account.",
+        );
       }
       if (out.problems.length > problemsBefore) continue;
       const from = walletFor(walletName!, currency!);
