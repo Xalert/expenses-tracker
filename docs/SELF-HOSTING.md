@@ -35,7 +35,7 @@ change. With [`deploy/compose.yaml`](../deploy/compose.yaml), put them in a `.en
 | `COOKIE_SECURE` | `auto` | `auto` | session cookie `Secure` flag: `auto` = only when the request arrived as HTTPS (`X-Forwarded-Proto: https`); `true` = always; `false` = never |
 | `TRUST_PROXY` | `false` | `false` | which `X-Forwarded-For` hop is the client, for the per-address [sign-in limit](#accounts-forgotten-passwords-sign-in-limits): `false` = trust no proxy (that limit is off; the per-account one always applies); `1` = one reverse proxy in front (the usual case), `N` = N proxies (the Nth hop from the right); `true` = the first hop, only when your proxy overwrites the header |
 | `ALLOW_REGISTRATION` | `true` | `true` | `false` closes sign-ups (`/register` shows "Registration is disabled", the action refuses) |
-| `EXCHANGE_RATES` | `true` | `true` | `false` stops the requests to `api.frankfurter.dev` for the converted "All in" views (Overview, Transactions day strip, Categories); fetched rates are kept in the database, and each user's own rates on `/rates` still apply |
+| `EXCHANGE_RATES` | `true` | `true` | `false` stops the requests to `api.frankfurter.dev` for the converted "All in" views (Overview, Transactions day strip, Categories, Reports) and budget progress in another currency; fetched rates are kept in the database, and each user's own rates on `/rates` still apply |
 | `PORT` | `3000` | `3000` | listen port inside the container |
 | `HOSTNAME` | `0.0.0.0` | — | listen address (keep `0.0.0.0` in a container) |
 | `MIGRATIONS_DIR` | `/app/drizzle` | `<cwd>/drizzle` | folder the SQL migrations are read from; leave as is |
@@ -77,9 +77,11 @@ it, so the file itself never needs editing and can simply be downloaded again:
 
 Its variables are in [Settings](#settings).
 
-The file sets the Compose project name to `expenses-tracker`, the same as a clone of the repository, so both
-use the volume `expenses-tracker_pg-data`: switching between the prebuilt image and a source build keeps
-the data. (Running a second instance on the same machine needs `-p <other-name>`.)
+The file sets the Compose project name to `expenses-tracker`, so its volume is always
+`expenses-tracker_pg-data`, whatever the folder is called. A clone's `docker-compose.yml` sets no name, so its
+project (and volume prefix) is the clone's folder name: only a clone in a folder called `expenses-tracker` (the
+`git clone` default) uses the same volume, so that switching between the prebuilt image and a source build keeps the
+data. (Running a second instance on the same machine needs `-p <other-name>`.)
 
 ### Pinning every version
 
@@ -284,7 +286,8 @@ the JSON backup first.
 ## Where the data lives
 
 Everything is in PostgreSQL, in the `db` service's volume `pg-data`, mounted at `/var/lib/postgresql/data`. With
-Compose the volume is named `<folder>_pg-data` (e.g. `expenses-tracker_pg-data`; see `docker volume ls`), on Linux
+`deploy/compose.yaml` the volume is always `expenses-tracker_pg-data`; with a clone's `docker-compose.yml` it is
+`<folder>_pg-data`, after the clone's folder (see `docker volume ls`). On Linux it is
 stored under `/var/lib/docker/volumes/<name>/_data`. The app container keeps nothing. `docker compose down` keeps
 the volume; `docker compose down -v` **deletes it**, and with it every account.
 
@@ -320,7 +323,8 @@ docker compose run --rm backup
 
 It writes `backups/expenses-<UTC date-time>.dump` next to the Compose file (`pg_dump` custom format: one compressed
 file with the whole database, every account) and then deletes all but the newest `BACKUP_KEEP` (default 10) of
-those files; set `BACKUP_KEEP=0` in `.env` to keep every one. A database with no accounts in it (a new one, or one
+those files (newest by the time in the name; the file it has just written is always kept, even when the clock was
+behind); set `BACKUP_KEEP=0` in `.env` to keep every one. A database with no accounts in it (a new one, or one
 recreated after its volume was lost) is not dumped and nothing is deleted, so an empty database can never push the
 real backups out.
 
@@ -499,8 +503,10 @@ bash pg-major-upgrade.sh 18
 From a clone, `bash deploy/pg-major-upgrade.sh 18`. It shows the plan and asks you to type `upgrade`, then:
 
 1. stops the app (and the scheduled backup, if it is running) and takes a fresh dump,
-   `backups/before-postgres-18-<time>.dump` next to the Compose file, checks it with `pg_restore --list` and counts
-   the rows of every table;
+   `before-postgres-18-<time>.dump` in the [backup folder](#backup) (`./backups` next to the Compose file, or
+   `BACKUP_DIR`), checks it with `pg_restore --list` and counts the rows of every table. The file is written through
+   a one-off `backup` container, like the backups themselves, so it belongs to `root` like them and the script needs
+   no `sudo`: an account in the `docker` group is enough;
 2. writes a Compose override file (`compose.override.yaml` next to `compose.yaml`, `docker-compose.override.yml`
    next to `docker-compose.yml`; Compose merges it in by itself) that puts `db` and the backup services on
    `postgres:18-alpine` and `db` on a **new** volume, `<project>_pg-data-18`;
@@ -515,7 +521,8 @@ override aside and starts the old database and the app again. Afterwards: to go 
 since), `docker compose down`, delete the override file, `docker compose up -d`; once you are satisfied, remove the
 old volume yourself with the `docker volume rm` line the script prints. Keep running `docker compose` from that
 folder without `-f`, or the override is not loaded and the old database comes back. It refuses to start when the
-database is on a bind mount or the override file already exists and was not written by it; then do it by hand: take
+database is on a bind mount, the Compose file has no `backup` service (a copy older than the backup services: download
+the current one first), or the override file already exists and was not written by it; then do it by hand: take
 a [backup](#backup), stop everything, point `db` at an empty volume or folder with the new image, start `db`,
 [restore](#restore), start the app.
 

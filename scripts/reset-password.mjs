@@ -13,7 +13,8 @@
  * checks that a hash written here verifies there.
  *
  * DATABASE_URL is required (the container has it). Outside production it refuses the development default database
- * (`expenses` on localhost:5433, the owner's real data), like `npm run db:reset -- --yes` does.
+ * (`expenses` on localhost:5433, the owner's real data) under any spelling of its URL, and a URL it cannot read, like
+ * `npm run db:reset -- --yes` does (both use `mayBeDefaultDevDatabase` below).
  */
 import { randomBytes, scrypt } from "node:crypto";
 import { pathToFileURL } from "node:url";
@@ -87,11 +88,70 @@ export async function resetPassword(client, identifier, password) {
   }
 }
 
-/** Why this DATABASE_URL must not be used, or null. */
-export function databaseUrlProblem(url, nodeEnv) {
+// Hosts that reach this machine's own Postgres port (where the development database is published).
+const LOOPBACK_HOSTS = new Set(["localhost", "::1", "0.0.0.0", "::", "::ffff:127.0.0.1"]);
+
+/**
+ * The host, port and database `url` connects to, resolved the way `pg` (pg-connection-string + its defaults) does:
+ * `?host=` and `?port=` override the URL's own; the database comes from the path (a `?dbname=` / `?database=`
+ * parameter is ignored by pg), and an empty path falls back to PGDATABASE, then the user name; a missing host or
+ * port to PGHOST / PGPORT, then localhost:5432. Returns null for anything that is not a readable postgres:// URL
+ * (or that names a Unix socket), so callers can treat it as "unknown".
+ * @param {string | undefined} url
+ * @param {Record<string, string | undefined>} [env]
+ * @returns {{ host: string, port: number, database: string } | null}
+ */
+export function databaseTarget(url, env = process.env) {
+  if (typeof url !== "string" || !url.trim()) return null;
+  try {
+    const parsed = new URL(url.trim());
+    if (parsed.protocol !== "postgres:" && parsed.protocol !== "postgresql:") return null;
+    const query = parsed.searchParams;
+    const user = query.get("user") || decodeURIComponent(parsed.username) || env.PGUSER || env.USER || env.USERNAME || "";
+    const host = (
+      query.get("host") ||
+      decodeURIComponent(parsed.hostname.replace(/^\[(.+)\]$/, "$1")) ||
+      env.PGHOST ||
+      "localhost"
+    ).toLowerCase();
+    if (host.startsWith("/")) return null;
+    const port = Number(query.get("port") || parsed.port || env.PGPORT || 5432);
+    if (!Number.isInteger(port)) return null;
+    const path = parsed.pathname.replace(/^\//, "");
+    const database = (path ? decodeURIComponent(path) : "") || env.PGDATABASE || user;
+    if (!database) return null;
+    return { host, port, database };
+  } catch {
+    return null; // not a URL, or a malformed %-escape
+  }
+}
+
+/**
+ * Whether `url` may be the development default database (`expenses` on localhost:5433, the owner's real data), however
+ * it is spelled: `postgresql://`, 127.0.0.1 / [::1] / LOCALHOST, other credentials, extra query parameters, a
+ * percent-encoded name, `?host=` / `?port=` overrides. A URL that cannot be read counts as "may be" (callers ask or
+ * refuse). Used by this script and by `npm run db:reset` (scripts/reset.ts).
+ * @param {string | undefined} url
+ * @param {Record<string, string | undefined>} [env]
+ */
+export function mayBeDefaultDevDatabase(url, env = process.env) {
+  const target = databaseTarget(url, env);
+  if (!target) return true;
+  const dev = /** @type {{ host: string, port: number, database: string }} */ (databaseTarget(DEFAULT_DEV_DATABASE_URL, {}));
+  const loopback = LOOPBACK_HOSTS.has(target.host) || /^127(\.\d{1,3}){3}$/.test(target.host);
+  return loopback && target.port === dev.port && target.database === dev.database;
+}
+
+/**
+ * Why this DATABASE_URL must not be used, or null.
+ * @param {string | undefined} url
+ * @param {string | undefined} nodeEnv
+ * @param {Record<string, string | undefined>} [env]
+ */
+export function databaseUrlProblem(url, nodeEnv, env = process.env) {
   if (!url) return "DATABASE_URL is not set. Pass it on the same command, e.g. DATABASE_URL=postgres://… node scripts/reset-password.mjs demo";
-  if (nodeEnv !== "production" && url === DEFAULT_DEV_DATABASE_URL) {
-    return "Refusing the default development database (expenses on localhost:5433: real data). Use expenses_demo or a scratch database.";
+  if (nodeEnv !== "production" && mayBeDefaultDevDatabase(url, env)) {
+    return "Refusing the default development database (expenses on localhost:5433: real data), or a DATABASE_URL that cannot be read. Use expenses_demo or a scratch database.";
   }
   return null;
 }

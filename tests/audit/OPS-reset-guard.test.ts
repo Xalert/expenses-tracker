@@ -37,7 +37,7 @@ async function runReset(databaseUrl: string): Promise<number[]> {
   process.env.DATABASE_URL = databaseUrl;
   process.argv = [process.argv[0], "scripts/reset.ts", "--clean", "--yes"];
   vi.resetModules();
-  await import("../../scripts/reset.ts");
+  await import("../../scripts/reset");
   await done;
   await new Promise((r) => setTimeout(r, 10));
   return codes;
@@ -70,6 +70,16 @@ describe("OPS-1 db:reset --yes guard", () => {
     await runReset(spelling);
     expect(mocks.wipeAllData).not.toHaveBeenCalled();
   });
+
+  it.each([
+    "postgres://expenses:expenses@localhost:5432/expenses",
+    "postgres://expenses:expenses@localhost/expenses",
+    "postgres://expenses:expenses@localhost:5433/expenses_demo",
+  ])("OPS-1: %s (a scratch database) is still reset with --yes", async (scratch) => {
+    const codes = await runReset(scratch);
+    expect(mocks.wipeAllData).toHaveBeenCalledOnce();
+    expect(codes[0]).toBe(0);
+  });
 });
 
 describe("OPS-1 reset-password.mjs guard", () => {
@@ -77,8 +87,93 @@ describe("OPS-1 reset-password.mjs guard", () => {
     "postgresql://expenses:expenses@localhost:5433/expenses",
     "postgres://expenses:expenses@127.0.0.1:5433/expenses",
     "postgres://expenses:expenses@localhost:5433/expenses?sslmode=disable",
+    "postgres://expenses:expenses@[::1]:5433/expenses",
+    "garbage",
   ])("OPS-1: databaseUrlProblem refuses %s (the default dev database)", async (spelling) => {
     const { databaseUrlProblem } = await import("../../scripts/reset-password.mjs");
     expect(databaseUrlProblem(spelling, "development")).not.toBeNull();
+  });
+
+  it.each(["postgres://expenses:expenses@localhost:5433/expenses_demo", "postgres://expenses:expenses@localhost:5432/expenses"])(
+    "OPS-1: databaseUrlProblem accepts %s",
+    async (url) => {
+      const { databaseUrlProblem } = await import("../../scripts/reset-password.mjs");
+      expect(databaseUrlProblem(url, "development", {})).toBeNull();
+    },
+  );
+});
+
+describe("OPS-1 mayBeDefaultDevDatabase (shared by db:reset and reset-password.mjs)", () => {
+  const env = {}; // no PG* variables, no USER: only the URL decides
+
+  it.each([
+    "postgres://expenses:expenses@localhost:5433/expenses",
+    "postgresql://expenses:expenses@localhost:5433/expenses",
+    "postgres://expenses:expenses@127.0.0.1:5433/expenses",
+    "postgres://expenses:expenses@127.0.0.2:5433/expenses",
+    "postgres://expenses:expenses@[::1]:5433/expenses",
+    "postgres://expenses:expenses@0.0.0.0:5433/expenses",
+    "postgres://expenses:expenses@LocalHost:5433/expenses",
+    "postgres://someone:else@localhost:5433/expenses",
+    "postgres://localhost:5433/expenses",
+    "postgres://expenses:expenses@localhost:5433/expenses?sslmode=disable&application_name=x",
+    "postgres://expenses:expenses@localhost:5433/%65xpenses",
+    "postgres://expenses:expenses@localhost:5433/expenses?dbname=expenses_demo",
+    "postgres://expenses:expenses@localhost:5433/expenses?database=expenses_demo",
+    "postgres://expenses:expenses@db.example:5432/expenses?host=localhost&port=5433",
+    "postgres://expenses:expenses@localhost:5433",
+    "postgres://expenses:expenses@localhost:5433/",
+    "  postgres://expenses:expenses@localhost:5433/expenses  ",
+  ])("OPS-1: %s may be the default dev database", async (url) => {
+    const { mayBeDefaultDevDatabase } = await import("../../scripts/reset-password.mjs");
+    expect(mayBeDefaultDevDatabase(url, env)).toBe(true);
+  });
+
+  it.each(["not a url", "localhost:5433/expenses", "mysql://expenses@localhost:5433/expenses", "postgres://u@localhost:5433/%zz", "postgres://u@%2Ftmp:5433/expenses", ""])(
+    "OPS-1: an unreadable URL (%j) counts as possibly the default (ask / refuse)",
+    async (url) => {
+      const { mayBeDefaultDevDatabase } = await import("../../scripts/reset-password.mjs");
+      expect(mayBeDefaultDevDatabase(url, env)).toBe(true);
+    },
+  );
+
+  it.each([
+    "postgres://expenses:expenses@localhost:5432/expenses",
+    "postgres://expenses:expenses@localhost/expenses",
+    "postgres://expenses:expenses@localhost:5433/expenses_demo",
+    "postgres://expenses:expenses@localhost:5433/expenses2",
+    "postgres://expenses:expenses@localhost:5433/scratch?sslmode=disable",
+    "postgres://expenses:expenses@db.example:5433/expenses",
+    "postgres://expenses:expenses@localhost:5433/expenses?port=5434",
+    "postgres://expenses:expenses@localhost:5433/expenses?host=db.example",
+    "postgres://other@localhost:5433",
+  ])("OPS-1: %s is another database (usable with --yes)", async (url) => {
+    const { mayBeDefaultDevDatabase } = await import("../../scripts/reset-password.mjs");
+    expect(mayBeDefaultDevDatabase(url, env)).toBe(false);
+  });
+
+  it("OPS-1: PG* variables fill in what the URL leaves out, as pg does", async () => {
+    const { mayBeDefaultDevDatabase } = await import("../../scripts/reset-password.mjs");
+    expect(mayBeDefaultDevDatabase("postgres://u@localhost/expenses", { PGPORT: "5433" })).toBe(true);
+    expect(mayBeDefaultDevDatabase("postgres:///expenses?port=5433", { PGHOST: "db.example" })).toBe(false);
+    expect(mayBeDefaultDevDatabase("postgres:///expenses?port=5433", {})).toBe(true);
+    expect(mayBeDefaultDevDatabase("postgres://u@localhost:5433", { PGDATABASE: "expenses" })).toBe(true);
+    expect(mayBeDefaultDevDatabase("postgres://u@localhost:5433", { PGDATABASE: "expenses_demo" })).toBe(false);
+  });
+
+  it.each([
+    "postgres://expenses:expenses@127.0.0.1:5433/%65xpenses?sslmode=disable",
+    "postgresql://a:b@db.example:5432/x?host=localhost&port=5433",
+    "postgres://expenses:expenses@localhost:5433/expenses?dbname=expenses_demo",
+    "postgres://expenses:expenses@[::1]:5433/expenses",
+    "postgres://expenses:expenses@localhost:5433",
+  ])("OPS-1: the guard sees the target pg-connection-string resolves for %s", async (url) => {
+    const { databaseTarget } = await import("../../scripts/reset-password.mjs");
+    const { parse } = await import("pg-connection-string");
+    const pg = parse(url);
+    const ours = databaseTarget(url, {});
+    expect(ours?.host).toBe(pg.host);
+    expect(ours?.port).toBe(Number(pg.port));
+    expect(ours?.database).toBe(pg.database ?? pg.user);
   });
 });

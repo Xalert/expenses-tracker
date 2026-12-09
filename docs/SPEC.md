@@ -52,8 +52,15 @@ this file in the same change and call the deviation out in your final report.
   against a database with data unless confirmed; there is no file to copy any more, so before confirming they print
   a hint to take a backup with the app's JSON export or `pg_dump`. `--no-backup` is accepted and ignored. **`--yes` is
   honoured only when `DATABASE_URL` is set explicitly on that command** (scratch databases); the default dev
-  database (`DEFAULT_DEV_DATABASE_URL`, or an unset `DATABASE_URL`) always asks, and the answer must be the word
-  `reset` — a stray `--yes` or `y` can never wipe it. Not a terminal and no usable `--yes` → refuse. They refuse
+  database (an unset `DATABASE_URL`, or any spelling of `DEFAULT_DEV_DATABASE_URL`) always asks, and the answer must
+  be the word `reset` — a stray `--yes` or `y` can never wipe it. "Any spelling" is decided by
+  `mayBeDefaultDevDatabase` in `scripts/reset-password.mjs` (shared with the password reset below): it resolves the
+  URL the way `pg` does (`?host=` / `?port=` override the URL's own, the database is the path, an empty path falls
+  back to `PGDATABASE` then the user, a missing host or port to `PGHOST` / `PGPORT` then localhost:5432) and treats
+  as the default any `postgres:` / `postgresql:` URL that lands on a loopback host (`localhost` in any case,
+  `127.x.x.x`, `::1`, `0.0.0.0`) at port 5433 and database `expenses` (percent-decoded), whatever the credentials and
+  other query parameters; a URL it cannot read counts as the default too. Another port (5432) or database
+  (`expenses_demo`) is a scratch database. Not a terminal and no usable `--yes` → refuse. They refuse
   outright when `NODE_ENV=production`. Without `--demo`/`--clean` they print usage and exit 1.
 - **Demo mode on its own database.** `npm run dev:demo` runs the seed and then `next dev`, `npm run demo:reset` the
   reset with `--demo --yes`, each step through `node scripts/with-demo-db.mjs <command…>`, which sets
@@ -63,7 +70,8 @@ this file in the same change and call the deviation out in your final report.
   the real database. Scratch databases: put `DATABASE_URL=postgres://…/<scratch>` inline on the same command.
 - **Password reset in development.** `DATABASE_URL=<url> npm run user:reset-password -- <user ID or email>
   [--stdin]` or `make reset-password ID=<user>` (always `expenses_demo`) run `scripts/reset-password.mjs` (Auth →
-  "Forgotten password"). It needs `DATABASE_URL` and refuses `DEFAULT_DEV_DATABASE_URL` outside production;
+  "Forgotten password"). It needs `DATABASE_URL` and, outside production, refuses any spelling of `DEFAULT_DEV_DATABASE_URL` (or a URL it
+  cannot read; the same check as `db:reset --yes`);
   `tests/reset-password.test.ts` keeps its copy of that URL and of the minimum password length in step.
 - **Demo login in the terminal.** When the dev server (`next dev`) opens the database and a user with user ID
   `demo` exists, it logs one line: `[demo] Sign in with user ID demo / password demo-password (if unchanged)`.
@@ -151,10 +159,10 @@ bigint is `numeric`, `count` is `bigint`) are mapped to `number` in the queries.
 | `users` | `id`, `username` (the "user ID": stored lowercased, required), `email` (nullable; stored lowercased), `firstName` (nullable), `lastName` (nullable), `passwordHash`, `timeZone` (`time_zone`, nullable: the account's IANA time zone, canonical spelling; migration `0004_account-time-zone`), `createdAt`; unique expression indexes `users_username_lower_uq` on `lower(username)` and `users_email_lower_uq` on `lower(email)` (migration `0002_lower-unique-users`; NULL emails never collide) |
 | `sessions` | `id`, `tokenHash` (unique, sha256 of the cookie token), `userId` → users (cascade), `expiresAt`, `createdAt`, `userAgent` (`user_agent`, nullable: the `User-Agent` at sign-in, trimmed, at most 256 characters), `lastUsedAt` (`last_used_at`, default now; migration `0006_sessions-devices`, which sets it to `created_at` for sessions that already existed) |
 | `wallet_groups` | `id`, `userId` → users (cascade), `name`, `position` (int, display order), `color` (nullable, a palette key), `archivedAt` (nullable), `createdAt`; index on `userId` (names are unique per user ignoring case, checked in the service) |
-| `wallets` | `id`, `userId` → users (cascade), `groupId` → wallet_groups (restrict), `name`, `currency` (3-letter code), `initialBalanceMinor` (int, may be negative), `archivedAt` (nullable), `createdAt`; indexes on `userId` and `groupId` |
+| `wallets` | `id`, `userId` → users (cascade), `groupId` → wallet_groups (restrict), `name`, `currency` (3-letter code), `initialBalanceMinor` (bigint, may be negative), `archivedAt` (nullable), `createdAt`; indexes on `userId` and `groupId` |
 | `categories` | `id`, `userId` → users (cascade), `name`, `kind` (`expense`\|`income`), `archivedAt` (nullable, added by `0003_categories-archive`), `color` (nullable, a key of the wallet-group palette; migration `0007`), `createdAt`; unique (`userId`, `kind`, `name`) |
 | `transfers` | `id`, `userId` → users (cascade), `date`, `note` (nullable), `createdAt` |
-| `transactions` | `id`, `userId` → users (cascade), `walletId` → wallets (restrict), `kind` (`expense`\|`income`\|`transfer_out`\|`transfer_in`), `categoryId` → categories (restrict, null for transfer legs), `amountMinor` (int > 0), `date` (`YYYY-MM-DD`), `note` (nullable), `transferId` → transfers (cascade, null for non-transfers), `recurringId` → recurring_transactions (**set null**; the rule that created the entry, migration `0007`), `createdAt`; indexes on (`userId`, `date`), (`walletId`, `date`), (`transferId`), (`recurringId`) |
+| `transactions` | `id`, `userId` → users (cascade), `walletId` → wallets (restrict), `kind` (`expense`\|`income`\|`transfer_out`\|`transfer_in`), `categoryId` → categories (restrict, null for transfer legs), `amountMinor` (bigint > 0), `date` (`YYYY-MM-DD`), `note` (nullable), `transferId` → transfers (cascade, null for non-transfers), `recurringId` → recurring_transactions (**set null**; the rule that created the entry, migration `0007`), `createdAt`; indexes on (`userId`, `date`), (`walletId`, `date`), (`transferId`), (`recurringId`) |
 | `budgets` | a monthly spending limit: `id`, `userId` → users (cascade), `categoryId` → categories (cascade; **NULL = the overall budget**), `currency` (3 letters), `amountMinor` (> 0), `createdAt`; partial unique indexes: one per (`userId`, `categoryId`) where a category is set, one per `userId` where it is NULL. One amount for every month (no history) |
 | `recurring_transactions` | a repeating expense or income: `id`, `userId` → users (cascade), `walletId` → wallets (cascade), `kind` (`expense`\|`income`), `categoryId` → categories (restrict), `amountMinor` (> 0), `note` (nullable), `frequency` (`daily`\|`weekly`\|`monthly`\|`yearly`), `interval` (int ≥ 1), `startDate`, `endDate` (nullable, inclusive), `nextDate` (nullable: the next occurrence not yet turned into an entry, NULL once ended), `pausedAt` (nullable), `createdAt`; index on `userId` |
 | `tags` | `id`, `userId` → users (cascade), `name`, `createdAt`; unique (`userId`, `lower(name)`) |
@@ -407,14 +415,14 @@ scripts/seed.ts  scripts/generate-icons.mjs  tests/  drizzle/
 
 `src/db/index.ts`: `getDb(): Promise<DB>` (a memoized promise on `globalThis`, so it survives HMR: connects, applies
 pending migrations once, then resolves; concurrent first calls share it; a failed attempt clears it so the next call
-retries), `createDatabase(url)` (async, for scripts), `createTestDatabase()` (async; in-memory PGlite plus its
-migrator, for tests), `setDb(db | undefined)` (tests), `describeDatabase(url)` (the URL with the password masked),
+retries), `createDatabase(url)` (async, for scripts), `setDb(db | undefined)` (tests), `describeDatabase(url)` (the URL with the password masked),
 `DEFAULT_DEV_DATABASE_URL`, `type DB` (`PgDatabase<PgQueryResultHKT, typeof schema>`, so node-postgres and PGlite
 both fit) and `type DBOrTx`. `DATABASE_URL` is a `postgres://` / `postgresql://` URL (required in production; the
 development default is `postgres://expenses:expenses@localhost:5433/expenses`). The runtime driver is `pg`'s `Pool`
-(max 10). Migrations folder: `MIGRATIONS_DIR` or `<cwd>/drizzle`; `next.config.ts` traces `drizzle/**` into
-`.next/standalone`, so `node server.js` run from `.next/standalone` auto-migrates without extra copying.
-`.next/standalone` auto-migrates without extra copying.
+(max 10, `connectionTimeoutMillis` 10 000: a host that drops packets fails the connection, and so the first
+`getDb()`, after 10 s instead of the OS TCP timeout; a request waiting for a free client gives up after the same 10 s). Migrations folder: `MIGRATIONS_DIR` or `<cwd>/drizzle`; `next.config.ts` traces `drizzle/**` into
+`.next/standalone`, so `node server.js` run from `.next/standalone` auto-migrates without extra copying. `src/db/test.ts` (not
+imported by the app) holds `createTestDatabase()` (async; in-memory PGlite plus its migrator, for tests).
 
 ## Service layer (`src/server/*`, server-only, every function takes `userId` first)
 
@@ -2878,8 +2886,8 @@ Vercel or any hosted platform; remove any create-next-app Vercel boilerplate (RE
 - `next.config`: `output: 'standalone'` (+ `outputFileTracingIncludes` for `drizzle/**` and
   `scripts/reset-password.mjs`, so the migrations are inside `.next/standalone/drizzle` and the script in
   `.next/standalone/scripts`). The standalone server still needs `.next/static` → `.next/standalone/.next/static`
-  and `public/` → `.next/standalone/public` copied in (Next's standard standalone step). `public/` only holds a
-  `.gitkeep` today. `pg` is in `serverExternalPackages`; it is pure JavaScript and is traced into
+  and `public/` → `.next/standalone/public` copied in (Next's standard standalone step). `public/` holds the
+  home-screen icons (`apple-touch-icon.png`, `icons/`) and a `.gitkeep`. `pg` is in `serverExternalPackages`; it is pure JavaScript and is traced into
   `.next/standalone/node_modules` like any other dependency.
   No telemetry (`NEXT_TELEMETRY_DISABLED=1` in the image).
 - **Runtime configuration is environment-only** (documented in `.env.example` and `docs/SELF-HOSTING.md` → Settings):
@@ -2947,7 +2955,9 @@ Vercel or any hosted platform; remove any create-next-app Vercel boilerplate (RE
     reached is a failed run, not an empty one. Otherwise `pg_dump -Fc` writes `expenses-<YYYYMMDD-HHMMSS UTC>.dump`
     (as `<name>.<container hostname>.partial`, so two containers never write the same file, then renamed; mode
     0600; a failed rename removes the unfinished file and is a failed run) and all but the newest `BACKUP_KEEP`
-    (Compose variable, default 10; `0` keeps all) files matching `expenses-*.dump` are deleted. Pruning never
+    (Compose variable, default 10; `0` keeps all) files matching `expenses-*.dump` are deleted, by name; the dump
+    this run has just written always counts as one of the newest, so a clock that is behind (a board without a
+    battery-backed clock, before NTP) never prunes the dump it has just taken. Pruning never
     decides the result: a file that cannot be removed logs "Warning: could not remove old backup …" and the run
     is still a written dump. Other files in the folder (the upgrade script's `before-postgres-*.dump`, a dump
     made by hand under another name) are never pruned. `pg_dump` runs in the background of the script, so SIGTERM
@@ -2971,21 +2981,23 @@ Vercel or any hosted platform; remove any create-next-app Vercel boilerplate (RE
     removing the line and `docker compose rm -sf backup-scheduled` (an `up` does not stop a container whose profile
     went away). `BACKUP_DIR` must start with `/` or `./`: Compose reads a bare name as a named volume.
 - **Postgres major upgrade** (`deploy/pg-major-upgrade.sh [-C dir] [--yes] <new-major>`, bash): run where the Compose
-  file is (`compose.yaml` or `docker-compose.yml`; refuses with `COMPOSE_FILE` set). Refuses when `db` is not
-  running, the target is not newer than the server's major, the data is not on a named volume, the target volume
+  file is (`compose.yaml` or `docker-compose.yml`; refuses with `COMPOSE_FILE` set). Refuses when the Compose file has no `backup`
+  service, `db` is not running, the target is not newer than the server's major, the data is not on a named volume, the target volume
   `<project>_pg-data-<major>` already exists, or an override file exists that it did not write; asks for the word
   `upgrade` unless `--yes`. Then, with the recovery armed (an `EXIT` trap behind an `armed` flag, not an `ERR` trap:
   under `set -e` a failure inside a function or a subshell exits without running an `ERR` trap, and the `EXIT` trap
   runs once however the script ends, an interrupt included): stops the app, and a running
   `backup-scheduled` container (found by its Compose labels, so that it cannot dump a half-restored database; one
-  that has gone meanwhile is fine, one still running afterwards is a failure); dumps to `backups/before-postgres-<major>-<time>.dump`
-  (always `./backups`, whatever `BACKUP_DIR` says), checks it
-  with `pg_restore --list` and records the row count of every `public` table; writes the Compose override
+  that has gone meanwhile is fine, one still running afterwards is a failure); dumps to `before-postgres-<major>-<time>.dump` in the
+  backup folder (`BACKUP_DIR`, default `./backups`): `docker compose exec -T db pg_dump` piped into a one-off
+  `docker compose run --rm --no-deps -T backup` container that writes `<name>.partial` (umask 077), then a second one
+  that checks it is not empty, runs `pg_restore --list` on it and renames it, so the file is written by root in the
+  container like the backups and an operator without `sudo` (in the `docker` group) can run the script; records the row count of every `public` table; writes the Compose override
   (`compose.override.yaml` / `docker-compose.override.yml`, first line `# Written by deploy/pg-major-upgrade.sh`)
   with `db`, `backup` and (when the Compose file defines it) `backup-scheduled` on `postgres:<major>-alpine`,
   `PGDATA=/var/lib/postgresql/data` (the 18+ images default
   elsewhere) and `db` on the new volume `pg-data-<major>`; `docker compose up -d --wait db`; `pg_restore
-  --exit-on-error`; compares the row counts and the server major; `docker compose up -d` (with `--profile
+  --exit-on-error` in `db`, fed by a `backup` container that reads the dump; compares the row counts and the server major; `docker compose up -d` (with `--profile
   backup-scheduled` when that container was running). The override's literal image wins over `POSTGRES_VERSION`,
   and the script says so at the end when the variable is set. Any failure from the stopping of the app on moves
   the override aside (`.failed-<time>`, restoring a previous one), starts the old setup again and exits non-zero; if
@@ -3019,8 +3031,9 @@ Vercel or any hosted platform; remove any create-next-app Vercel boilerplate (RE
   (`id-token: write`, `cosign sign --yes ghcr.io/<repo>@<digest>`). The workflow passes actionlint.
 - **Image contents.** The build stage removes `sharp`, `@img/*` (libvips), `detect-libc` and `semver` from
   `.next/standalone/node_modules`: Next's own server trace pulls them in for the image optimiser, which is off
-  (`images.unoptimized`), and `outputFileTracingExcludes` does not apply to that trace. The runner stage has a
-  marked place for operator scripts (one `COPY` per script).
+  (`images.unoptimized`), and `outputFileTracingExcludes` does not apply to that trace. Operator scripts
+  (`reset-password.mjs`) are copied into `.next/standalone/scripts` in the build stage, so the runner stage's single
+  `COPY` of the standalone output brings them; they may import only what that output ships (e.g. `pg`).
 - **Releases.** `make release VERSION=X.Y.Z [DRY_RUN=1] [PUSH=1]` → `node scripts/release.mjs X.Y.Z [--dry-run]
   [--push]`. Refuses unless: `X.Y.Z` (no pre-release), newer than the newest `vX.Y.Z` tag and not an existing tag;
   on `main`; `git status --porcelain` empty; after `git fetch --tags origin main`, `HEAD` equals `origin/main`;

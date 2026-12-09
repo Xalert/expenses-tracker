@@ -34,7 +34,7 @@ updates:
       - dependency-name: "@types/node"
         update-types: ["version-update:semver-major"]
 
-  # The workflows pin actions to major tags (actions/checkout@v4): only new majors are proposed, all in one PR.
+  # The workflows pin actions to major tags (actions/checkout@v7): only new majors are proposed, all in one PR.
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
