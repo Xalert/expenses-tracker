@@ -137,9 +137,11 @@ services:
         }
 
         # A file that cannot be removed (a folder that refuses deletes) is a warning, never a failed backup.
+        # $$1 is the dump this run has just written: it always counts as one of the newest $$keep, so a clock that is
+        # behind (a board without a battery-backed clock, before NTP) never prunes the dump it has just taken.
         prune() {
           [ "$$keep" -gt 0 ] || return 0
-          ls -1 /backups/expenses-*.dump | sort -r | tail -n +$$((keep + 1)) | while read -r old; do
+          ls -1 /backups/expenses-*.dump | grep -vxF -- "$$1" | sort -r | tail -n +$$keep | while read -r old; do
             if err=$$(rm -f -- "$$old" 2>&1); then
               echo "Removed old backup: backups/$${old#/backups/}"
             else
@@ -176,7 +178,7 @@ services:
           fi
           partial=
           echo "Backup written: backups/$$name ($$(du -h "/backups/$$name" | cut -f1))"
-          prune || true   # the dump is written: pruning never decides the result
+          prune "/backups/$$name" || true   # the dump is written: pruning never decides the result
           return 0
         }
 

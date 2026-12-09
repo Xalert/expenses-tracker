@@ -320,7 +320,8 @@ docker compose run --rm backup
 
 It writes `backups/expenses-<UTC date-time>.dump` next to the Compose file (`pg_dump` custom format: one compressed
 file with the whole database, every account) and then deletes all but the newest `BACKUP_KEEP` (default 10) of
-those files; set `BACKUP_KEEP=0` in `.env` to keep every one. A database with no accounts in it (a new one, or one
+those files (newest by the time in the name; the file it has just written is always kept, even when the clock was
+behind); set `BACKUP_KEEP=0` in `.env` to keep every one. A database with no accounts in it (a new one, or one
 recreated after its volume was lost) is not dumped and nothing is deleted, so an empty database can never push the
 real backups out.
 

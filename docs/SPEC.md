@@ -2937,7 +2937,9 @@ Vercel or any hosted platform; remove any create-next-app Vercel boilerplate (RE
     reached is a failed run, not an empty one. Otherwise `pg_dump -Fc` writes `expenses-<YYYYMMDD-HHMMSS UTC>.dump`
     (as `<name>.<container hostname>.partial`, so two containers never write the same file, then renamed; mode
     0600; a failed rename removes the unfinished file and is a failed run) and all but the newest `BACKUP_KEEP`
-    (Compose variable, default 10; `0` keeps all) files matching `expenses-*.dump` are deleted. Pruning never
+    (Compose variable, default 10; `0` keeps all) files matching `expenses-*.dump` are deleted, by name; the dump
+    this run has just written always counts as one of the newest, so a clock that is behind (a board without a
+    battery-backed clock, before NTP) never prunes the dump it has just taken. Pruning never
     decides the result: a file that cannot be removed logs "Warning: could not remove old backup …" and the run
     is still a written dump. Other files in the folder (the upgrade script's `before-postgres-*.dump`, a dump
     made by hand under another name) are never pruned. `pg_dump` runs in the background of the script, so SIGTERM
