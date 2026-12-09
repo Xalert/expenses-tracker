@@ -2191,7 +2191,11 @@ type BrokenTransferRow = { direction; walletKey | null; currency | null; amountM
   - **Same-named wallets**: in a backup, the k-th file wallet with a given name + currency matches the k-th such
     wallet in the account (by id), so two "Cash · EUR" wallets survive a round trip. In a CSV a wallet *is* its name
     + currency: rows go to the matching active wallet (else the oldest archived one), and duplicate detection treats
-    all same-named wallets of that currency as one, so re-importing the CSV of such an account adds nothing.
+    all same-named wallets of that currency as one, so re-importing the CSV of such an account adds nothing — except
+    that a transfer **between** two same-named wallets of one currency cannot be expressed in a CSV: the export writes
+    a row whose two sides are the same wallet, which the importer refuses ("A transfer needs two different wallets.
+    Two wallets with the same name and currency cannot be told apart in a CSV: use the JSON backup to move such an
+    account."), so the whole file is refused. A known gap of the format (DECISIONS); the backup carries such accounts.
   - Categories in a backup that differ only by case are merged into one. Unused categories travel in the backup
     (they are created); the CSV export writes category rows only for archived categories its rows use, but an import
     creates any category a (hand-written) category row describes. Unused wallets travel in both (the CSV as wallet rows, in an unfiltered

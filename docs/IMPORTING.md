@@ -68,7 +68,10 @@ date,type,wallet,currency,amount,category,note,to_wallet,to_currency,to_amount,g
 - **Categories** are needed for expenses and income and are created if missing (matched ignoring case). Transfers
   have none.
 - **Wallets** are identified by name and currency (ignoring case): an existing wallet is used, a missing one is
-  created. Two wallets of yours with the same name and currency count as one in a CSV.
+  created. Two wallets of yours with the same name and currency count as one in a CSV. So a transfer **between**
+  two such wallets cannot be written in a CSV: its row names the same wallet twice, and an import refuses the file
+  ("A transfer needs two different wallets…"). To move an account that has one, use the full backup (JSON), which
+  keeps such wallets apart; or rename one of the wallets before exporting the CSV.
 - **Tags** (optional column `tags`): an expense's or income's tags, separated by commas inside the cell
   (`"holiday 2026, reimbursable"`; quote the cell when the file is comma-separated). Each tag is 1–40 characters, at
   most 10 per entry; a tag you already have is used (matched ignoring case), a missing one is created. Tags are not

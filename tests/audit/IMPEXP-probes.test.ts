@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import type { DB } from "@/db";
 import { parseCsv } from "@/lib/csv";
-import { buildTransactionsCsv } from "@/server/export";
+import { buildBackup, buildTransactionsCsv } from "@/server/export";
 import { previewImport } from "@/server/import";
 import { createTransaction } from "@/server/transactions";
 import { createTransfer } from "@/server/transfers";
@@ -35,7 +35,7 @@ describe("IMPEXP probes", () => {
     expect({ byCategory: walletRows(byCategory), byAmount: walletRows(byAmount) }).toEqual({ byCategory: ["Used"], byAmount: ["Used"] });
   });
 
-  it("IMPEXP-2: the CSV of an account with a transfer between two same-named wallets imports back (adds nothing)", async () => {
+  it("IMPEXP-2: the CSV of a transfer between two same-named wallets of one currency is refused, pointing to the backup (known gap, see DECISIONS)", async () => {
     const u = await makeUser(db, "a@example.com");
     const g = await createWalletGroup(u.id, { name: "Shared" });
     const mine = await createWallet(u.id, { name: "Cash", currency: "EUR", initialBalanceMinor: 0 });
@@ -44,8 +44,17 @@ describe("IMPEXP probes", () => {
     await createTransaction(u.id, { walletId: mine.id, kind: "expense", categoryId: u.cat("Food"), amountMinor: 500, date: "2026-01-03" });
     const csv = await buildTransactionsCsv(u.id);
     const p = await previewImport(u.id, csv);
-    expect(p.problems).toEqual([]);
-    expect(p.ok).toBe(true);
+    // A CSV wallet is its name + currency, so the transfer row names one wallet twice and the file is refused.
+    expect(p.ok).toBe(false);
+    expect(p.problems).toEqual([
+      expect.objectContaining({
+        message: expect.stringMatching(/^to_wallet: A transfer needs two different wallets\. .*cannot be told apart in a CSV: use the JSON backup/),
+      }),
+    ]);
+    // The backup carries such an account.
+    const backup = JSON.stringify(await buildBackup(u.id));
+    const other = await makeUser(db, "b@example.com");
+    expect((await previewImport(other.id, backup)).problems).toEqual([]);
   });
 });
 
