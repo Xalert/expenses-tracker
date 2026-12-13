@@ -34,13 +34,15 @@ export function stripBom(text: string): string {
 }
 
 /**
- * Pick the delimiter that occurs most often (outside quotes) in the first line. Ties and a line with none of
- * them resolve to `,`.
+ * Pick the delimiter that occurs most often (outside quotes) in the first non-empty line (empty lines are skipped
+ * by the parser too). Ties and a line with none of them resolve to `,`.
  */
 export function detectDelimiter(text: string): CsvDelimiter {
   const counts = new Map<CsvDelimiter, number>(DELIMITERS.map((d) => [d, 0]));
   let inQuotes = false;
-  for (let i = 0; i < text.length; i++) {
+  let start = 0;
+  while (start < text.length && (text[start] === "\n" || text[start] === "\r")) start++;
+  for (let i = start; i < text.length; i++) {
     const ch = text[i];
     if (ch === '"') inQuotes = !inQuotes;
     else if (!inQuotes && (ch === "\n" || ch === "\r")) break;

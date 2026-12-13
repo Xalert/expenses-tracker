@@ -68,7 +68,7 @@ describe("EntryForm, dialog variant", () => {
   it("posts mode=dialog, draws no card, and has Keep open, a Cancel button and a submit tied to the form", () => {
     const html = render({ variant: "dialog" });
     expect(html).toContain('<input type="hidden" name="mode" value="dialog"/>');
-    expect(html).not.toContain("rounded-[20px]");
+    expect(html).not.toContain('class="rounded-[20px] border');
     expect(html).toContain("Keep open for another");
     expect(html).toMatch(/<input type="checkbox"[^>]*>/);
     expect(html).toMatch(/<button type="button"[^>]*>Cancel<\/button>/);
@@ -88,7 +88,7 @@ describe("EntryForm, page variant", () => {
   it("does not post mode, sits in a card and cancels with a link to returnTo", () => {
     const html = render({});
     expect(html).not.toContain('name="mode"');
-    expect(html).toContain("rounded-[20px]");
+    expect(html).toContain('class="rounded-[20px] border');
     expect(html).toMatch(/<a [^>]*href="\/wallets"[^>]*>Cancel<\/a>/);
     expect(html).not.toContain("Keep open for another");
     expect(html).toMatch(/<button type="submit"[^>]*>Add expense<\/button>/);
@@ -193,7 +193,9 @@ describe("EntryForm date pills", () => {
     const html = render({});
     expect(pressed(html, "Today")).toBe(true);
     expect(pressed(html, "Yesterday")).toBe(false);
-    expect(html).toContain(`<input type="hidden" name="date" value="${TODAY}"/>`);
+    // The server render posts the date from the native input (LIVE2-3); the picker's hidden input replaces it once
+    // hydrated (tests/audit/LIVE2-entry-form.test.tsx).
+    expect(html).toMatch(new RegExp(`<input type="date"[^>]*name="date" value="${TODAY}"/>`));
     expect(html).toContain("Other date");
   });
 
@@ -201,14 +203,14 @@ describe("EntryForm date pills", () => {
     const html = render({ today: "2026-01-01", initial: { date: "2025-12-31" } });
     expect(pressed(html, "Today")).toBe(false);
     expect(pressed(html, "Yesterday")).toBe(true);
-    expect(html).toContain('<input type="hidden" name="date" value="2025-12-31"/>');
+    expect(html).toMatch(/<input type="date"[^>]*name="date" value="2025-12-31"\/>/);
   });
 
   it("another date selects neither pill and shows the date on the calendar button", () => {
     const html = render({ edit: "transaction", initial: { date: "2026-10-03", walletId: 1, categoryId: 10 } });
     expect(pressed(html, "Today")).toBe(false);
     expect(pressed(html, "Yesterday")).toBe(false);
-    expect(html).toContain('<input type="hidden" name="date" value="2026-10-03"/>');
+    expect(html).toMatch(/<input type="date"[^>]*name="date" value="2026-10-03"\/>/);
     expect(html).toContain("3 Oct 2026");
     expect(html).toContain('aria-label="Date: 3 Oct 2026. Choose another date"');
     expect(html).not.toContain("Other date");
@@ -247,7 +249,7 @@ describe("EntryForm, inline variant (the /transactions row editor)", () => {
 
   it("draws no card, posts no mode, prefixes ids but not names, and has a compact amount", () => {
     const html = inline("transaction");
-    expect(html).not.toContain("rounded-[20px]");
+    expect(html).not.toContain('class="rounded-[20px] border');
     expect(html).not.toContain('name="mode"');
     const amount = tag(html, "input", 'name="amount"');
     expect(amount).toContain('id="edit-42-amount"');

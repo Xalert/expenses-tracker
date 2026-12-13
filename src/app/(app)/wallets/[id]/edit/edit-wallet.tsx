@@ -62,11 +62,8 @@ async function ManageWallet({ wallet, userId }: { wallet: WalletView; userId: nu
   );
 }
 
-/**
- * The "Edit wallet" form, shared by the full page and the `@modal/(.)wallets/[id]/edit` dialog (`variant="dialog"`:
- * a save closes the dialog instead of redirecting to the wallet).
- */
-export async function EditWallet({ wallet, variant = "page" }: { wallet: WalletView; variant?: "page" | "dialog" }) {
+/** The "Edit wallet" form of `/wallets/<id>/edit`: a save redirects to the wallet. */
+export async function EditWallet({ wallet }: { wallet: WalletView }) {
   const { groups, archivedGroups } = await getGroupScope();
   // An archived group is offered only to a wallet already in it (saving never forces the wallet out).
   const own = archivedGroups.find((g) => g.id === wallet.groupId);
@@ -77,7 +74,6 @@ export async function EditWallet({ wallet, variant = "page" }: { wallet: WalletV
   return (
     <WalletForm
       mode="edit"
-      variant={variant}
       action={updateWalletAction.bind(null, wallet.id)}
       currency={wallet.currency}
       currencyLabel={`${wallet.currency} · ${currencyName(wallet.currency)}`}

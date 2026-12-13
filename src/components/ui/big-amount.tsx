@@ -18,6 +18,16 @@ export function amountPlaceholder(currency: string | undefined): string {
   return d === 0 ? "0" : `0.${"0".repeat(d)}`;
 }
 
+/**
+ * Extra classes for a headline money figure (the Overview's month total, a wallet's balance; 34-36px below `sm`): a
+ * formatted amount longer than 16 characters ("-€10,000,000,000.00", up to "KWD 10,000,000,000.000" at the 10^13
+ * minor-unit cap) drops to 26px on a phone, and any figure may wrap rather than widen the page at 320px. Never
+ * truncated.
+ */
+export function headlineAmountClass(text: string): string {
+  return cn("wrap-anywhere", text.length > 16 && "max-sm:text-[26px]");
+}
+
 export type BigAmountProps = {
   id: string;
   /** The posted field name (`amount`, `receivedAmount`, `initialBalance`); the id may carry a prefix. */

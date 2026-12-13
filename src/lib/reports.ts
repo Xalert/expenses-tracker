@@ -3,13 +3,13 @@
 // period dropdown, a client component, builds its links with them).
 
 import { MONTH_LABELS } from "./calendar";
-import { addMonths, formatDate, formatMonth, isValidMonth } from "./dates";
+import { FIRST_PERIOD_YEAR, addMonths, formatDate, formatMonth, isValidPeriodMonth } from "./dates";
 import { currencyDecimals, formatMoney } from "./money";
 import type { OverviewView } from "./overview";
 
-/** The years /reports accepts: four digits, 1900 or later (the date pickers' range starts there too). */
+/** The years /reports accepts: four digits, `FIRST_PERIOD_YEAR` (1901) or later (the view also reads the year before). */
 export function isValidYear(value: unknown): value is string {
-  return typeof value === "string" && /^\d{4}$/.test(value) && Number(value) >= 1900;
+  return typeof value === "string" && /^\d{4}$/.test(value) && value >= FIRST_PERIOD_YEAR;
 }
 
 /**
@@ -25,13 +25,13 @@ export function resolveReportYear(requested: unknown, maxYear: string): string {
 export type ReportPeriod = { kind: "year"; year: string } | { kind: "month"; month: string };
 
 /**
- * The period of /reports from its query: a valid `?month=YYYY-MM` is the month view (a month after the current one,
+ * The period of /reports from its query: a valid `?month=YYYY-MM` (from `FIRST_PERIOD_MONTH` on) is the month view (a month after the current one,
  * from the user's `today`, is clamped to the current month) and wins over `?year=`; otherwise the year view of
  * `resolveReportYear(year)`.
  */
 export function resolveReportPeriod(params: { month?: unknown; year?: unknown }, today: string): ReportPeriod {
   const maxMonth = today.slice(0, 7);
-  if (isValidMonth(params.month)) {
+  if (isValidPeriodMonth(params.month)) {
     return { kind: "month", month: params.month > maxMonth ? maxMonth : params.month };
   }
   return { kind: "year", year: resolveReportYear(params.year, today.slice(0, 4)) };
@@ -111,7 +111,7 @@ export function periodLabel(through: string): string {
  */
 export function percentChange(current: number, previous: number): number | null {
   if (previous === 0) return null;
-  const p = ((current - previous) / Math.abs(previous)) * 100;
+  const p = ((current - previous) * 100) / Math.abs(previous); // × 100 first: 1145 vs 1000 is exactly 14.5
   return Math.sign(p) * Math.round(Math.abs(p));
 }
 

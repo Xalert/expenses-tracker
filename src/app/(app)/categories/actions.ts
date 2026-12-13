@@ -6,7 +6,7 @@ import { isValidCurrency } from "@/lib/currencies";
 import { isServiceError } from "@/lib/errors";
 import { formValues, serviceErrorState, type FormState } from "@/lib/form";
 import { usageText } from "@/lib/usage-text";
-import { currencyDecimals, formatMoney, parseAmount } from "@/lib/money";
+import { amountTooLargeMessage, currencyDecimals, formatMoney, parseAmount } from "@/lib/money";
 import { removeBudget, setBudget } from "@/server/budgets";
 import {
   archiveCategory,
@@ -122,8 +122,10 @@ export async function renameCategoryAction(
   return { ok: true, message: name === before.name ? `Saved “${name}”.` : `Renamed to “${name}”.` };
 }
 
-/** The error for a typed amount that is not one in `currency` (whole for JPY, up to its decimals otherwise). */
-function amountError(currency: string): string {
+/** The error for a typed amount that is not one in `currency` (too large, or whole for JPY / up to its decimals). */
+function amountError(amount: string, currency: string): string {
+  const tooLarge = amountTooLargeMessage(amount, currency);
+  if (tooLarge) return tooLarge;
   const decimals = currencyDecimals(currency);
   return decimals === 0
     ? `Enter a whole amount in ${currency} (no decimals).`
@@ -146,7 +148,7 @@ export async function setBudgetAction(targetArg: number | null, _prev: FormState
   const amount = typeof rawAmount === "string" ? rawAmount.trim() : "";
   if (!amount) return { fieldErrors: { amount: "Enter an amount." }, values };
   const amountMinor = parseAmount(amount, currency);
-  if (amountMinor === null) return { fieldErrors: { amount: amountError(currency) }, values };
+  if (amountMinor === null) return { fieldErrors: { amount: amountError(amount, currency) }, values };
   if (amountMinor <= 0) return { fieldErrors: { amount: "Enter an amount greater than zero." }, values };
   const category = target === null ? null : await getCategory(user.id, target);
   if (target !== null && !category) {

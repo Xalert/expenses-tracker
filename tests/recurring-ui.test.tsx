@@ -44,8 +44,9 @@ const text = (html: string) => html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " "
 describe("the Add form's Repeat control", () => {
   it("is one labelled select, Never by default, posting `frequency`", () => {
     const html = addForm();
-    expect(html).toMatch(/<label for="frequency"[^>]*>Repeat<\/label>/);
-    expect(html).toMatch(/<select id="frequency"[^>]*name="frequency"/);
+    // The Add dialog prefixes its ids ("add-"; UICODE-5).
+    expect(html).toMatch(/<label for="add-frequency"[^>]*>Repeat<\/label>/);
+    expect(html).toMatch(/<select id="add-frequency"[^>]*name="frequency"/);
     expect(html).toMatch(/<option value="never" selected="">Never<\/option>/);
     for (const label of ["Daily", "Weekly", "Monthly", "Yearly"]) expect(html).toContain(`>${label}</option>`);
     // Collapsed: no interval or end date yet.

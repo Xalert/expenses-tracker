@@ -154,7 +154,9 @@ export function WalletsCard({
                     {change === 0 ? "no change" : formatMoney(change, w.currency, { signed: true })}
                     <span className="sr-only"> {changeLabel}</span>
                   </span>
-                  <span className="w-28 shrink-0 text-right sm:w-32">
+                  {/* At least the usual column; a very long balance widens it (the name truncates) and, past 60% of the row,
+                      wraps instead of running out of the card. */}
+                  <span className="max-w-[60%] min-w-28 shrink-0 text-right wrap-anywhere sm:min-w-32">
                     <span
                       className={cn(
                         "block font-bold tabular-nums",

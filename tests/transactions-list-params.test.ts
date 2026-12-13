@@ -6,6 +6,7 @@ import {
   listFilters,
   listHref,
   monthHref,
+  neighbourMonths,
   parseListParams,
   resolveView,
   stripMonth,
@@ -171,5 +172,22 @@ describe("hrefs", () => {
     );
     // The export route parses the same params; a month in its URL reaches the service.
     expect(parseListParams({ month: "2026-11", wallet: "4" })).toMatchObject({ month: "2026-11", wallet: 4 });
+  });
+});
+
+describe("neighbourMonths", () => {
+  it("links the months either side, keeping the filters", () => {
+    const m = neighbourMonths(parseListParams({ month: "2026-10", wallet: "2" }), "2026-10", "2026-11");
+    expect(m.prev).toEqual({ label: "September 2026", href: "/transactions?month=2026-09&wallet=2" });
+    expect(m.next).toEqual({ label: "November 2026", href: "/transactions?wallet=2" });
+  });
+
+  it("has no previous month at the first period month (1901-01), and a next one", () => {
+    const m = neighbourMonths(parseListParams({ month: "1901-01" }), "1901-01", "2026-11");
+    expect(m.prev).toBeNull();
+    expect(m.next).toEqual({ label: "February 1901", href: "/transactions?month=1901-02" });
+    expect(neighbourMonths(parseListParams({ month: "1901-02" }), "1901-02", "2026-11").prev?.href).toBe(
+      "/transactions?month=1901-01",
+    );
   });
 });

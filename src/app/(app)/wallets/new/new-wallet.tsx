@@ -5,17 +5,13 @@ import { createWalletAction } from "../actions";
 
 const pinnedSet = new Set<string>(PINNED_CURRENCIES);
 
-/**
- * The "New wallet" form, shared by the full page and the `@modal/(.)wallets/new` dialog (`variant="dialog"`: a save
- * closes the dialog instead of redirecting to the new wallet).
- */
-export async function NewWallet({ variant = "page" }: { variant?: "page" | "dialog" }) {
+/** The "New wallet" form of `/wallets/new`: a save redirects to the new wallet. */
+export async function NewWallet() {
   const { groups, selected } = await getGroupScope();
   // Built on the server so the option list never differs between server and browser Intl data.
   return (
     <WalletForm
       mode="create"
-      variant={variant}
       action={createWalletAction}
       pinned={CURRENCIES.filter((c) => pinnedSet.has(c.code))}
       all={CURRENCIES}

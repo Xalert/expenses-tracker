@@ -7,7 +7,7 @@
  *              border-border  border-border-strong
  *   text       text-foreground  text-muted-foreground
  *   accent     bg-accent text-accent-foreground hover:bg-accent-hover  bg-accent-soft text-accent-soft-foreground
- *              text-accent  outline-ring
+ *              text-accent-hover (link text; the accent is 4.19:1 on Sand)  outline-ring
  *   money      text-income  text-expense  text-transfer  (+ bg-income-soft / bg-expense-soft / bg-transfer-soft,
  *              bg-expense-dot)
  *   danger     text-danger  bg-danger  bg-danger-soft

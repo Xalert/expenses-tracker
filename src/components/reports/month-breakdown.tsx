@@ -17,7 +17,7 @@ import type { MonthCategoryRow } from "@/server/reports";
 
 const card = "flex min-w-0 flex-col gap-4 rounded-[20px] border border-border bg-surface p-4 sm:px-7 sm:py-6";
 const headLink =
-  "inline-flex min-h-11 items-center text-[13px] font-semibold text-accent hover:underline sm:min-h-0 " +
+  "inline-flex min-h-11 items-center text-[13px] font-semibold text-accent-hover hover:underline sm:min-h-0 " +
   "rounded-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring";
 const row =
   "-mx-2 flex min-h-11 items-center gap-3 rounded-[10px] px-2 py-1.5 transition-colors hover:bg-surface-open " +
@@ -179,20 +179,23 @@ export function MonthBreakdown({
 
 /** The wallet groups' shares of the month's expenses; unarchived groups narrow the page, archived ones are text. */
 function GroupLine({ items, currency, returnTo }: { items: readonly GroupLineItem[]; currency: string; returnTo: string }) {
+  // A pill never gets wider than the card: a long name is cut (the button's label has it whole), the amount never.
   const pill =
-    "inline-flex h-11 items-center gap-2 rounded-full border border-border bg-transparent px-3.5 text-[13px] text-foreground " +
+    "inline-flex h-11 max-w-full items-center gap-2 rounded-full border border-border bg-transparent px-3.5 text-[13px] text-foreground " +
     "transition-colors hover:bg-surface-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring sm:h-9";
   return (
     <ul aria-label="Spending by wallet group" className="flex flex-wrap items-center gap-2">
       {items.map((g) => {
         const amount = formatMoney(g.expenseMinor, currency);
         return (
-          <li key={g.id}>
+          <li key={g.id} className="max-w-full min-w-0">
             {g.archived ? (
-              <span className="inline-flex h-11 items-center gap-2 px-1 text-[13px] text-muted-foreground sm:h-9">
+              <span className="inline-flex h-11 max-w-full items-center gap-2 px-1 text-[13px] text-muted-foreground sm:h-9">
                 <GroupDot color={g.color} />
-                <span>{g.name} · archived</span>
-                <span className="tabular-nums">{amount}</span>
+                <span className="min-w-0 truncate" title={g.name}>
+                  {g.name} · archived
+                </span>
+                <span className="shrink-0 tabular-nums">{amount}</span>
               </span>
             ) : (
               <form action={selectGroupAction}>
@@ -200,8 +203,8 @@ function GroupLine({ items, currency, returnTo }: { items: readonly GroupLineIte
                 <input type="hidden" name="returnTo" value={returnTo} />
                 <button type="submit" className={pill} aria-label={`Show only ${g.name}, ${amount} spent`}>
                   <GroupDot color={g.color} />
-                  <span className="font-semibold">{g.name}</span>
-                  <span className={cn("tabular-nums", g.expenseMinor === 0 && "text-muted-foreground")}>{amount}</span>
+                  <span className="min-w-0 truncate font-semibold">{g.name}</span>
+                  <span className={cn("shrink-0 tabular-nums", g.expenseMinor === 0 && "text-muted-foreground")}>{amount}</span>
                 </button>
               </form>
             )}

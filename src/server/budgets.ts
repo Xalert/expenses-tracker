@@ -8,7 +8,7 @@ import { isValidMonth, monthRange } from "@/lib/dates";
 import { ServiceError } from "@/lib/errors";
 import { convertMinor, tableFor, type Conversion } from "@/lib/fx";
 import { isGroupColor, type GroupColor } from "@/lib/group-colors";
-import { assertDate, isPgId, isUniqueViolation } from "./_validate";
+import { assertDate, assertPositiveAmount, isPgId, isUniqueViolation } from "./_validate";
 import { monthDayN } from "./insights";
 
 // Monthly spending limits (docs/SPEC.md "Budgets"). One per expense category and one overall (`categoryId` null) per
@@ -92,10 +92,7 @@ export async function setBudget(
   }
   const currency = typeof input.currency === "string" ? input.currency.trim().toUpperCase() : "";
   if (!isValidCurrency(currency)) throw new ServiceError("VALIDATION", "Choose a currency.", "currency");
-  const amountMinor = input.amountMinor;
-  if (typeof amountMinor !== "number" || !Number.isSafeInteger(amountMinor) || amountMinor <= 0) {
-    throw new ServiceError("VALIDATION", "Enter an amount greater than zero.", "amount");
-  }
+  const amountMinor = assertPositiveAmount(input.amountMinor);
   const held = await heldCurrencies(userId);
   if (!held.includes(currency)) {
     throw new ServiceError(

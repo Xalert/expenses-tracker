@@ -1,5 +1,18 @@
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+// The picker swaps its no-JS native date input for the hidden one once hydrated (useSyncExternalStore). These tests
+// describe the hydrated picker, so they take the client snapshot; the server render is pinned by
+// tests/audit/LIVE2-entry-form.test.tsx (LIVE2-3).
+const hydration = vi.hoisted(() => ({ client: false }));
+vi.mock("react", async (importOriginal) => {
+  const react = await importOriginal<typeof import("react")>();
+  return {
+    ...react,
+    useSyncExternalStore: <T,>(subscribe: () => () => void, client: () => T, server?: () => T) =>
+      hydration.client || !server ? client() : server(),
+  };
+});
 import { MonthSwitcher } from "@/components/dashboard/month-switcher";
 import { CalendarPanel, DatePicker } from "@/components/ui/date-picker";
 import { MonthGrid } from "@/components/ui/month-grid";
@@ -8,6 +21,13 @@ import { MonthGrid } from "@/components/ui/month-grid";
 const TODAY = "2026-11-25";
 
 describe("DatePicker (closed)", () => {
+  beforeEach(() => {
+    hydration.client = true;
+  });
+  afterEach(() => {
+    hydration.client = false;
+  });
+
   it("renders the formatted date on the trigger and the ISO value in a hidden input", () => {
     const html = renderToStaticMarkup(<DatePicker today={TODAY} id="date" name="date" required defaultValue="2026-11-05" />);
     expect(html).toContain('<input type="hidden" name="date" value="2026-11-05"/>');
@@ -53,7 +73,8 @@ describe("DatePicker (closed)", () => {
       />,
     );
     expect(html).toContain('<input type="hidden" name="date" value="2026-11-07"/>');
-    expect(html).toContain('class="pill"');
+    // Hidden without scripts, where the native date input stands in (LIVE2-3).
+    expect(html).toContain('class="pill noscript:hidden!"');
     expect(html).toContain('aria-label="Choose another date"');
     expect(html).toContain(">Other date</button>");
     expect(html).not.toContain("7 Nov 2026");

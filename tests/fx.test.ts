@@ -127,13 +127,20 @@ describe("tableOn", () => {
       { date: "2026-11-09", rates: { USD: 3 } },
     ],
   };
-  it("uses the latest day on or before the date, else the first day", () => {
+  it("uses the latest day on or before the date, else the first day (rates complete)", () => {
     expect(tableOn(daily, "2026-11-06")?.rates.USD).toBe(2);
     expect(tableOn(daily, "2026-11-08")).toEqual({ base: "EUR", date: "2026-11-06", rates: { USD: 2 } });
     expect(tableOn(daily, "2026-12-01")?.rates.USD).toBe(3);
     expect(tableOn(daily, "2026-01-01")?.rates.USD).toBe(1);
     expect(tableOn(null, "2026-11-06")).toBeNull();
     expect(tableOn({ base: "EUR", days: [] }, "2026-11-06")).toBeNull();
+  });
+
+  it("TIME-4: during an outage (incomplete) a date before the first stored day has no table", () => {
+    const outage: DailyRates = { ...daily, incomplete: true };
+    expect(tableOn(outage, "2026-01-01")).toBeNull();
+    expect(tableOn(outage, "2026-11-05")?.rates.USD).toBe(1);
+    expect(tableOn(outage, "2026-12-01")?.rates.USD).toBe(3);
   });
 });
 

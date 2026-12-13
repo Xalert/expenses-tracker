@@ -3,7 +3,14 @@
 import { strToU8, zipSync } from "fflate";
 import { NextRequest } from "next/server";
 import { beforeEach, describe, expect, it } from "vitest";
-import { IMPORT_MAX_BYTES, IMPORT_MAX_REQUEST_BYTES, IMPORT_TOO_LARGE_MESSAGE } from "@/lib/constants";
+import type { DB } from "@/db";
+import {
+  ACTION_MAX_REQUEST_BYTES,
+  IMPORT_MAX_BYTES,
+  IMPORT_MAX_REQUEST_BYTES,
+  IMPORT_TOO_LARGE_MESSAGE,
+  REQUEST_TOO_LARGE_MESSAGE,
+} from "@/lib/constants";
 import { previewImport, runImport } from "@/server/import";
 import { expandUploads, isZip } from "@/server/import-upload";
 import { config, proxy } from "@/proxy";
@@ -16,6 +23,12 @@ const JOINT = `${HEADER}\n2026-08-17T08:41:34+00:00,Joint,Incoming Transfer,,300
 const upload = (name: string, data: string | Uint8Array) => ({ name, bytes: typeof data === "string" ? strToU8(data) : data });
 
 describe("expandUploads", () => {
+  // In a hook, not the test body: the database's start-up must not count against the test's timeout.
+  let db: DB;
+  beforeEach(async () => {
+    db = await useFreshDb();
+  });
+
   it("unpacks a zip into its CSV / JSON files, skipping folders, macOS metadata and other files", () => {
     const zip = zipSync({
       "export/Savings.csv": strToU8(SAVINGS),
@@ -70,7 +83,6 @@ describe("expandUploads", () => {
   });
 
   it("imports Spendee's per-wallet files from one zip as one import, pairing the transfer", async () => {
-    const db = await useFreshDb();
     const alice = await makeUser(db, "alice@example.com");
     const r = expandUploads([upload("spendee.zip", zipSync({ "Savings.csv": strToU8(SAVINGS), "Joint.csv": strToU8(JOINT) }))]);
     if (!r.ok) throw new Error(r.error);
@@ -103,15 +115,22 @@ describe("proxy: oversized uploads get the app's message", () => {
     expect(proxy(new NextRequest("http://localhost/data")).headers.get("x-middleware-next")).toBe("1");
   });
 
-  it("answers only Server Actions posted to /data, and matches the configured body limit", async () => {
-    // The proxy runs for every page (the host check); only an over-limit Server Action post to /data gets the 413.
+  it("gives the import limit to Server Actions posted to /data only, and matches the configured body limit", async () => {
+    // The proxy runs for every page (the host check); elsewhere the limit is ACTION_MAX_REQUEST_BYTES, with its own
+    // message (REVIEW-2).
     expect(config.matcher).toEqual(["/((?!_next/static|_next/image|api/|favicon.ico).*)"]);
-    const elsewhere = new NextRequest("http://localhost/transactions", {
-      method: "POST",
-      headers: { "content-length": String(IMPORT_MAX_REQUEST_BYTES + 1), "next-action": "abc" },
-    });
-    expect(proxy(elsewhere).headers.get("x-middleware-next")).toBe("1");
+    const elsewhere = (length: number) =>
+      new NextRequest("http://localhost/transactions", {
+        method: "POST",
+        headers: { "content-length": String(length), "next-action": "abc" },
+      });
+    expect(proxy(elsewhere(ACTION_MAX_REQUEST_BYTES)).headers.get("x-middleware-next")).toBe("1");
+    const refused = proxy(elsewhere(ACTION_MAX_REQUEST_BYTES + 1));
+    expect(refused.status).toBe(413);
+    expect(await refused.text()).toBe(REQUEST_TOO_LARGE_MESSAGE);
     const nextConfig = (await import("../next.config")).default;
     expect(nextConfig.experimental?.serverActions?.bodySizeLimit).toBe(`${IMPORT_MAX_REQUEST_BYTES / 1024 / 1024}mb`);
+    // The proxy buffers request bodies only up to this size; a larger upload would reach the action truncated.
+    expect(nextConfig.experimental?.proxyClientMaxBodySize).toBe(`${IMPORT_MAX_REQUEST_BYTES / 1024 / 1024}mb`);
   });
 });

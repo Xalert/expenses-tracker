@@ -1,3 +1,4 @@
+import { writeFileSync } from "node:fs";
 import { strToU8, zipSync } from "fflate";
 import { archiveCategory, createCategory } from "@/server/categories";
 import { buildTransactionsCsv } from "@/server/export";
@@ -96,19 +97,37 @@ test.describe("oversized uploads", () => {
     expect(posted).toBe(false);
   });
 
+  // Skip the browser-side check (as an old cached page would), so the server's own answers are seen.
+  const skipBrowserCheck = () => {
+    Object.defineProperty(File.prototype, "size", { get: () => 1 });
+  };
+
+  test("a CSV over 5 MB that reaches the server is refused there with the same message", async ({ signedIn: page }) => {
+    await page.addInitScript(skipBrowserCheck);
+    await page.goto("/data");
+    await hydrated(page);
+    await fileInput(page).setInputFiles({ name: "big.csv", mimeType: "text/csv", buffer: Buffer.alloc(6 * 1024 * 1024 + 10, "a") });
+    await page.getByRole("button", { name: "Preview import" }).click();
+    await expect(page.getByText("The file is larger than 5 MB. Split it into smaller files and import them one by one.")).toBeVisible();
+  });
+
   test.describe(() => {
     test.use({ allowConsoleErrors: [/status of 413/] });
-    test("an upload over the server's limit gets the app's message, not a generic error", async ({ signedIn: page }) => {
-      // Skip the browser-side check (as an old cached page would) so the server's own refusal (src/proxy.ts) is seen.
-      await page.addInitScript(() => {
-        Object.defineProperty(File.prototype, "size", { get: () => 1 });
-      });
+    test("an upload over the server's limit gets the app's message, not a generic error", async ({ signedIn: page, browserName }, testInfo) => {
+      // Over the request limit (65 MiB, sized for one 64 MB backup): refused by src/proxy.ts on its Content-Length.
+      // One browser is enough for a server answer, and the server reads the 66 MB while the other tests run.
+      test.skip(browserName !== "chromium", "a 66 MB upload: once is enough");
+      const file = testInfo.outputPath("too-big.json");
+      writeFileSync(file, Buffer.alloc(66 * 1024 * 1024, "a"));
+      await page.addInitScript(skipBrowserCheck);
       await page.goto("/data");
       await hydrated(page);
-      await fileInput(page).setInputFiles({ name: "big.csv", mimeType: "text/csv", buffer: Buffer.alloc(6 * 1024 * 1024 + 10, "a") });
+      await fileInput(page).setInputFiles(file);
       await page.getByRole("button", { name: "Preview import" }).click();
       await expect(
-        page.getByText("The upload is too large: the selected files can be at most 5 MB in total. Import them in smaller groups, or split a large file."),
+        page.getByText(
+          "The upload is too large: the selected files can be at most 5 MB in total, or 64 MB for a single backup. Import them in smaller groups, or split a large CSV file.",
+        ),
       ).toBeVisible();
     });
   });

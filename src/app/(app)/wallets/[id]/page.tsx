@@ -5,14 +5,14 @@ import { MonthSwitcher } from "@/components/dashboard/month-switcher";
 import { AddButton } from "@/components/shell/add-button";
 import { DayList } from "@/components/transactions/day-list";
 import { InlineEditProvider } from "@/components/transactions/inline-edit";
-import { InsightCard, LinkButton } from "@/components/ui";
+import { InsightCard, LinkButton, headlineAmountClass } from "@/components/ui";
 import { ReconcileForm } from "@/components/wallets/reconcile-form";
 import { WalletMenu } from "@/components/wallets/wallet-menu";
 import { WalletMonthChart } from "@/components/wallets/wallet-month-chart";
 import { getCurrentUser, requireUser } from "@/lib/auth";
 import { cn } from "@/lib/cn";
 import { currencyName } from "@/lib/currencies";
-import { formatMonth, isValidMonth, todayInZone } from "@/lib/dates";
+import { formatMonth, isValidPeriodMonth, todayInZone } from "@/lib/dates";
 import { walletDayAside } from "@/lib/day-labels";
 import { formatMoney } from "@/lib/money";
 import { monthName } from "@/lib/overview";
@@ -59,7 +59,7 @@ export default async function WalletPage({ params, searchParams }: Props) {
 
   const sp = await searchParams;
   const maxMonth = today.slice(0, 7);
-  const requested = typeof sp.month === "string" && isValidMonth(sp.month) ? sp.month : maxMonth;
+  const requested = typeof sp.month === "string" && isValidPeriodMonth(sp.month) ? sp.month : maxMonth;
   const month = requested > maxMonth ? maxMonth : requested;
   const isCurrentMonth = month === maxMonth;
   const data = await getWalletMonth(user.id, wallet.id, month, { today });
@@ -122,7 +122,7 @@ export default async function WalletPage({ params, searchParams }: Props) {
           <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-4">
             <div className="min-w-0">
               <div className="flex min-w-0 flex-wrap items-center gap-2">
-                <h1 id="wallet-heading" className="min-w-0 truncate text-[22px] font-extrabold text-foreground">
+                <h1 id="wallet-heading" className="min-w-0 text-[22px] font-extrabold wrap-anywhere text-foreground">
                   {wallet.name}
                 </h1>
                 <span
@@ -140,6 +140,7 @@ export default async function WalletPage({ params, searchParams }: Props) {
               <p
                 className={cn(
                   "mt-2 text-[36px] leading-none font-extrabold tracking-[-0.03em] tabular-nums sm:text-[44px]",
+                  headlineAmountClass(money(balanceToday)),
                   balanceToday < 0 ? "text-expense" : "text-foreground",
                 )}
               >

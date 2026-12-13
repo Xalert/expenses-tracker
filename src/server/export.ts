@@ -360,7 +360,11 @@ export async function buildTransactionsCsv(userId: number, filters: CsvExportFil
 
     // Wallet rows (type `wallet`) first: initial balance in `amount`, group, archived date. Every wallet the rows use;
     // with no filter other than the wallet / group scope, every wallet in that scope too (unused ones included).
-    const scopeOnly = !filters.kind && !filters.categoryId && !filters.tagId && !filters.month && !filters.from && !filters.to && !filters.q;
+    // Every field other than the scope counts (an empty value or list is unset), so a filter added later is not missed.
+    const scopeOnly = Object.entries(filters).every(
+      ([key, value]) =>
+        key === "walletId" || key === "groupId" || value === undefined || value === null || value === "" || (Array.isArray(value) && value.length === 0),
+    );
     const inScope = (w: (typeof walletRows)[number]) =>
       filters.walletId !== undefined ? w.id === filters.walletId : filters.groupId === undefined || w.groupId === filters.groupId;
     // In a CSV a wallet *is* its name + currency, so same-named wallets of one currency share one wallet row: the

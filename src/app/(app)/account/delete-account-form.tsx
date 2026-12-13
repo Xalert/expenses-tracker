@@ -17,7 +17,7 @@ export function DeleteAccountForm({ username }: { username: string }) {
       <p className="text-sm text-foreground">
         This deletes your account and all of its wallets, entries, transfers, categories and groups, and signs you out
         everywhere. It cannot be undone.{" "}
-        <a href="/api/export/backup" className="font-medium text-accent hover:underline">
+        <a href="/api/export/backup" className="font-medium text-accent-hover hover:underline">
           Download a backup
         </a>{" "}
         first if you may want the data later.

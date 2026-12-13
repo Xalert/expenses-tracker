@@ -3,7 +3,7 @@ import { and, asc, desc, eq, gte, lt, lte, max, sql } from "drizzle-orm";
 import { getDb } from "@/db";
 import { exchangeRateDays, exchangeRates } from "@/db/schema";
 import { exchangeRatesEnabled } from "@/lib/config";
-import { addDays, todayISO } from "@/lib/dates";
+import { FIRST_DATE, addDays, isValidDate, todayISO } from "@/lib/dates";
 import { RATES_BASE, type Conversion, type DailyRates, type RateTable } from "@/lib/fx";
 import { manualRatesFor } from "./manual-rates";
 
@@ -24,6 +24,12 @@ const TIMEOUT_MS = 4000;
 /** Days fetched before `from`, so that a range starting on a weekend or holiday has an earlier rate to use. */
 const LOOKBACK_DAYS = 7;
 const INSERT_CHUNK = 2000;
+/**
+ * The first day the provider has rates for: the ECB's euro reference rates start on 1999-01-04. Frankfurter answers a
+ * range that ends before it with HTTP 404 and one that straddles it from this day on, so earlier days are never
+ * asked for (and never count as missing): asking would be a "failure" that pauses fetching for every view.
+ */
+export const PROVIDER_FIRST_DATE = "1999-01-04";
 
 let lastFailureAt = 0;
 const inFlight = new Map<string, Promise<boolean>>();
@@ -166,16 +172,20 @@ async function readStored(from: string, to: string): Promise<DailyRates | null> 
 /**
  * The provider's rate table of every business day in [from, to] (plus up to a week before `from`; `to` is capped at
  * today), for converting a day's amounts at that day's rate (`tableOn`). From the database, fetching only what it is
- * missing; `incomplete` when part of it could not be fetched now. Null when rates are switched off or nothing is
+ * missing (never a day before PROVIDER_FIRST_DATE); `incomplete` when part of it could not be fetched now. Null when rates are switched off or nothing is
  * stored. Never throws for a provider failure.
  */
 export async function getDailyRates(from: string, to: string, now: number = Date.now()): Promise<DailyRates | null> {
   if (!exchangeRatesEnabled()) return null;
   const today = todayISO(new Date(now));
   const end = to > today ? today : to;
-  const start = addDays(from, -LOOKBACK_DAYS);
+  // The week before `from` stops at the first supported date (a /reports year view of 1901 reads all of 1900).
+  const lookback = addDays(from, -LOOKBACK_DAYS);
+  const start = isValidDate(lookback) ? lookback : FIRST_DATE;
   if (start > end) return null;
-  const missing = await daysToFetch(start, end, now);
+  // Nothing to ask the provider for before its first day; those days simply have no rates.
+  const fetchFrom = start < PROVIDER_FIRST_DATE ? PROVIDER_FIRST_DATE : start;
+  const missing = fetchFrom > end ? [] : await daysToFetch(fetchFrom, end, now);
   let incomplete = false;
   if (missing.length > 0) {
     if (now - lastFailureAt < RETRY_MS) incomplete = true;

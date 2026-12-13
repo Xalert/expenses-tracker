@@ -3,7 +3,7 @@ import { and, count, eq, inArray, ne, sql } from "drizzle-orm";
 import { getDb, type DBOrTx } from "@/db";
 import { tags, transactionTags } from "@/db/schema";
 import { ServiceError } from "@/lib/errors";
-import { cleanTagName, dedupeTagNames, sortTagNames, tagKey, tagListProblem, tagNameProblem } from "@/lib/tags";
+import { cleanTagName, compareTagNames, dedupeTagNames, sortTagNames, tagListProblem, tagNameProblem } from "@/lib/tags";
 import { isPgId, isUniqueViolation } from "./_validate";
 
 // Tags: free labels on expenses and income that cut across categories (SPEC "Tags"). A tag is created the first time
@@ -15,11 +15,7 @@ export type TagView = { id: number; name: string; transactionCount: number };
 
 /** By name ignoring case (code point order, as `sortTagNames`), then id. Sorted in JS, never SQL `lower()` order. */
 function sortViews(list: TagView[]): TagView[] {
-  return [...list].sort((a, b) => {
-    const x = tagKey(a.name);
-    const y = tagKey(b.name);
-    return x < y ? -1 : x > y ? 1 : a.id - b.id;
-  });
+  return [...list].sort((a, b) => compareTagNames(a.name, b.name) || a.id - b.id);
 }
 
 async function selectViews(db: DBOrTx, userId: number, tagId?: number): Promise<TagView[]> {

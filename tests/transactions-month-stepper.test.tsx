@@ -39,6 +39,12 @@ describe("Month chip stepper", () => {
     expect(prev).toContain("month=2026-09");
   });
 
+  it("has no previous arrow at the first period month (1901-01)", () => {
+    const html = render({ month: "1901-01" });
+    expect(html).not.toContain("Previous month");
+    expect(html).toContain("Next month, February 1901 (])");
+  });
+
   it("does not cap next at the current month", () => {
     expect(render({}, "2026-11")).toContain("Next month, December 2026");
   });
@@ -98,6 +104,14 @@ describe("MonthLinks (end of the list)", () => {
       <MonthLinks months={months} page={1} lastPage={1} total={5} currentHref="/transactions" />,
     );
     expect(h).toMatch(/October 2026.*href="\/transactions"[^>]*>This month<.*December 2026/);
+  });
+
+  it("leaves out the previous link when there is none (the first period month)", () => {
+    const h = renderToStaticMarkup(
+      <MonthLinks months={{ ...months, prev: null }} page={1} lastPage={1} total={5} />,
+    );
+    expect(h).not.toContain("October 2026");
+    expect(h).toContain("December 2026");
   });
 
   it("is absent before the last page, in other views and for an empty list", () => {

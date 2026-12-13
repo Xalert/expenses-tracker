@@ -6,7 +6,7 @@ import { getGroupScope } from "@/lib/group-scope";
 import { isFrequency } from "@/lib/recurrence";
 import { listWallets } from "@/server/wallets";
 import { createTransactionAction, createTransferAction } from "../actions";
-import { categoryOptions, duplicateInitial, param, parseId, tagOptions, walletOptions } from "../form-options";
+import { categoryOptions, duplicateInitial, kindSwitchHrefs, param, parseId, tagOptions, walletOptions } from "../form-options";
 
 const KINDS: EntryKind[] = ["expense", "income", "transfer"];
 
@@ -35,6 +35,8 @@ export async function NewEntry({
   if (wallets.length === 0) {
     const empty = (
       <EmptyState
+        // Under the dialog's own h2 title; on the full page it follows the page's h1.
+        headingLevel={variant === "dialog" ? 3 : 2}
         title="Create a wallet first"
         description="Transactions belong to a wallet — cash, a bank account, a card. Add one to start tracking."
         action={<LinkButton href="/wallets/new">Create a wallet</LinkButton>}
@@ -74,6 +76,8 @@ export async function NewEntry({
       draftKey="new"
       // `?repeat=monthly` (the "New" button of /recurring) preselects Repeat.
       repeat={{ frequency: isFrequency(repeatParam) ? repeatParam : "never" }}
+      // Without JavaScript the kind switch is links to this page (the dialog never shows without scripts).
+      kindHrefs={variant === "page" ? kindSwitchHrefs("/transactions/new", searchParams) : undefined}
     />
   );
 }

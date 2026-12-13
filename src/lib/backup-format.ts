@@ -6,9 +6,21 @@
 
 import { z } from "zod";
 import { IMPORT_MAX_ROWS } from "./constants";
+import { FIRST_DATE, LAST_DATE, isValidDate } from "./dates";
+import { MAX_AMOUNT_MINOR } from "./money";
 
 export const BACKUP_APP = "expenses-tracker";
 export const BACKUP_VERSION = 1;
+const BACKUP_HEAD = new RegExp(`^\\uFEFF?\\s*\\{\\s*"app"\\s*:\\s*"${BACKUP_APP}"`);
+
+/**
+ * Whether a file starts the way every backup the app writes does (`{` then `"app": "expenses-tracker"`, after an
+ * optional BOM and white space). Reads only the first characters, so a large file can be classified before it is
+ * parsed: this is what lets a backup have its own, larger size limit (IMPORT_MAX_BACKUP_BYTES).
+ */
+export function looksLikeBackup(text: string): boolean {
+  return BACKUP_HEAD.test(text.slice(0, 256));
+}
 
 /** Caps for untrusted files (also enforced for CSV where they apply). */
 export const BACKUP_LIMITS = {
@@ -34,6 +46,13 @@ const safeInt = z
   .number({ error: "Expected a whole number." })
   .refine(Number.isSafeInteger, { error: "Expected a whole number (integer minor units)." });
 const positiveInt = safeInt.refine((v) => v > 0, { error: "Must be greater than zero." });
+/** An amount in minor units: at most `MAX_AMOUNT_MINOR` either way (initial balances may be negative). */
+const signedAmount = safeInt.refine((v) => Math.abs(v) <= MAX_AMOUNT_MINOR, {
+  error: `Amounts are at most ${MAX_AMOUNT_MINOR} minor units.`,
+});
+const positiveAmount = positiveInt.refine((v) => v <= MAX_AMOUNT_MINOR, {
+  error: `Amounts are at most ${MAX_AMOUNT_MINOR} minor units.`,
+});
 const localId = z
   .number({ error: "Expected a numeric id." })
   .refine((v) => Number.isSafeInteger(v) && v > 0, { error: "Ids are positive whole numbers." });
@@ -46,13 +65,17 @@ const currencyCode = z.string({ error: "Expected a currency code." }).max(10, { 
 /**
  * Optional (added after version 1 shipped): when an archived wallet / category was archived, as an ISO timestamp.
  * Restored on import; absent (older files) or on an active one it is ignored, and an archived one is archived as of
- * the import.
+ * the import. The instant, in UTC, must fall on a date the app accepts (`FIRST_DATE` to `LAST_DATE`): anything
+ * `Date.parse` reads is not something Postgres can store (year 0, for one).
  */
 const archivedAt = z
   .string({ error: "Expected an ISO timestamp." })
   .max(64, { error: "Expected an ISO timestamp." })
   .refine((v) => /^\d{4}-\d{2}-\d{2}T/.test(v) && !Number.isNaN(Date.parse(v)), {
     error: "Expected an ISO timestamp such as 2026-03-01T10:00:00.000Z.",
+  })
+  .refine((v) => Number.isNaN(Date.parse(v)) || isValidDate(new Date(v).toISOString().slice(0, 10)), {
+    error: `Expected a time between ${FIRST_DATE} and ${LAST_DATE} (UTC).`,
   })
   .nullable()
   .optional();
@@ -61,7 +84,7 @@ export const backupWalletSchema = z.object({
   id: localId,
   name: text,
   currency: currencyCode,
-  initialBalanceMinor: safeInt,
+  initialBalanceMinor: signedAmount,
   initialBalance: decimal.optional(),
   archived: z.boolean({ error: "Expected true or false." }).optional().default(false),
   archivedAt,
@@ -101,7 +124,7 @@ export const backupCategorySchema = z.object({
 export const backupBudgetSchema = z.object({
   category: text.nullable().optional(),
   currency: currencyCode,
-  amountMinor: positiveInt,
+  amountMinor: positiveAmount,
   amount: decimal.optional(),
 });
 
@@ -121,7 +144,7 @@ export const backupTransactionSchema = z.object({
   kind: z.enum(["expense", "income"], { error: "Expected expense or income." }),
   walletId: localId,
   categoryId: localId,
-  amountMinor: positiveInt,
+  amountMinor: positiveAmount,
   amount: decimal.optional(),
   note,
   /** Optional (added after version 1 shipped): the `recurring[].id` of the repeating entry that made it. */
@@ -148,7 +171,7 @@ export const backupRecurringSchema = z.object({
   walletId: localId,
   kind: z.enum(["expense", "income"], { error: "Expected expense or income." }),
   category: text,
-  amountMinor: positiveInt,
+  amountMinor: positiveAmount,
   amount: decimal.optional(),
   note,
   frequency: z.enum(["daily", "weekly", "monthly", "yearly"], { error: "Expected daily, weekly, monthly or yearly." }),
@@ -164,10 +187,10 @@ export const backupTransferSchema = z.object({
   note,
   fromWalletId: localId,
   toWalletId: localId,
-  amountMinor: positiveInt,
+  amountMinor: positiveAmount,
   amount: decimal.optional(),
   /** Required when the two wallets' currencies differ; must equal `amountMinor` when they are the same. */
-  receivedAmountMinor: positiveInt.optional(),
+  receivedAmountMinor: positiveAmount.optional(),
   receivedAmount: decimal.optional(),
 });
 

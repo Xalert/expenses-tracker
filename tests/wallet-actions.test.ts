@@ -1,6 +1,5 @@
-// The wallet Server Actions behind the New / Edit wallet dialogs: `mode=dialog` returns `{ ok: true, message }` (the
-// dialog closes itself), the full pages still redirect to the wallet. Next's request APIs are mocked; the services run
-// for real.
+// The wallet Server Actions behind the New / Edit wallet pages: a save redirects to the wallet (a `mode=dialog`
+// field, from when these were dialogs, changes nothing). Next's request APIs are mocked; the services run for real.
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createWalletGroup, getDefaultGroupId, listWalletGroups } from "@/server/wallet-groups";
 import { createWallet, getWallet, listWallets } from "@/server/wallets";
@@ -58,47 +57,46 @@ beforeEach(async () => {
 });
 
 describe("createWalletAction", () => {
-  it("with mode=dialog creates the wallet, revalidates every page and returns ok instead of redirecting", async () => {
-    const state = await createWalletAction(
-      {},
-      fd([["mode", "dialog"], ["name", "Probe"], ["currency", "chf"], ["initialBalance", "12.50"]]),
+  it("creates the wallet and redirects to it", async () => {
+    const url = await redirectOf(
+      createWalletAction({}, fd([["name", "Probe"], ["currency", "chf"], ["initialBalance", "12.50"]])),
     );
-    expect(state).toEqual({ ok: true, message: "Created Probe (CHF)" });
-    expect(next.revalidated).toEqual([["/", "layout"]]);
-    expect(await listWallets(user.id)).toEqual([
-      expect.objectContaining({ name: "Probe", currency: "CHF", initialBalanceMinor: 1250 }),
-    ]);
+    const wallets = await listWallets(user.id);
+    expect(wallets).toEqual([expect.objectContaining({ name: "Probe", currency: "CHF", initialBalanceMinor: 1250 })]);
+    expect(url).toBe(`/wallets/${wallets[0].id}`);
+    expect(next.revalidated).toEqual([["/"], ["/wallets"], [`/wallets/${wallets[0].id}`]]);
   });
 
   it("takes the typed code over the pill when both are posted, and the pill when the code is empty", async () => {
     // The form posts the pill first, then the text input (both named `currency`).
-    await createWalletAction({}, fd([["mode", "dialog"], ["name", "A"], ["currency", "EUR"], ["currency", "chf"]]));
-    await createWalletAction({}, fd([["mode", "dialog"], ["name", "B"], ["currency", "USD"], ["currency", "  "]]));
+    await redirectOf(createWalletAction({}, fd([["name", "A"], ["currency", "EUR"], ["currency", "chf"]])));
+    await redirectOf(createWalletAction({}, fd([["name", "B"], ["currency", "USD"], ["currency", "  "]])));
     expect((await listWallets(user.id)).map((w) => [w.name, w.currency])).toEqual([
       ["A", "CHF"],
       ["B", "USD"],
     ]);
   });
 
-  it("without mode redirects to the new wallet (the full page and no-JS use)", async () => {
-    const url = await redirectOf(createWalletAction({}, fd([["name", "Cash"], ["currency", "EUR"]])));
+  it("a posted mode=dialog changes nothing: the save still redirects", async () => {
+    // The wallet forms were dialogs that posted this field and got `{ ok: true }` back. They are pages now (LIVE2-1).
+    const url = await redirectOf(createWalletAction({}, fd([["mode", "dialog"], ["name", "Cash"], ["currency", "EUR"]])));
     const id = (await listWallets(user.id))[0].id;
     expect(url).toBe(`/wallets/${id}`);
-    expect(next.revalidated).toContainEqual([`/wallets/${id}`]);
+    expect(await redirectOf(updateWalletAction(id, {}, fd([["mode", "dialog"], ["name", "Pocket"]])))).toBe(`/wallets/${id}`);
   });
 
   it("returns field errors with the chosen currency echoed, saving nothing", async () => {
     const state = await createWalletAction(
       {},
-      fd([["mode", "dialog"], ["name", ""], ["currency", "EUR"], ["currency", "xyz"], ["initialBalance", "1"]]),
+      fd([["name", ""], ["currency", "EUR"], ["currency", "xyz"], ["initialBalance", "1"]]),
     );
     expect(state.ok).toBeUndefined();
     expect(state.fieldErrors).toMatchObject({ name: "Enter a name.", currency: "Choose a currency." });
-    expect(state.values).toMatchObject({ currency: "XYZ", mode: "dialog", initialBalance: "1" });
+    expect(state.values).toMatchObject({ currency: "XYZ", initialBalance: "1" });
     expect(next.revalidated).toEqual([]);
     expect(await listWallets(user.id)).toHaveLength(0);
 
-    const jpy = await createWalletAction({}, fd([["mode", "dialog"], ["name", "Tokyo"], ["currency", "JPY"], ["initialBalance", "1.5"]]));
+    const jpy = await createWalletAction({}, fd([["name", "Tokyo"], ["currency", "JPY"], ["initialBalance", "1.5"]]));
     expect(jpy.fieldErrors?.initialBalance).toMatch(/whole amount in JPY/);
   });
 });
@@ -109,25 +107,26 @@ describe("updateWalletAction", () => {
     id = (await createWallet(user.id, { name: "Cash", currency: "EUR", initialBalanceMinor: 0 })).id;
   });
 
-  it("with mode=dialog saves and returns ok without redirecting", async () => {
-    const state = await updateWalletAction(id, {}, fd([["mode", "dialog"], ["name", "Pocket"], ["initialBalance", "-3"]]));
-    expect(state).toEqual({ ok: true, message: "Saved Pocket" });
-    expect(next.revalidated).toEqual([["/", "layout"]]);
+  it("saves and redirects to the wallet", async () => {
+    const url = await redirectOf(updateWalletAction(id, {}, fd([["name", "Pocket"], ["initialBalance", "-3"]])));
+    expect(url).toBe(`/wallets/${id}`);
+    expect(next.revalidated).toEqual([["/"], ["/wallets"], [`/wallets/${id}`]]);
     expect(await getWallet(user.id, id)).toMatchObject({ name: "Pocket", initialBalanceMinor: -300, currency: "EUR" });
   });
 
-  it("without mode redirects to the wallet", async () => {
+  it("an empty initial balance saves as 0", async () => {
     expect(await redirectOf(updateWalletAction(id, {}, fd([["name", "Pocket"], ["initialBalance", ""]])))).toBe(`/wallets/${id}`);
+    expect((await getWallet(user.id, id))?.initialBalanceMinor).toBe(0);
   });
 
   it("echoes errors and treats another user's wallet as missing", async () => {
-    const bad = await updateWalletAction(id, {}, fd([["mode", "dialog"], ["name", " "], ["initialBalance", "x"]]));
+    const bad = await updateWalletAction(id, {}, fd([["name", " "], ["initialBalance", "x"]]));
     expect(Object.keys(bad.fieldErrors ?? {}).sort()).toEqual(["initialBalance", "name"]);
     expect((await getWallet(user.id, id))?.name).toBe("Cash");
 
     const other = await makeUser(await getDb(), "bob@example.com");
     session.userId = other.id;
-    const state = await updateWalletAction(id, {}, fd([["mode", "dialog"], ["name", "Mine"]]));
+    const state = await updateWalletAction(id, {}, fd([["name", "Mine"]]));
     expect(state.message).toBe("Wallet not found.");
     expect(next.revalidated).toEqual([]);
   });

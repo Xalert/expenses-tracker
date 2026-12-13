@@ -41,7 +41,8 @@ describe("ReconcileForm", () => {
     expect(html).toContain('aria-labelledby="reconcile-heading"');
     expect(html).toMatch(/<label[^>]*for="actualBalance"[^>]*>Actual balance<\/label>/);
     expect(html).toMatch(/<input[^>]*name="actualBalance"[^>]*value=""/);
-    expect(html).toContain('<input type="hidden" name="date" value="2026-11-25"/>');
+    // The server render (what a browser without scripts gets): a native date input, up to today (LIVE2-3).
+    expect(html).toMatch(/<input type="date" id="reconcile-date" max="2026-11-25" required=""[^>]*name="date" value="2026-11-25"\/>/);
     expect(text(html)).toContain("Tracked balance at the end of today: €980.00.");
     expect(text(html)).not.toContain("This adds");
     expect(html).toMatch(/<a[^>]*href="\/wallets\/7"[^>]*>Close<\/a>/);
@@ -55,7 +56,9 @@ describe("ReconcileForm", () => {
       fieldErrors: { date: "Choose today or an earlier date." },
       values: { actualBalance: "975.50", date: "2026-11-10" },
     });
-    expect(html).toMatch(/<button[^>]*id="reconcile-date"[^>]*aria-invalid="true"[^>]*aria-describedby="reconcile-date-error"/);
+    // The trigger and, before hydration, the native date input (which holds the id then) carry the error.
+    expect(html).toMatch(/<button[^>]*role="combobox"[^>]*aria-invalid="true"[^>]*aria-describedby="reconcile-date-error"/);
+    expect(html).toMatch(/<input type="date" id="reconcile-date"[^>]*aria-invalid="true"[^>]*aria-describedby="reconcile-date-error"/);
     expect(html).not.toMatch(/<input[^>]*id="actualBalance"[^>]*aria-invalid/);
     expect(html).toContain('id="reconcile-date-error"');
     expect(html).toMatch(/<input[^>]*name="actualBalance"[^>]*value="975.50"/);

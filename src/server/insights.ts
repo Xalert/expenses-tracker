@@ -4,7 +4,7 @@ import { getDb } from "@/db";
 import { categories, transactions, transactionTags, wallets } from "@/db/schema";
 import { compareCategoryNames } from "@/lib/category-order";
 import { isValidCurrency } from "@/lib/currencies";
-import { isValidMonth, monthRange, shiftMonth } from "@/lib/dates";
+import { isValidMonth, isValidPeriodMonth, monthRange, shiftMonth } from "@/lib/dates";
 import { ServiceError } from "@/lib/errors";
 import { convertMinor, tableFor, type Conversion } from "@/lib/fx";
 import { amountConditions } from "./_filters";
@@ -77,6 +77,12 @@ export type WalletMonth = {
 
 function assertMonth(month: unknown): string {
   if (!isValidMonth(month)) throw new ServiceError("VALIDATION", "Invalid month.", "month");
+  return month;
+}
+
+/** A month a view that also reads the month before it can show (from `FIRST_PERIOD_MONTH` on). */
+function assertPeriodMonth(month: unknown): string {
+  if (!isValidPeriodMonth(month)) throw new ServiceError("VALIDATION", "Invalid month.", "month");
   return month;
 }
 
@@ -305,7 +311,7 @@ export async function getMonthTimeline(
     convert?: ConvertOption;
   },
 ): Promise<MonthTimeline> {
-  const month = assertMonth(opts.month);
+  const month = assertPeriodMonth(opts.month);
   const currency = assertCurrency(opts.currency);
   const narrow: Narrow = {};
   if (opts.walletId !== undefined) narrow.walletId = assertId(opts.walletId, "walletId", "wallet");
@@ -412,7 +418,7 @@ export async function getMonthInsights(
   userId: number,
   opts: { month: string; currency: string; today: string; groupId?: number; convert?: ConvertOption },
 ): Promise<MonthInsights> {
-  const month = assertMonth(opts.month);
+  const month = assertPeriodMonth(opts.month);
   const currency = assertCurrency(opts.currency);
   const previous = shiftMonth(month, -1);
   const { from, to } = monthRange(month);

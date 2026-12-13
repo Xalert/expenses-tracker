@@ -35,12 +35,17 @@ const nextConfig: NextConfig = {
   images: { unoptimized: true },
   experimental: {
     serverActions: {
-      // Import uploads (/data) are capped at 5 MB by the app itself (src/server/import.ts); this leaves room for
-      // the multipart overhead. Next's default is 1 MB. A reverse proxy in front needs a matching limit.
-      // Keep equal to IMPORT_MAX_REQUEST_BYTES (src/lib/constants.ts): src/proxy.ts refuses larger /data uploads
-      // with the app's own message first (Next's own refusal reaches the browser as a generic error).
-      bodySizeLimit: "6mb",
+      // Import uploads (/data) are capped by the app itself (src/server/import.ts): 5 MB, or 64 MB for a single
+      // backup; this leaves room for the multipart overhead. Next's default is 1 MB. A reverse proxy in front needs
+      // a matching limit. Keep equal to IMPORT_MAX_REQUEST_BYTES (src/lib/constants.ts): src/proxy.ts refuses
+      // larger /data uploads with the app's own message first (Next's own refusal reaches the browser as a generic
+      // error). This limit is global: src/proxy.ts holds every other Server Action / form post that declares its
+      // Content-Length to ACTION_MAX_REQUEST_BYTES (1 MB, Next's default), the sign-in and register forms included.
+      bodySizeLimit: "65mb",
     },
+    // With a proxy (src/proxy.ts), Next.js buffers each request body and silently cuts it at this size (default
+    // 10 MB), so a larger import upload would arrive truncated. Keep equal to bodySizeLimit.
+    proxyClientMaxBodySize: "65mb",
   },
   turbopack: {
     rules: {

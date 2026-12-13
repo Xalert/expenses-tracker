@@ -48,7 +48,10 @@ export function trustProxy(value: string | undefined = process.env.TRUST_PROXY):
   return { mode: "none" };
 }
 
-/** `EXCHANGE_RATES` (default true): fetch daily rates for the converted wallet total on Overview. */
+/**
+ * `EXCHANGE_RATES` (default true): fetch daily provider rates for the converted "All in" views (Overview, the
+ * /transactions day strip, /categories, /reports) and for budget progress in another currency.
+ */
 export function exchangeRatesEnabled(): boolean {
   return flag(process.env.EXCHANGE_RATES, true);
 }

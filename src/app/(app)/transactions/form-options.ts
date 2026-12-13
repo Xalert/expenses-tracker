@@ -1,7 +1,9 @@
 import "server-only";
-import type { CategoryOption, EntryInitialValues, WalletOption } from "@/components/transactions/entry-form";
+import type { CategoryOption, EntryInitialValues, EntryKind, WalletOption } from "@/components/transactions/entry-form";
 import type { TagOption } from "@/components/transactions/tags-field";
+import { parseIdText } from "@/lib/ids";
 import { minorToInputValue } from "@/lib/money";
+import { DEFAULT_RETURN_TO, safeReturnTo } from "@/lib/return-to";
 import { joinTags } from "@/lib/tags";
 import { listCategories, type CategoryView } from "@/server/categories";
 import { listTags, type TagView } from "@/server/tags";
@@ -49,6 +51,20 @@ export async function walletOptions(userId: number, keepWalletIds: number[] = []
 }
 
 /**
+ * The /transactions `?wallet=` filter as a wallet of the user's: looked up among `groupWallets` (the selected group's)
+ * first, then among all of the user's wallets, archived included, since an explicit wallet filter wins over the
+ * selected group. Undefined for no filter or an id that is no wallet of theirs (the list then matches nothing).
+ */
+export async function resolveWalletFilter(
+  userId: number,
+  walletId: number | undefined,
+  groupWallets: WalletView[],
+): Promise<WalletView | undefined> {
+  if (walletId === undefined) return undefined;
+  return groupWallets.find((w) => w.id === walletId) ?? (await getWallet(userId, walletId)) ?? undefined;
+}
+
+/**
  * Picker options for `categories`: an archived one is flagged and labelled "Name (archived)", so a list that keeps it
  * (history filters, an entry that already uses it) shows why it is there.
  */
@@ -85,10 +101,35 @@ export function param(value: string | string[] | undefined): string | undefined 
 
 /** Positive integer id from a route/search param, else null. */
 export function parseId(value: string | string[] | undefined): number | null {
-  const v = param(value);
-  if (!v || !/^[1-9]\d{0,14}$/.test(v)) return null;
-  const id = Number(v);
-  return id <= 2147483647 ? id : null; // a Postgres integer
+  return parseIdText(param(value));
+}
+
+const ALL_KINDS: readonly EntryKind[] = ["expense", "income", "transfer"];
+
+/**
+ * The entry form's kind switch without JavaScript (`EntryForm` `kindHrefs`): for each kind, `path` with the page's
+ * query and `kind=<that kind>`. The other parameters stay (`wallet`, `repeat`, …), `returnTo` only through
+ * `safeReturnTo` (and left out when it is the default), and `from` (Duplicate) is dropped: it would win over the kind.
+ */
+export function kindSwitchHrefs(
+  path: string,
+  searchParams: Record<string, string | string[] | undefined>,
+  kinds: readonly EntryKind[] = ALL_KINDS,
+): Partial<Record<EntryKind, string>> {
+  const kept = new URLSearchParams();
+  for (const [key, value] of Object.entries(searchParams)) {
+    if (key === "kind" || key === "from" || key === "returnTo" || value === undefined) continue;
+    for (const v of Array.isArray(value) ? value : [value]) kept.append(key, v);
+  }
+  const returnTo = safeReturnTo(searchParams.returnTo);
+  const out: Partial<Record<EntryKind, string>> = {};
+  for (const kind of kinds) {
+    const query = new URLSearchParams(kept);
+    query.set("kind", kind);
+    if (returnTo !== DEFAULT_RETURN_TO) query.set("returnTo", returnTo);
+    out[kind] = `${path}?${query}`;
+  }
+  return out;
 }
 
 type Initial = EntryInitialValues;

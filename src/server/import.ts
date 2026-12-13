@@ -17,7 +17,15 @@ import {
 import { tagKey } from "@/lib/tags";
 import { ensureTagIds } from "./tags";
 import { parseCsv, stripBom } from "@/lib/csv";
-import { IMPORT_MAX_BYTES, IMPORT_MAX_FILES, IMPORT_MAX_ROWS } from "@/lib/constants";
+import {
+  IMPORT_MAX_BACKUP_BYTES,
+  IMPORT_MAX_BYTES,
+  IMPORT_MAX_FILES,
+  IMPORT_MAX_ROWS,
+  backupTooLargeMessage,
+  importTooLargeMessage,
+} from "@/lib/constants";
+import { looksLikeBackup } from "@/lib/backup-format";
 import { resolveTimeZone } from "@/lib/dates";
 import { parseRateInput } from "@/lib/fx";
 import { listTransferRows } from "./export";
@@ -54,7 +62,7 @@ import { transactionsCsvFormat } from "./import-formats/transactions-csv";
 // ---------------------------------------------------------------------------------------------------------
 // Public API
 
-export { IMPORT_MAX_BYTES, IMPORT_MAX_FILES, IMPORT_MAX_ROWS };
+export { IMPORT_MAX_BACKUP_BYTES, IMPORT_MAX_BYTES, IMPORT_MAX_FILES, IMPORT_MAX_ROWS };
 export type { ImportFormatId, ImportNotice, ImportProblem };
 /** Problems returned to the UI; `problemCount` always has the total. */
 export const MAX_PROBLEMS_SHOWN = 50;
@@ -185,7 +193,6 @@ export async function runImport(userId: number, input: ImportInput, opts: Import
 const FORMATS: readonly ImportFormat[] = [backupFormat, spendeeFormat, transactionsCsvFormat];
 
 const formatLabel = (id: ImportFormatId | null) => FORMATS.find((f) => f.id === id)?.label ?? null;
-const MB = IMPORT_MAX_BYTES / 1024 / 1024;
 
 type ParsedSelection = { file: ParsedFile; files: ImportFileSummary[] };
 
@@ -242,12 +249,11 @@ export function parseImportFiles(
     return fail(`${input.length} files were selected; the limit is ${IMPORT_MAX_FILES} per import.`);
   }
   const bytes = input.reduce((n, f) => n + Buffer.byteLength(f.text, "utf8"), 0);
+  // One backup has its own, larger limit (it cannot be split); the check reads only the file's first characters,
+  // so anything else over 5 MB is refused before it is parsed.
   if (bytes > IMPORT_MAX_BYTES) {
-    return fail(
-      single
-        ? `The file is larger than ${MB} MB. Split it into smaller files.`
-        : `The selected files are larger than ${MB} MB in total. Import them in smaller groups.`,
-    );
+    if (!single || !looksLikeBackup(input[0].text)) return fail(importTooLargeMessage(input.length));
+    if (bytes > IMPORT_MAX_BACKUP_BYTES) return fail(backupTooLargeMessage(bytes));
   }
   const ctx = importContext(opts, accountTimeZone);
 

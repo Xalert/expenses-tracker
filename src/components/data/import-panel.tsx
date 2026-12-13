@@ -4,7 +4,15 @@ import { useEffect, useRef, useState, useTransition, type DragEvent } from "reac
 import { previewImportAction, runImportAction, type ImportActionState } from "@/app/(app)/data/actions";
 import { Button, Card, FormError } from "@/components/ui";
 import { ChevronIcon } from "@/components/ui/picker-icons";
-import { IMPORT_MAX_BYTES, IMPORT_MAX_FILES, IMPORT_MAX_ROWS, IMPORT_TOO_LARGE_MESSAGE } from "@/lib/constants";
+import {
+  IMPORT_MAX_BACKUP_BYTES,
+  IMPORT_MAX_BYTES,
+  IMPORT_MAX_FILES,
+  IMPORT_MAX_ROWS,
+  IMPORT_TOO_LARGE_MESSAGE,
+  importTooLargeMessage,
+  mayBeBackupFile,
+} from "@/lib/constants";
 import type { ImportPreview } from "@/server/import";
 import { cn } from "@/lib/cn";
 import {
@@ -19,6 +27,7 @@ import {
 } from "./import-preview";
 
 const MB = IMPORT_MAX_BYTES / 1024 / 1024;
+const BACKUP_MB = IMPORT_MAX_BACKUP_BYTES / 1024 / 1024;
 
 /** The user guide to importing (formats, Spendee, time zones, limits); the app does not serve its docs itself. */
 export const IMPORTING_GUIDE_URL = "https://github.com/xalert/expenses-tracker/blob/main/docs/IMPORTING.md";
@@ -68,7 +77,9 @@ export function ImportPanel({
   }, [state]);
 
   const totalBytes = files.reduce((n, f) => n + f.size, 0);
-  const tooBig = totalBytes > IMPORT_MAX_BYTES;
+  // One .json or .zip may be a backup, which has its own, larger limit; the server checks what it really is.
+  const maxBytes = mayBeBackupFile(files) ? IMPORT_MAX_BACKUP_BYTES : IMPORT_MAX_BYTES;
+  const tooBig = totalBytes > maxBytes;
   const tooMany = files.length > IMPORT_MAX_FILES;
 
   function reset(next: { files?: File[]; skip?: boolean }) {
@@ -91,9 +102,9 @@ export function ImportPanel({
     if (tooBig) {
       setState({
         error:
-          files.length === 1
-            ? `The file is larger than ${MB} MB. Split it into smaller files and import them one by one.`
-            : `The selected files are larger than ${MB} MB in total. Import them in smaller groups.`,
+          maxBytes === IMPORT_MAX_BACKUP_BYTES
+            ? `The file is larger than ${BACKUP_MB} MB, the limit for a backup.`
+            : importTooLargeMessage(files.length),
       });
       return;
     }
@@ -230,7 +241,7 @@ export function ImportPanel({
               <p className={cn("text-xs", tooBig || tooMany ? "font-semibold text-danger" : "text-muted-foreground")}>
                 {plural(files.length, "file", "files")} selected · {fileSize(totalBytes)}
                 {tooMany && ` — the limit is ${IMPORT_MAX_FILES}`}
-                {tooBig && ` — the limit is ${MB} MB in total`}
+                {tooBig && ` — the limit is ${maxBytes / 1024 / 1024} MB in total`}
               </p>
             )}
           </div>
@@ -247,7 +258,7 @@ export function ImportPanel({
             </p>
             <p>
               An Expenses Tracker backup (.json) or transactions CSVs (comma, semicolon or tab separated), up to {MB} MB
-              and {IMPORT_MAX_ROWS.toLocaleString("en-US")} rows in total. Several files can be selected and are
+              (a backup up to {BACKUP_MB} MB) and {IMPORT_MAX_ROWS.toLocaleString("en-US")} rows in total. Several files can be selected and are
               imported together, as one import; a backup has to be imported on its own.
             </p>
             <p>

@@ -12,6 +12,7 @@ import { buildContext } from "@/server/export";
 import { previewImport, runImport } from "@/server/import";
 import { archiveCategory } from "@/server/categories";
 import { archiveWallet, createWallet } from "@/server/wallets";
+import type { DB } from "@/db";
 import { makeUser, useFreshDb } from "./helpers";
 
 const TOOL = path.resolve(import.meta.dirname, "../tools/statement-importer");
@@ -207,6 +208,12 @@ describe("statement importer CSV is accepted by the app's importer", () => {
 });
 
 describe("statement importer reads the tracker's wallets & categories", () => {
+  // In a hook, not the test bodies: the database's start-up must not count against a test's timeout.
+  let db: DB;
+  beforeEach(async () => {
+    db = await useFreshDb();
+  });
+
   // Results come from another VM realm: compare plain copies.
   const read = (text: string) => JSON.parse(JSON.stringify(core.readTrackerExport(text))) as TrackerExport;
   const fixture = (name: string) => fs.readFileSync(path.join(FIXTURES, name), "utf8");
@@ -235,7 +242,6 @@ describe("statement importer reads the tracker's wallets & categories", () => {
   });
 
   it("reads what the app's buildContext produces", async () => {
-    const db = await useFreshDb();
     const user = await makeUser(db, "ctx@example.com");
     await createWallet(user.id, { name: "Main", currency: "EUR", initialBalanceMinor: 0 });
     const old = await createWallet(user.id, { name: "Old", currency: "USD", initialBalanceMinor: 0 });
@@ -248,7 +254,6 @@ describe("statement importer reads the tracker's wallets & categories", () => {
   });
 
   it("leaves out the categories the app's context file flags as archived, and counts them", async () => {
-    const db = await useFreshDb();
     const user = await makeUser(db, "ctx-cat@example.com");
     await archiveCategory(user.id, user.cat("Bills"));
     const r = read(JSON.stringify(await buildContext(user.id)));

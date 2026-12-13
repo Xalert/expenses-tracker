@@ -50,7 +50,7 @@ type Props = {
 };
 
 const headLink =
-  "inline-flex min-h-11 items-center rounded-md text-[13px] font-semibold text-accent hover:underline sm:min-h-0 " +
+  "inline-flex min-h-11 items-center rounded-md text-[13px] font-semibold text-accent-hover hover:underline sm:min-h-0 " +
   "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring";
 
 /** The Income / Expenses / Net cards of both views, each with its comparison line. */

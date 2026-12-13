@@ -64,14 +64,14 @@ export function AccountMenu({ displayName, username, email }: AccountMenuProps) 
           <Link
             href="/account"
             onClick={() => setOpen(false)}
-            className={buttonClasses({ variant: "ghost", size: "sm", className: "w-full justify-start" })}
+            className={buttonClasses({ variant: "ghost", size: "sm", className: "w-full justify-start!" })}
           >
             <UserIcon className="size-4" />
             Account settings
           </Link>
         </div>
         <form action={signOutAction}>
-          <SubmitButton variant="ghost" size="sm" className="w-full justify-start" pendingLabel="Signing out…">
+          <SubmitButton variant="ghost" size="sm" className="w-full justify-start!" pendingLabel="Signing out…">
             <LogOutIcon className="size-4" />
             Sign out
           </SubmitButton>

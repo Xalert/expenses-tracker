@@ -712,6 +712,8 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
           if (DATE_START.test(cur[i])) { cut = i; break; }
         }
         flush(cut);
+        // the lines kept after the date cut may still leave no room for this one: close them as a piece too
+        if (len + line.length + 1 > maxChars && cur.length) flush(cur.length);
       }
       cur.push(line);
       len += line.length + 1;
@@ -1298,7 +1300,8 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
    */
   function tagWiseRow(row) {
     var desc = String(row.description || "");
-    var conv = /^Converted ([\d,]+\.\d+) ([A-Z]{3}) to ([\d,]+\.\d+) ([A-Z]{3})/.exec(desc);
+    // decimals optional on both sides: a zero-decimal currency prints "16,000 JPY"
+    var conv = /^Converted ([\d,]+(?:\.\d+)?) ([A-Z]{3}) to ([\d,]+(?:\.\d+)?) ([A-Z]{3})/.exec(desc);
     if (conv) {
       row.merchant = "Wise conversion";
       row.fx = row.direction === "out" ? { currency: conv[4], amount: plainAmount(conv[3], false) } : { currency: conv[2], amount: plainAmount(conv[1], false) };
@@ -2102,18 +2105,45 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
     });
     S.files = S.files.filter(function (g) { return g.parentId !== f.id; });
   }
-  /** The same row in two exports of the same account (overlapping periods) is offered once. */
-  function markOverlaps(f) {
+  /**
+   * The same row in two exports of the same account (overlapping periods) is offered once. `others` are the files
+   * to compare with (default: every other finished file of the account). A row left out here is marked
+   * (`offOverlap`) so it can be let back in when the other file goes away; rows the user ticked or unticked are not touched.
+   */
+  function markOverlaps(f, others) {
     if (!f.sigId) return;
     var seen = new Map();
-    S.files.forEach(function (g) {
+    (others || S.files).forEach(function (g) {
       if (g === f || g.status !== "done" || g.sigId !== f.sigId) return;
       rowsOf(g).forEach(function (r) { var k = Core.overlapKey(g.sigId, r); if (k) seen.set(k, g); });
     });
     rowsOf(f).forEach(function (r) {
+      if (r.userInclude || (!r.include && !r.offByDate && !r.offOverlap)) return;   // the user's call, or left out for another reason
       var k = Core.overlapKey(f.sigId, r), g = k && seen.get(k);
-      if (g) { r.include = false; r.offReason = "also in " + (g.displayName || g.name); }
+      if (!g) return;
+      if (r.pair) unpair(r, false);
+      r.include = false; r.offReason = "also in " + (g.displayName || g.name); r.offOverlap = true; r.offByDate = false;
     });
+  }
+  /** Rows the page itself left out come back in (still subject to "Only from"). */
+  function letBackIn(r) {
+    r.include = true; r.offReason = null;
+    if (S.fromDate && r.date < S.fromDate) { r.include = false; r.offReason = "before " + S.fromDate; r.offByDate = true; }
+  }
+  /** After a file of these accounts is removed or read again: undo the overlap marks and mark again in file order. */
+  function remarkOverlaps(sigIds) {
+    sigIds.forEach(function (sid) {
+      if (!sid) return;
+      var files = S.files.filter(function (g) { return g.status === "done" && g.sigId === sid; });
+      files.forEach(function (g) {
+        rowsOf(g).forEach(function (r) { if (r.offOverlap && !r.userInclude) { r.offOverlap = false; letBackIn(r); } });
+      });
+      files.forEach(function (g, i) { markOverlaps(g, files.slice(0, i)); });
+    });
+  }
+  /** The account signatures of a file and the statements split from it. */
+  function sigIdsOf(f) {
+    return [f.sigId].concat(S.files.filter(function (g) { return g.parentId === f.id; }).map(function (g) { return g.sigId; })).filter(Boolean);
   }
   async function processFile(f) {
     renderFiles();
@@ -2239,7 +2269,8 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
     if (!rule) return false;
     if (rule.kind === "transfer") {
       if (rule.direction !== row.direction) return false;
-      var k = ensureWallet(rule.toWallet);
+      var k = wkey(rule.toWallet);
+      if (!walletByKey(k)) return false;   // the wallet is no longer in the list (archived in the tracker, or removed here)
       row.kind = "transfer"; row.category = null; row.other = k;
     } else {
       if (rule.kind !== defaultKind(row)) return false;
@@ -2251,15 +2282,11 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
     row.status = rule.confirmations >= 2 ? "remembered" : "remembered-once";
     return true;
   }
-  function ensureWallet(w) {
-    var k = wkey(w);
-    if (!walletByKey(k)) { S.config.wallets.push({ name: w.name, currency: w.currency }); saveConfig(); }
-    return k;
-  }
   function assignRememberedWallet(f) {
     if (f.wallet || f.status !== "done") return;
     var acc = f.sigId ? S.accounts.get(f.sigId) : null;
-    if (acc && acc.wallet.currency === f.currency) { setFileWallet(f, ensureWallet(acc.wallet), "remembered", true); return; }
+    // a remembered wallet that is no longer in the list is not used: the statement asks again
+    if (acc && acc.wallet.currency === f.currency && walletByKey(wkey(acc.wallet))) { setFileWallet(f, wkey(acc.wallet), "remembered", true); return; }
     var twin = S.files.find(function (g) { return g !== f && g.sigId && g.sigId === f.sigId && g.wallet && walletByKey(g.wallet); });
     if (twin && walletByKey(twin.wallet).currency === f.currency) setFileWallet(f, twin.wallet, "same-account", true);
   }
@@ -2336,8 +2363,13 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
 
   function snapRow(r) { return { kind: r.kind, category: r.category, other: r.other, otherMinor: r.otherMinor, otherText: r.otherText, status: r.status, include: r.include }; }
   function restoreRow(r, s) { Object.assign(r, s); r.pair = null; }
-  /** Moves between two accounts that are the same wallet (a Wise balance and its jar, Wise and Revolut kept as one): nothing left the wallet. */
+  /**
+   * Moves between two accounts that are the same wallet (a Wise balance and its jar, Wise and Revolut kept as one):
+   * nothing left the wallet. Rows left out here are marked (`offSameWallet`) and let back in at the start of every
+   * pass (unless the user ticked or unticked them), so a move counts again once its two statements are in different wallets.
+   */
   function leaveOutSameWalletMoves() {
+    allRows().forEach(function (r) { if (r.offSameWallet && !r.userInclude) { r.offSameWallet = false; letBackIn(r); } });
     var open = new Map();
     S.files.forEach(function (f) {
       if (f.status !== "done" || !f.wallet) return;
@@ -2346,7 +2378,7 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
         var k = f.wallet + "|" + r.date + "|" + r.minor;
         var mate = (open.get(k) || []).find(function (o) { return o.direction !== r.direction && o.fileId !== r.fileId && o.include && r.include; });
         if (mate) {
-          [mate, r].forEach(function (x) { x.include = false; x.offReason = "a move between two balances of the same wallet"; });
+          [mate, r].forEach(function (x) { x.include = false; x.offReason = "a move between two balances of the same wallet"; x.offSameWallet = true; });
         } else { if (!open.has(k)) open.set(k, []); open.get(k).push(r); }
       });
     });
@@ -2370,7 +2402,7 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
       var o = S.rows.get(p.outId), i = S.rows.get(p.inId);
       [[o, i], [i, o]].forEach(function (x) {
         var g = fileOf(x[1]);
-        x[0].include = false;
+        x[0].include = false; x[0].offSameWallet = true;
         x[0].offReason = "a move between two of your accounts in the same wallet (the other side is in " + (g.displayName || g.name) + ", " + x[1].date + ")";
       });
     });
@@ -2564,6 +2596,7 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
       (unsure ? "; " + plural(unsure, "row needs", "rows need") + " your choice." : ".");
     S.suggest.tone = "ok";
     renderAll();
+    afterExtraction();   // statements that finished while this call ran were skipped by it: ask about their rows now
   }
 
   // --- export -----------------------------------------------------------------------------------------------------
@@ -3155,11 +3188,11 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
         S.config = { wallets: p.wallets, categories: p.categories,
           loaded: { source: p.source, loadedAt: new Date().toISOString(), wallets: p.wallets.length, categories: p.categories.length } };
         // wallets chosen for statements must stay available
-        S.files.forEach(function (f) { if (f.wallet && !walletByKey(f.wallet)) f.wallet = null; });
+        S.files.forEach(function (f) { if (f.wallet && !walletByKey(f.wallet)) { f.wallet = null; f.walletSource = null; } });
         saveConfig();
         S.ui.trackerPreview = null; S.ui.setupMsg = "Lists replaced."; S.ui.setupTone = "ok";
         S.files.forEach(assignRememberedWallet);
-        runPairing(); renderAll();
+        revalidatePairs(); runPairing(); renderAll();
       } else if (t.id === "tracker-cancel") { S.ui.trackerPreview = null; S.ui.setupMsg = ""; renderSetup(); }
       else if (t.dataset.act === "del-wallet") {
         var k = t.dataset.key;
@@ -3201,16 +3234,21 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
         if (f.status === "queued" || f.status === "reading") f.status = "stopped";
         renderAll();
       } else if (act === "retry") {
+        var retrySigs = sigIdsOf(f);
         removeChildren(f); rowsOf(f).forEach(function (r) { if (r.pair) unpair(r, false); S.rows.delete(r.id); }); f.rowIds = []; f.progress = "";
         f.status = "queued"; f.error = null;
+        remarkOverlaps(retrySigs);
+        runPairing();
         if (S.paused) S.paused = false;
         renderAll(); pump();
       } else if (act === "remove") {
         if (f.ctl) f.ctl.abort();
+        var removedSigs = sigIdsOf(f);
         rowsOf(f).forEach(function (r) { if (r.pair) unpair(r, false); S.rows.delete(r.id); });
         removeChildren(f);
         f.status = "removed";
         S.files = S.files.filter(function (x) { return x !== f; });
+        remarkOverlaps(removedSigs);
         runPairing(); renderAll();
       } else if (act === "add-wallet") {
         var name = (f.newWalletName || "").trim();

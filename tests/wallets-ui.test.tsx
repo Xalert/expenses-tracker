@@ -343,11 +343,10 @@ describe("WalletForm", () => {
   const all = [...pinned, { code: "CHF", name: "Swiss Franc" }];
   const noop = async () => ({});
 
-  it("create in a dialog: posts mode=dialog, currency pills plus a typed code with suggestions, Cancel is a button", () => {
+  it("create: currency pills plus a typed code with suggestions; no mode field, Cancel links back", () => {
     const html = renderToStaticMarkup(
-      <WalletForm mode="create" variant="dialog" action={noop} pinned={pinned} all={all} cancelHref="/wallets" submitLabel="Create wallet" pendingLabel="Creating…" />,
+      <WalletForm mode="create" action={noop} pinned={pinned} all={all} cancelHref="/wallets" submitLabel="Create wallet" pendingLabel="Creating…" />,
     );
-    expect(html).toContain('name="mode" value="dialog"');
     expect(html.match(/<input type="radio"[^>]*name="currency"/g)).toHaveLength(2);
     const code = html.match(/<input id="currency-code"[^>]*>/)?.[0] ?? "";
     expect(code).toContain('name="currency"');
@@ -357,14 +356,8 @@ describe("WalletForm", () => {
     expect(html).toContain('<option value="CHF">Swiss Franc</option>');
     expect(html).toContain("This can&#x27;t be changed once the wallet exists.");
     expect(html).toContain('name="initialBalance"');
-    expect(html).not.toContain('href="/wallets"');
     expect(html).toMatch(/<button[^>]*type="submit"[^>]*form="/);
-  });
-
-  it("create as a page: no mode, Cancel links back", () => {
-    const html = renderToStaticMarkup(
-      <WalletForm mode="create" action={noop} pinned={pinned} all={all} cancelHref="/wallets" submitLabel="Create wallet" pendingLabel="Creating…" />,
-    );
+    // LIVE2-1: the wallet forms are pages, never dialogs.
     expect(html).not.toContain('name="mode"');
     expect(html).toContain('href="/wallets"');
   });
@@ -373,7 +366,6 @@ describe("WalletForm", () => {
     const html = renderToStaticMarkup(
       <WalletForm
         mode="edit"
-        variant="dialog"
         action={noop}
         currency="JPY"
         currencyLabel="JPY · Japanese Yen"

@@ -12,6 +12,7 @@ import {
 } from "@/db/schema";
 import { isValidDate } from "@/lib/dates";
 import { ServiceError } from "@/lib/errors";
+import { MAX_AMOUNT_MINOR } from "@/lib/money";
 import {
   MAX_OCCURRENCES_PER_RUN,
   MAX_RECURRING_INTERVAL,
@@ -32,6 +33,7 @@ import { closedWalletMessage, getOwnedWalletRow } from "./wallets";
 // occurrence up to the user's today. There is no scheduler. "Today" always comes from the caller.
 
 export type RecurringStatus = "active" | "paused" | "ended";
+export type BlockFix = "unarchive" | "edit";
 
 export type RecurringView = {
   id: number;
@@ -56,10 +58,13 @@ export type RecurringView = {
   /** ended (no next date) > paused > active. */
   status: RecurringStatus;
   /**
-   * Why the rule cannot create entries right now (its wallet or the wallet's group or its category is archived), or
-   * null. A rule that falls due in that state is paused; this is the reason shown next to "Paused".
+   * Why the rule cannot create entries right now (its wallet or the wallet's group or its category is archived, or its
+   * amount is above `MAX_AMOUNT_MINOR`: saved before the cap existed), or null. A rule that falls due in that state is
+   * paused; this is the reason shown next to "Paused".
    */
   blockedBy: string | null;
+  /** What lifts `blockedBy`: unarchiving, or editing the amount (null when not blocked). */
+  blockedFix: BlockFix | null;
   /** Entries this rule created that still exist. */
   entryCount: number;
 };
@@ -121,6 +126,8 @@ function statusOf(r: { nextDate: string | null; pausedAt: Date | null }): Recurr
   return r.pausedAt ? "paused" : "active";
 }
 
+type Block = { reason: string; fix: BlockFix };
+
 function blockReason(r: {
   walletName: string;
   walletArchived: boolean;
@@ -128,11 +135,23 @@ function blockReason(r: {
   groupArchived: boolean;
   categoryName: string;
   categoryArchived: boolean;
-}): string | null {
-  if (r.walletArchived) return `The wallet “${r.walletName}” is archived.`;
-  if (r.groupArchived) return `The wallet “${r.walletName}” is in the archived group “${r.groupName}”.`;
-  if (r.categoryArchived) return `The category “${r.categoryName}” is archived.`;
+  amountMinor: number;
+}): Block | null {
+  if (r.walletArchived) return { reason: `The wallet “${r.walletName}” is archived.`, fix: "unarchive" };
+  if (r.groupArchived) {
+    return { reason: `The wallet “${r.walletName}” is in the archived group “${r.groupName}”.`, fix: "unarchive" };
+  }
+  if (r.categoryArchived) return { reason: `The category “${r.categoryName}” is archived.`, fix: "unarchive" };
+  // A rule saved before the cap existed: its entries would be amounts no other write path accepts.
+  if (r.amountMinor > MAX_AMOUNT_MINOR) {
+    return { reason: "The amount is above the largest this app stores.", fix: "edit" };
+  }
   return null;
+}
+
+/** How resuming is refused while `block` holds. */
+function resumeRefusal(block: Block): string {
+  return `${block.reason} ${block.fix === "edit" ? "Edit the amount first" : "Unarchive it first"}, then resume.`;
 }
 
 function selectViews(db: DBOrTx, userId: number, ruleId?: number) {
@@ -176,6 +195,7 @@ function selectViews(db: DBOrTx, userId: number, ruleId?: number) {
 type ViewRow = Awaited<ReturnType<typeof selectViews>>[number];
 
 function toView(r: ViewRow): RecurringView {
+  const block = blockReason(r);
   return {
     id: r.id,
     kind: r.kind,
@@ -193,7 +213,8 @@ function toView(r: ViewRow): RecurringView {
     nextDate: r.nextDate,
     pausedAt: r.pausedAt,
     status: statusOf(r),
-    blockedBy: blockReason(r),
+    blockedBy: block?.reason ?? null,
+    blockedFix: block?.fix ?? null,
     entryCount: r.entryCount,
   };
 }
@@ -244,8 +265,11 @@ async function lockRule(tx: DBOrTx, userId: number, ruleId: unknown): Promise<Re
   return row;
 }
 
-/** Why the rule's wallet / group / category takes no new entries right now, or null. The category is read FOR SHARE. */
-async function currentBlock(tx: DBOrTx, userId: number, rule: RecurringTransaction): Promise<string | null> {
+/**
+ * Why the rule takes no new entries right now (its wallet / group / category, or its amount), or null. The category is
+ * read FOR SHARE.
+ */
+async function currentBlock(tx: DBOrTx, userId: number, rule: RecurringTransaction): Promise<Block | null> {
   const wallet = await getOwnedWalletRow(userId, rule.walletId, tx);
   const [category] = await tx
     .select({ name: categories.name, archivedAt: categories.archivedAt })
@@ -259,6 +283,7 @@ async function currentBlock(tx: DBOrTx, userId: number, rule: RecurringTransacti
     groupArchived: wallet.groupArchived,
     categoryName: category?.name ?? "",
     categoryArchived: !category || category.archivedAt !== null,
+    amountMinor: rule.amountMinor,
   });
 }
 
@@ -266,7 +291,7 @@ async function currentBlock(tx: DBOrTx, userId: number, rule: RecurringTransacti
  * Inside `tx`: lock the rule and create its entries for every occurrence from `nextDate` up to `today` (at most
  * `limit`), then move `nextDate` past them (NULL when the schedule has ended). Re-checks everything under the lock,
  * so a second request that waited for the first finds nothing left to do. A rule whose wallet, wallet group or
- * category is archived is paused instead (no entries). Returns how many entries were created.
+ * category is archived, or whose amount is above `MAX_AMOUNT_MINOR`, is paused instead (no entries). Returns how many entries were created.
  */
 async function catchUpRule(
   tx: DBOrTx,
@@ -478,7 +503,7 @@ export async function pauseRecurring(userId: number, ruleId: number): Promise<Re
 /**
  * Resume a paused rule. Nothing is backfilled: it continues from the first occurrence on or after `today` (or its
  * stored next date, when that is later), and today's occurrence, if any, is created now. VALIDATION while its
- * wallet, the wallet's group or its category is archived. Idempotent.
+ * wallet, the wallet's group or its category is archived, or its amount is above `MAX_AMOUNT_MINOR`. Idempotent.
  */
 export async function resumeRecurring(userId: number, ruleId: number, today: string): Promise<RecurringView> {
   if (!isValidDate(today)) throw new ServiceError("VALIDATION", "Invalid date.", "date");
@@ -487,7 +512,7 @@ export async function resumeRecurring(userId: number, ruleId: number, today: str
     const rule = await lockRule(tx, userId, ruleId);
     if (!rule.pausedAt) return;
     const blocked = await currentBlock(tx, userId, rule);
-    if (blocked) throw new ServiceError("VALIDATION", `${blocked} Unarchive it first, then resume.`);
+    if (blocked) throw new ServiceError("VALIDATION", resumeRefusal(blocked));
     const from = rule.nextDate === null ? null : rule.nextDate > today ? rule.nextDate : today;
     await tx
       .update(recurringTransactions)
