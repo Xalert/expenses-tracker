@@ -341,10 +341,28 @@ Decided 2026-11-09.
 | `sharp` (and `@img/*`, `detect-libc`, `semver`, which only it uses) is deleted from `.next/standalone/node_modules` in the Dockerfile's build stage, not excluded in `next.config.ts` | `outputFileTracingExcludes` was tried: it applies to route traces, while sharp comes from Next's own `next-server.js.nft.json`, so it had no effect. The image's `/app` went from 45 MB to 26 MB and the server starts and migrates without it. A non-Docker standalone build still carries it (documented as safe to delete) | built (2026-11-18) |
 | `npm run build` / `start` go through a small `scripts/next-production.mjs` that sets `NODE_ENV=production` and runs `next`, instead of `cross-env` | Works in Windows `cmd` with no new dependency. The dev-only scripts with an inline `DATABASE_URL` (`dev:demo`, `demo:reset`) were left as they are at first; now they use `scripts/with-demo-db.mjs` (below) | planner (2026-11-18) |
 | `dev:demo` and `demo:reset` run each step through `node scripts/with-demo-db.mjs <command…>` (was a known gap), which sets `DATABASE_URL` to `expenses_demo` and replaces an inherited one; the only override, `DEMO_DATABASE_URL`, is refused unless its database is `expenses_demo` | Runs in Windows `cmd` like `next-production.mjs`, and keeps the guarantee that the demo scripts can never reach `expenses`: no environment, exported or not, can point them elsewhere. The override exists for a dev Postgres on another host or port. `tests/ops.test.ts` checks that no npm script sets a variable inline | planner (wrapper), built (override) |
-| **Backups can be scheduled by the `backup` service itself** (was a known gap): `BACKUP_INTERVAL_HOURS` unset → one-shot as before; set (1–999) → dump, prune, sleep in a loop, started with `docker compose --profile backup up -d backup`. A failed dump is logged and retried next interval; SIGTERM stops it at once | No extra image or cron sidecar; the same script as the one-shot run. Supersedes the "not a scheduler" part of the on-demand backup row. Retrying instead of exiting keeps one bad night from ending the schedule | planner (2026-11-18) |
-| The scheduled backup keeps `restart: "no"`, so a reboot or Docker restart ends the loop until `up -d backup` is run again; documented, with host cron as the alternative | One service serves both modes: with `unless-stopped`, a `--profile backup up` without the interval would back up, exit, restart and back up again without end. A second service or a restart-policy variable was more than the gap asked for | built |
+| *(superseded 2026-12-02 by `backup-scheduled` below)* **Backups can be scheduled by the `backup` service itself** (was a known gap): `BACKUP_INTERVAL_HOURS` unset → one-shot as before; set (1–999) → dump, prune, sleep in a loop, started with `docker compose --profile backup up -d backup`. A failed dump is logged and retried next interval; SIGTERM stops it at once | No extra image or cron sidecar; the same script as the one-shot run. Supersedes the "not a scheduler" part of the on-demand backup row. Retrying instead of exiting keeps one bad night from ending the schedule | planner (2026-11-18) |
+| *(superseded 2026-12-02 by `backup-scheduled` below)* The scheduled backup keeps `restart: "no"`, so a reboot or Docker restart ends the loop until `up -d backup` is run again; documented, with host cron as the alternative | One service serves both modes: with `unless-stopped`, a `--profile backup up` without the interval would back up, exit, restart and back up again without end. A second service or a restart-policy variable was more than the gap asked for | built |
 | **Backups are an on-demand Compose service**, `backup` under its own profile (`docker compose run --rm backup`), writing `pg_dump -Fc` files to a bind-mounted `./backups` and keeping the newest `BACKUP_KEEP` (default 10); not a scheduler and not a step the app runs | A dump needs a `pg_dump` of the server's major, which the app image does not have; a sidecar with cron would be one more always-on container for what the host's cron does with one line. A bind-mounted folder is where people look for files to copy off the machine. Retention only prunes `expenses-*.dump`, so dumps written for other reasons stay | owner asked for a backup before upgrades; planner (form) (2026-11-18) |
 | The backup files are written by the container's root user (mode 600) rather than a configurable uid | A dump holds every account, password hashes included, so readable only by root is the safe default; a uid setting would also need the folder pre-created with that owner. On Docker Desktop they belong to the user anyway | planner (2026-11-18) |
+| **The schedule is its own service, `backup-scheduled` (2026-12-02)**: the same definition as `backup` through a YAML anchor, with `restart: unless-stopped`, its own profile and `BACKUP_INTERVAL_HOURS: ${BACKUP_INTERVAL_HOURS:-24}`. `backup` gets no interval any more and always takes one dump | The owner's homelab deploys a stack with nothing but `docker compose up -d` and reboots unattended; the old loop had to be started by hand (`--profile backup up -d backup`) after every boot. `COMPOSE_PROFILES=backup-scheduled` in `.env` makes a plain `up` start it. A restart-policy variable on the one service was rejected again: set without an interval it would dump, exit and restart without end, pruning the kept dumps away in seconds; a service that always has an interval cannot. It also ends the trap where `run --rm backup` looped once the interval was in `.env` | owner (asked for a deployment that fits the homelab), planner (form) |
+| **Changed behaviour, accepted:** `BACKUP_INTERVAL_HOURS` with `docker compose --profile backup up -d backup` now takes one dump and exits | Keeping the loop in `backup` too would have kept two ways to schedule and the `run --rm backup` trap. The loop was two weeks old and its only known user is the owner; `CHANGELOG.md` carries the upgrade note | planner (2026-12-02) |
+| The scheduled service waits for `pg_isready` (60 tries, 2 s apart) before each dump, and keeps no time of day | After a reboot Docker starts the containers together and does not apply `depends_on`, so the first dump after every boot would fail. The timer counts from the previous dump; host cron with the one-shot service remains for fixed times | built (2026-12-02) |
+| **A restart takes no extra dump, and a database with no accounts is never dumped or pruned** (review of 2026-12-02): at start the scheduled service sleeps until the newest dump is as old as the interval; both services skip a database whose `users` table is empty or missing, and the scheduled one looks again in an hour | Pruning is by count, so a dump per start let restarts push real backups out, and the worst case was the one backups are for: the volume is lost, the stack comes up empty, and a few `up -d` cycles replace every good dump with an empty one. "No accounts" is the cheapest test that cannot be wrong about real data; a database that cannot be reached is a failure, not an empty one | review finding, planner (rule) |
+| A failed scheduled dump is tried again after 10 minutes, and after the 6th failure in a row the interval is waited | Waiting the whole interval (up to 999 h) after one failure left a slow start after a power cut without a backup for a day. Six tries cover an hour; after that it is a real fault and a retry every 10 minutes would only fill the log | review finding, planner (numbers) |
+| The scheduled service never exits on a bad setting: an invalid `BACKUP_INTERVAL_HOURS` means 24, an invalid `BACKUP_KEEP` means prune nothing, each with a warning; the one-shot service still refuses a bad `BACKUP_KEEP` | `restart: unless-stopped` turned the old `exit 1` into an endless restart with no backups. Falling back keeps the backups running, and "prune nothing" is the direction that cannot delete a file by mistake | review finding, planner (rule) |
+| `pg_dump` runs in the background of the script with a `TERM` trap that ends it and removes its `.partial`; unfinished files left by a kill are removed once an hour old, not at once | The trap used to fire only after `pg_dump` returned and then exited before the rename, leaving a file nothing pruned. The hour is there because both services share the folder: a one-shot run must not remove the file the scheduled one is writing | review finding, built |
+| `pg-major-upgrade.sh` installs its recovery before it stops anything, and tolerates a scheduled-backup container that has gone | The stop of the scheduled backup sat between stopping the app and the `ERR` trap, so a failed `docker stop` left the app down with no recovery | review finding, built |
+| **The upgrade script's recovery is an `EXIT` trap behind an `armed` flag, not an `ERR` trap** (second review, 2026-12-02) | Under `set -e` a failing command inside a function (`dc`, `psql_db`, `up_all`) or a subshell exits without running an `ERR` trap, so a new server that did not come up, a failed restore or a failed final start left the override pointing `db` at the new empty volume with the app stopped: the next `docker compose up -d` would have started the app on the wrong database. This was so since the script was written; it never rolled back those cases. `set -E` would run the trap inside every failing subshell as well, and `\|\| fail` on each call is easy to forget on the next edit; the `EXIT` trap runs once, in the main shell, and also on Ctrl-C | review finding, built |
+| Pruning never decides a backup's result; a file that cannot be removed is a warning | `backup_once` ended with the prune, so on a folder that allows creating but not deleting (an append-only share) a written dump counted as failed and the scheduled service wrote a new full dump every 10 minutes | review finding, built |
+| The unfinished dump is named `<final name>.<container hostname>.partial`; a failed rename removes it | `backup` and `backup-scheduled` share the folder and named the file by the second only, so two runs starting in the same second wrote one file. The final name stays `expenses-<time>.dump`: the second rename replaces the first with another complete dump of the same second | review finding, built |
+| A dump made by hand for a move is named `moved-<date>.dump` in the guide, and with `docker-compose.yml` `BACKUP_DIR` stays at `./backups` or outside the clone | `expenses-<date>.dump` matched the prune pattern and sorted as the oldest, so the scheduled backup removed the very file the move started from. Only `backups` is in `.gitignore` and `.dockerignore`, so another folder in a clone puts the dumps into the build context | review finding |
+| **Not done from the review:** an override written by the older `pg-major-upgrade.sh` (before `backup-scheduled`) is not refreshed, so on such an instance the scheduled backup would stay on the old major | The owner said the deployment is a fresh install and no backward compatibility is needed (2026-12-02). An instance in that state adds `backup-scheduled: image: postgres:<major>-alpine` to its override file by hand | owner |
+| The guide calls `17.12-alpine` a pin of the PostgreSQL version, not of the image, and names `17.12-alpine3.24` and a digest for stricter pins | The official image rebuilds a version's `-alpine` tag when the Alpine base moves; the earlier text promised that nothing changes | review finding |
+| **`POSTGRES_VERSION`** (default `17-alpine`) is the image tag of `db` and both backup services, in both Compose files | A deployment that pins every image exactly (the homelab's rule: no floating tags, not even a bare major) had to edit the file, which is what "configured from `.env`, not edited" is there to avoid. The objection of 2026-11-18 was to a variable in the volume's *name*; a tag has no such failure. After `pg-major-upgrade.sh` the override's literal image wins, and the script says so | planner (2026-12-02) |
+| **`BACKUP_DIR`** (default `./backups`) is the host folder of the dumps | Dumps on the database's own disk do not survive that disk; a variable puts them on another one without editing the file. `pg-major-upgrade.sh` still writes its own dump to `./backups` | planner (2026-12-02) |
+| Listing and restoring dumps is also documented through the backup service (`docker compose run --rm --entrypoint pg_restore backup …`) | The dumps stay root's, mode 600. An operator without root on the Docker host (the homelab's containers are run by an unprivileged user) cannot read them from the shell; the service has the folder mounted and the connection settings in its environment | planner (2026-12-02) |
+| **Deliberate: no `container_name`, no variable for a bind-mounted data folder, no health check tuning** in the Compose files | A fixed container name breaks a second instance (`-p`), and `name: expenses-tracker` already makes the names predictable. A named volume is covered by the dumps. The 5-second `pg_isready` probe was suspected of writing container state to disk on every run (the homelab counts SSD writes); Docker 28's `daemon/health.go` keeps probe results in memory (`CommitInMemory`), so it was left alone | planner (2026-12-02) |
 | Before migrating, the app logs the pending migrations, as a `console.warn` `[db] WARNING: ...` when the database already has migrations; it does not refuse to start without a backup | The app cannot tell whether a backup was taken; refusing would block every first start after `docker compose pull`. The line makes the step visible in `docker compose logs`, and the upgrade docs put the backup before the pull | planner (2026-11-18) |
 | **A Postgres major upgrade is `deploy/pg-major-upgrade.sh`**: fresh verified dump, a Compose override file (`compose.override.yaml` / `docker-compose.override.yml`) putting `db` and `backup` on the new image and a **new** volume `pg-data-<major>`, restore, row counts compared; the old volume is never touched and any failure starts the old setup again | Compose loads the override by itself, so the shipped Compose files stay as they are and a re-downloaded `deploy/compose.yaml` keeps working. Making the image and the volume name variables in the Compose files was considered and rejected: a volume `name:` built from `${COMPOSE_PROJECT_NAME}` works on current Compose, but a Compose that does not provide that variable would silently open an empty `_pg-data` volume. `PGDATA=/var/lib/postgresql/data` is set in the override because the 18+ images default to another path. Bash only (self-hosters run Linux; Windows users have WSL) | planner (2026-11-18) |
 | **Releases: `make release VERSION=X.Y.Z`** runs `scripts/release.mjs`: on a clean `main` equal to `origin/main`, `X.Y.Z` newer than the last tag, checks passing; bumps `package.json`, moves `CHANGELOG.md`'s "Unreleased" into the release (or the commit subjects since the last tag when it is empty), commits, tags; pushes only with `PUSH=1` (atomic push of `main` and the tag); `DRY_RUN=1` changes nothing | A script so that the tag, the version and the changelog cannot drift apart; Node, so it also runs on Windows without `make`. Equal to `origin/main` (not just "not behind") so the tag always lands on a commit that is on `main` upstream. No pre-release versions: the semver image tags would make `X.Y` follow them | owner asked for a release process; planner (rules) (2026-11-18) |
@@ -724,6 +742,22 @@ each gap are under "Known gaps" below.
   migrations up to `0007_budgets-recurring-tags` applied.
 - [ ] Set the account's time zone under Account settings if it is empty: "today" follows it since this round.
 
+**Deploying to the owner's homelab** (the Compose changes of 2026-12-02 are on the branch `deploy/homelab-ready`;
+the stack itself belongs in the homelab's own repository, which is private, so no address of it is written here)
+
+- [ ] Merge the branch before cutting `0.2.0` (the release item above): the homelab pins exact versions, and
+  `0.1.0` has neither these Compose changes nor the features since.
+- [ ] In the homelab repository: a stack holding `deploy/compose.yaml` of that release tag, unchanged, and a `.env`
+  with `EXPENSES_TRACKER_VERSION`, `POSTGRES_VERSION` (an exact `17.x-alpine`), `POSTGRES_PASSWORD`,
+  `EXPENSES_TRACKER_PORT` (a free port on that host), `TRUST_PROXY=1`, `COMPOSE_PROFILES=backup-scheduled` and
+  `BACKUP_DIR` on the bulk-storage disk; plus its own bookkeeping (deploy mapping, version table, monitor, dashboard).
+- [ ] A proxy host in Nginx Proxy Manager (defaults, with a certificate) and a monitor on `/api/health`.
+- [ ] Move the data: dump the development database `expenses` while its app is on the released version, copy the
+  file into the stack's backup folder, restore it through the backup service (`docs/SELF-HOSTING.md` → "Moving to
+  another machine"). The owner does this; an agent does not touch that database.
+- [ ] Afterwards: `ALLOW_REGISTRATION=false`, the account's time zone, and the instance on the phone's home screen
+  from its new address.
+
 **Statement Importer and the owner's own data** (state on 2026-12-01: the page is published as version 8 from
 `tools/statement-importer/index.html`; the owner's importer memory holds 16 account → wallet mappings and about 1 570
 merchant rules built from their ledger history; a throwaway database `expenses_scratch_import` on the development
@@ -771,8 +805,8 @@ for now, so none of this is queued)
 
 - [ ] HTTPS behind a reverse proxy, with `COOKIE_SECURE` and `TRUST_PROXY=1`.
 - [ ] `ALLOW_REGISTRATION=false` once the accounts exist.
-- [ ] Backups from host cron (the `BACKUP_INTERVAL_HOURS` loop does not survive a reboot), and `backups/` copied
-  off the machine.
+- [x] Backups that survive a reboot: the `backup-scheduled` service (2026-12-02).
+- [ ] The dumps copied off the machine (`BACKUP_DIR` only moves them to another disk of the same one).
 - [ ] Security headers (Content-Security-Policy, `frame-ancestors`, Referrer-Policy, HSTS): the app sets none.
 - [ ] A second sign-in factor (TOTP or passkeys).
 
@@ -822,9 +856,10 @@ for now, so none of this is queued)
 - *(superseded 2026-11-09 by Postgres)* **Pre-migration copies are never cleaned up**; each one is a full copy of the database in the `/data` volume.
 - *(superseded 2026-11-09 by Postgres)* **A migration whose derived user IDs still collide after the `user<id>` fallback** (only possible with contrived
   emails) stops startup; it is rolled back and needs a manual fix of the colliding email before upgrading.
-- **Backups are not enforced, and stay on the same disk.** The `backup` service can now loop
-  (`BACKUP_INTERVAL_HOURS`), but the loop does not survive a reboot or Docker restart (host cron does), copying
-  `backups/` off the machine is up to the administrator, and the app only warns, it does not wait, before migrating
+- **Backups are opt-in, and stay on the same machine.** The `backup-scheduled` service dumps every day and
+  survives reboots, but only once `COMPOSE_PROFILES=backup-scheduled` is set; `BACKUP_DIR` can put the dumps on
+  another disk, copying them off the machine is up to the administrator, nothing reports a schedule that has
+  stopped or keeps failing (only its log does), and the app only warns, it does not wait, before migrating
   an existing database. A failing migration rolls back, but the app does not start until it is fixed or the previous
   image is run.
 
@@ -960,6 +995,52 @@ for now, so none of this is queued)
   when it does).
 
 ### Not verified
+
+- **Homelab-ready Compose changes (2026-12-02).** Checked, on Docker 29.10 / Compose 5.8 on macOS, with
+  `deploy/compose.yaml` unchanged and a `.env` (the published `sha-164fb53` image, `postgres:17.12-alpine`, a loopback
+  port, `COMPOSE_PROFILES=backup-scheduled`, an absolute `BACKUP_DIR`, `BACKUP_KEEP=3`), under another project name:
+  both files with `docker compose config`; a plain `up -d` starting the three services on the pinned images; the
+  scheduled dump at start, one-shot `run --rm backup` next to it and the pruning; the scheduled container restarted
+  by Docker after its process ended, waiting without failing while the database was down, dumping once it was up,
+  and stopping at once during that wait; turning the schedule off (`rm -sf`) and on again; a restore and a listing
+  through the backup service; `pg-major-upgrade.sh` 17 → 18 with the schedule running (stopped, moved to the new
+  image, started, first dump with `pg_dump` 18); the override text on bash 3.2 with and without the scheduled
+  service. Moving: the demo database dumped from the development container, restored into a database started
+  alone, signed in with the demo account; a `0.1.0` dump restored the same way (migration `0007` applied, healthy)
+  and over a database the newer app had already run on (fails on `budgets_id_seq`, as the docs now warn). Behind
+  nginx 1.29 with the directives of Nginx Proxy Manager 2.17.0's templates (the `$forward_host` map,
+  `X-Forwarded-Proto`, the appended `X-Forwarded-For`, 2000 MB bodies) plus `proxy_request_buffering off` and
+  `proxy_max_temp_file_size 0`, over TLS and HTTP/2, in Chromium: register, a `Secure` session cookie, preview and
+  import of a 4.6 MB file with 40,000 rows, sign out and in. Not checked: Nginx Proxy Manager itself; a real
+  reboot and a Docker daemon restart; an unprivileged LXC, where the dumps' owner and a `BACKUP_DIR` on a
+  bind-mounted dataset behave as that host maps them; Docker 28 and older Compose versions (the files use a YAML
+  anchor and merge keys, which Compose has long read); the scheduled service over days (only its first cycles ran);
+  the over-limit upload's `413` through the proxy (the browser refuses a file over 5 MB before sending it); the
+  move with the owner's real data.
+  *After the review of the same day* (two throwaway stacks, same images): no dump and no pruning with no `users`
+  table and with an empty one, in both services; a dump once an account exists; no second dump on a restart inside
+  the interval, and one at start when the newest file is older than the interval or dated in the future; a stop
+  during an 8-second dump returning in 0.1 s with no `.partial` left; an hour-old `.partial` removed and a fresh one
+  kept; the 10-minute retry line with the database down and, with the constants shortened in a scratch copy, the
+  fallback after 6 failures; `BACKUP_INTERVAL_HOURS=abc` and `BACKUP_KEEP=ten` leaving the container up with
+  warnings and nothing pruned; the restore and moving steps with the schedule on and off; the upgrade script
+  17 → 18 again, its recovery when `docker stop` fails (a fake `docker` in `PATH`) and when the container has gone;
+  a bare `BACKUP_DIR` (refused with the schedule on, a named volume with it off); a digest in `POSTGRES_VERSION`.
+  *After the second review* (two more throwaway stacks): a written dump counted as written, with one warning, when
+  an old dump cannot be removed (a read-only bind mount of that file), in both services; a failing rename (a stub
+  `mv`) leaving no unfinished file and a later stop not claiming a dump was running; two runs in the same second
+  (a stub `date`) writing two unfinished files and leaving one dump that `pg_restore` reads; unfinished files an
+  hour old removed in the new and the old naming. The upgrade script with a fake `docker` in `PATH` failing one
+  chosen call, under bash 3.2 and 5.3: the old script left the override in place and the app stopped at every
+  point tried; the new one printed the FAILED line once, moved the override aside and had the database, the app
+  and the scheduled backup running on 17 again after a failed stop, dump, `pg_restore --list`, row count, start
+  of the new server, restore and final start, and said so when the recovery's own start failed; failures before
+  step 2 change nothing; the happy path 17 → 18 again.
+  Not checked: the real 10-minute and 24-hour waits (only the log lines and the shortened copy); that the
+  official image's tags are rebuilt as the guide says (not watched happening); a real `up --wait` timeout or
+  `pg_restore` error (simulated by the fake `docker`); Ctrl-C in the middle of the upgrade script (the trap
+  mechanism alone was run with INT and TERM under both bashes: the recovery runs); the upgrade script with
+  `docker-compose.yml`.
 
 - **Moving several wallets into a group (2026-12-01).** Checked: service tests (`tests/wallet-groups.test.ts`: several
   moved, only changed rows counted, all or nothing on a missing or foreign wallet, foreign and archived target group,

@@ -3,8 +3,10 @@
 # Set POSTGRES_PASSWORD in a `.env` file next to this one (URL-safe characters only); the default is `expenses`.
 services:
   db:
-    # Pinned to a major version: moving to another major is a dump and restore (docs/SELF-HOSTING.md).
-    image: postgres:17-alpine
+    # Follows major 17 by default; POSTGRES_VERSION pins an exact release instead (e.g. 17.12-alpine). Stay on the
+    # same major and on -alpine: another major is a dump and restore (docs/SELF-HOSTING.md), and the non-alpine
+    # images sort text differently.
+    image: postgres:${POSTGRES_VERSION:-17-alpine}
     restart: unless-stopped
     environment:
       POSTGRES_USER: expenses
@@ -45,56 +47,228 @@ services:
       # Port the server listens on inside the container (keep the right side of `ports:` in sync).
       PORT: 3000
 
-  # Profile `backup`, so a plain `up` never starts it. `docker compose run --rm backup` writes
-  # ./backups/expenses-<UTC date-time>.dump (pg_dump custom format; restore: docs/SELF-HOSTING.md#restore) and keeps
-  # the newest BACKUP_KEEP of those files (default 10, 0 keeps all). Run it before every upgrade.
-  # Scheduled: set BACKUP_INTERVAL_HOURS (e.g. 24) and run `docker compose --profile backup up -d backup`; it then
-  # dumps, prunes and sleeps in a loop until stopped. The dumps are on the same disk: copy ./backups elsewhere too.
-  backup:
+  # Backups: pg_dump custom-format files named expenses-<UTC date-time>.dump, written to ./backups next to this file
+  # (BACKUP_DIR puts them somewhere else, such as another disk; it must start with / or ./, as a bare name is read as
+  # a named volume and Compose refuses to start); the newest BACKUP_KEEP are kept (default 10, 0 keeps all). A
+  # database with no accounts yet is not dumped and nothing is pruned. Restore: docs/SELF-HOSTING.md#restore.
+  # In a clone, keep BACKUP_DIR at ./backups or outside it: other folders in the clone are not ignored by git or the
+  # Docker build, and the dumps hold every account.
+  #
+  # `backup` takes one dump and exits: `docker compose run --rm backup`. Run it before every upgrade. It has its own
+  # profile, so a plain `up` never starts it.
+  backup: &backup
     # Same image as `db`: pg_dump has to be at least the server's major version.
-    image: postgres:17-alpine
+    image: postgres:${POSTGRES_VERSION:-17-alpine}
     profiles: ["backup"]
     restart: "no"
     depends_on:
       db:
         condition: service_healthy
-    environment:
+    environment: &backup-environment
       PGHOST: db
       PGUSER: expenses
       PGDATABASE: expenses
       PGPASSWORD: ${POSTGRES_PASSWORD:-expenses}
       BACKUP_KEEP: ${BACKUP_KEEP:-10}
-      BACKUP_INTERVAL_HOURS: ${BACKUP_INTERVAL_HOURS:-}
     volumes:
-      - ./backups:/backups
+      - ${BACKUP_DIR:-./backups}:/backups
     entrypoint: ["/bin/sh", "-ec"]
     command:
       - |
-        case "$$BACKUP_KEEP" in ""|*[!0-9]*) echo "BACKUP_KEEP must be a whole number, got '$$BACKUP_KEEP'" >&2; exit 1;; esac
-        case "$$BACKUP_INTERVAL_HOURS" in ""|[1-9]|[1-9][0-9]|[1-9][0-9][0-9]) ;; *) echo "BACKUP_INTERVAL_HOURS must be a whole number of hours from 1 to 999 (or unset), got '$$BACKUP_INTERVAL_HOURS'" >&2; exit 1;; esac
+        # Without BACKUP_INTERVAL_HOURS (`backup`): one dump, then exit. With it (`backup-scheduled`): a loop.
+        hours=$$BACKUP_INTERVAL_HOURS
+        keep=$$BACKUP_KEEP
+        retry_seconds=600       # after a failed dump, try again in 10 minutes...
+        retry_limit=6           # ...up to 6 failures in a row, then wait the whole interval
+        recheck_seconds=3600    # no accounts yet: look again in an hour
+        stop_status=1           # a one-shot run that is stopped took no backup; the scheduled loop sets 0
+        dump_pid=
+        partial=
         umask 077
-        backup() {
-          name="expenses-$$(date -u +%Y%m%d-%H%M%S).dump"
-          pg_dump -Fc -f "/backups/$$name.partial" || { rm -f "/backups/$$name.partial"; return 1; }
-          mv "/backups/$$name.partial" "/backups/$$name" || return 1
-          echo "Backup written: backups/$$name ($$(du -h "/backups/$$name" | cut -f1))"
-          if [ "$$BACKUP_KEEP" -gt 0 ]; then
-            ls -1 /backups/expenses-*.dump | sort -r | tail -n +$$((BACKUP_KEEP + 1)) | while read -r old; do
-              rm -f -- "$$old" && echo "Removed old backup: backups/$${old#/backups/}"
-            done
-          fi
+
+        is_whole_number() { case "$$1" in ""|*[!0-9]*|0?*) return 1;; esac; }
+
+        # "2 h 30 min" for the log.
+        duration() {
+          h=$$(($$1 / 3600))
+          m=$$(($$1 % 3600 / 60))
+          if [ "$$h" -gt 0 ] && [ "$$m" -gt 0 ]; then echo "$$h h $$m min"
+          elif [ "$$h" -gt 0 ]; then echo "$$h h"
+          elif [ "$$m" -gt 0 ]; then echo "$$m min"
+          else echo "under a minute"; fi
         }
-        if [ -z "$$BACKUP_INTERVAL_HOURS" ]; then
-          backup
+
+        at_time() { date -u -d "@$$(($$(date +%s) + $$1))" '+%Y-%m-%d %H:%M UTC'; }
+
+        # Sleep in the background, so that a stop (`docker stop` sends TERM) ends the wait at once.
+        pause() {
+          sleep "$$1" &
+          wait $$! || true
+        }
+
+        # A stop during a dump ends pg_dump and removes its unfinished file.
+        on_stop() {
+          if [ -n "$$dump_pid" ]; then
+            kill "$$dump_pid" 2>/dev/null || true
+            wait "$$dump_pid" 2>/dev/null || true
+          fi
+          if [ -n "$$partial" ]; then
+            rm -f -- "$$partial"
+            echo "Stopped during a dump: the unfinished file was removed, no backup written." >&2
+          fi
+          exit "$$stop_status"
+        }
+        trap on_stop TERM INT
+
+        # Left by a dump that was killed outright (a crash, a power cut). Only files untouched for an hour, so a
+        # `backup` run never removes the file a running `backup-scheduled` is writing. Matches the older
+        # expenses-<time>.dump.partial name too.
+        remove_stale_partials() {
+          find /backups -maxdepth 1 -name 'expenses-*.partial' -mmin +60 | while read -r stale; do
+            rm -f -- "$$stale" && echo "Removed an unfinished dump: backups/$${stale#/backups/}"
+          done
+        }
+
+        # Accounts in the app's database: 0 when the `users` table is empty or does not exist yet (before the app's
+        # first start). Fails when the database cannot be reached: that is a failed backup, not an empty database.
+        account_count() {
+          table=$$(psql -XAtc "select to_regclass('public.users') is not null") || return 1
+          if [ "$$table" = t ]; then psql -XAtc 'select count(*) from public.users'; else echo 0; fi
+        }
+
+        # A file that cannot be removed (a folder that refuses deletes) is a warning, never a failed backup.
+        prune() {
+          [ "$$keep" -gt 0 ] || return 0
+          ls -1 /backups/expenses-*.dump | sort -r | tail -n +$$((keep + 1)) | while read -r old; do
+            if err=$$(rm -f -- "$$old" 2>&1); then
+              echo "Removed old backup: backups/$${old#/backups/}"
+            else
+              echo "Warning: could not remove old backup backups/$${old#/backups/}: $$err" >&2
+            fi
+          done
+        }
+
+        # Returns 0 when a dump was written, 2 when there are no accounts yet (nothing done), 1 when it failed.
+        # The unfinished file carries the container's hostname, so `backup` and `backup-scheduled` starting in the
+        # same second never write the same file.
+        backup_once() {
+          remove_stale_partials
+          count=$$(account_count) || return 1
+          if [ "$$count" = 0 ]; then
+            echo "No accounts in the database yet: no dump taken, nothing pruned."
+            return 2
+          fi
+          name="expenses-$$(date -u +%Y%m%d-%H%M%S).dump"
+          partial="/backups/$$name.$$(hostname).partial"
+          pg_dump -Fc -f "$$partial" &
+          dump_pid=$$!
+          if ! wait "$$dump_pid"; then
+            dump_pid=
+            rm -f -- "$$partial"
+            partial=
+            return 1
+          fi
+          dump_pid=
+          if ! mv "$$partial" "/backups/$$name"; then
+            rm -f -- "$$partial"
+            partial=
+            return 1
+          fi
+          partial=
+          echo "Backup written: backups/$$name ($$(du -h "/backups/$$name" | cut -f1))"
+          prune || true   # the dump is written: pruning never decides the result
+          return 0
+        }
+
+        # Seconds until the next scheduled dump is due: 0 when there is no dump yet, the newest is as old as the
+        # interval, or its time is in the future.
+        seconds_until_due() {
+          newest=$$(ls -1 /backups/expenses-*.dump 2>/dev/null | sort -r | head -n 1)
+          [ -n "$$newest" ] || { echo 0; return 0; }
+          mtime=$$(stat -c %Y "$$newest" 2>/dev/null) || { echo 0; return 0; }
+          age=$$(($$(date +%s) - mtime))
+          if [ "$$age" -ge 0 ] && [ "$$age" -lt "$$interval" ]; then echo $$((interval - age)); else echo 0; fi
+        }
+
+        # After a reboot Docker starts this container at the same time as the database: wait up to two minutes for it.
+        wait_for_db() {
+          tries=0
+          until pg_isready -q || [ "$$tries" -ge 60 ]; do
+            tries=$$((tries + 1))
+            pause 2
+          done
+        }
+
+        if [ -z "$$hours" ]; then
+          is_whole_number "$$keep" || { echo "BACKUP_KEEP must be a whole number, got '$$keep'" >&2; exit 1; }
+          status=0
+          backup_once || status=$$?
+          [ "$$status" -ne 1 ] || { echo "Backup failed." >&2; exit 1; }
           exit 0
         fi
-        trap 'exit 0' TERM INT
-        echo "Backing up every $$BACKUP_INTERVAL_HOURS h (BACKUP_INTERVAL_HOURS); stop with: docker compose --profile backup stop backup"
+
+        # Scheduled. Bad settings fall back to safe values instead of exiting: `restart: unless-stopped` would turn an
+        # exit into an endless restart.
+        stop_status=0
+        case "$$hours" in
+          [1-9]|[1-9][0-9]|[1-9][0-9][0-9]) ;;
+          *)
+            echo "Warning: BACKUP_INTERVAL_HOURS must be whole hours from 1 to 999, got '$$hours'; using 24." >&2
+            hours=24 ;;
+        esac
+        if ! is_whole_number "$$keep"; then
+          echo "Warning: BACKUP_KEEP must be a whole number, got '$$keep'; keeping every backup (nothing is pruned)." >&2
+          keep=0
+        fi
+        interval=$$((hours * 3600))
+        if [ "$$keep" -gt 0 ]; then
+          echo "Backing up every $$hours h (BACKUP_INTERVAL_HOURS), keeping the newest $$keep (BACKUP_KEEP)."
+        else
+          echo "Backing up every $$hours h (BACKUP_INTERVAL_HOURS), keeping every backup."
+        fi
+
+        # A restart (a reboot, an `up -d` that recreates the container) takes no extra dump.
+        next=$$(seconds_until_due)
+        if [ "$$next" -gt 0 ]; then
+          echo "The newest backup is younger than $$hours h: next in $$(duration "$$next"), at $$(at_time "$$next")."
+          pause "$$next"
+        fi
+        failures=0
         while true; do
-          backup || echo "Backup failed; trying again in $$BACKUP_INTERVAL_HOURS h." >&2
-          sleep $$((BACKUP_INTERVAL_HOURS * 3600)) &
-          wait $$!
+          wait_for_db
+          status=0
+          backup_once || status=$$?
+          case "$$status" in
+            0) failures=0; next=$$interval ;;
+            2) failures=0; next=$$recheck_seconds ;;
+            *)
+              failures=$$((failures + 1))
+              if [ "$$failures" -lt "$$retry_limit" ]; then
+                echo "Backup failed ($$failures in a row)." >&2
+                next=$$retry_seconds
+              else
+                echo "Backup failed ($$failures in a row): waiting the whole interval before trying again." >&2
+                failures=0
+                next=$$interval
+              fi ;;
+          esac
+          echo "Next backup in $$(duration "$$next"), at $$(at_time "$$next")."
+          pause "$$next"
         done
+
+  # `backup-scheduled` is the same service on a timer: a dump every BACKUP_INTERVAL_HOURS (default 24), the first one
+  # when it starts unless the newest dump is younger than that. A failed dump is tried again after 10 minutes (after 6
+  # failures in a row, after the interval). Bad settings only log a warning: an invalid interval means 24 h, an invalid
+  # BACKUP_KEEP prunes nothing. Turn it on with COMPOSE_PROFILES=backup-scheduled in `.env`: every
+  # `docker compose up -d` then starts it with the rest, and it comes back after a reboot. The dumps are only as safe
+  # as the disk they are on, so point BACKUP_DIR at another one or copy the folder elsewhere.
+  backup-scheduled:
+    <<: *backup
+    profiles: ["backup-scheduled"]
+    restart: unless-stopped
+    environment:
+      <<: *backup-environment
+      BACKUP_INTERVAL_HOURS: ${BACKUP_INTERVAL_HOURS:-24}
 
 volumes:
   pg-data:
