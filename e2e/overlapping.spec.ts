@@ -6,7 +6,7 @@ import { createRecurringEntry, materializeDueRecurring } from "@/server/recurrin
 import { listTags, renameTag } from "@/server/tags";
 import { createTransaction, deleteTransaction, listTransactions, updateTransaction } from "@/server/transactions";
 import { createTransfer, deleteTransfer, updateTransfer } from "@/server/transfers";
-import { createWalletGroup, deleteWalletGroup } from "@/server/wallet-groups";
+import { createWalletGroup, deleteWalletGroup, listWalletGroups } from "@/server/wallet-groups";
 import { createWallet, deleteWallet, listWallets } from "@/server/wallets";
 import { expect, test } from "./support/fixtures";
 import { categoryByName, seedEntry, seedUser, seedWallet } from "./support/seed";
@@ -91,6 +91,15 @@ test("RACE-2: an empty wallet is deleted while its repeating entries fall due: n
     if (deleted.status === "rejected") expect(String(deleted.reason)).toContain("This wallet has transactions");
     if (due.status === "rejected") expect(String(due.reason)).toContain("not found");
     expect(await listWallets(user.id)).toHaveLength(deleted.status === "rejected" ? 1 : 0);
+  }
+});
+
+test("RACE-5: a wallet group added twice at once is stored once", async () => {
+  for (let i = 0; i < TIMES; i++) {
+    const user = await seedUser();
+    const runs = await Promise.allSettled([createWalletGroup(user.id, { name: "Side" }), createWalletGroup(user.id, { name: "side" })]);
+    expectOnlyMessages(runs, /You already have a group called/);
+    expect((await listWalletGroups(user.id)).filter((g) => g.name.toLowerCase() === "side")).toHaveLength(1);
   }
 });
 

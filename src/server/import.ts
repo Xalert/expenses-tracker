@@ -10,7 +10,6 @@ import {
   transactions,
   transactionTags,
   transfers,
-  users,
   walletGroups,
   wallets,
   type CategoryKind,
@@ -30,6 +29,7 @@ import { looksLikeBackup } from "@/lib/backup-format";
 import { resolveTimeZone } from "@/lib/dates";
 import { parseRateInput } from "@/lib/fx";
 import { listTransferRows } from "./export";
+import { lockAccount } from "./_lock";
 import { assertId } from "./_validate";
 import { getUserTimeZone } from "./users";
 import { getDefaultGroupId, getOpenGroupRow, nextGroupPosition } from "./wallet-groups";
@@ -182,10 +182,9 @@ export async function runImport(userId: number, input: ImportInput, opts: Import
   if (parsed.file.problems.length) return { ...summarize(parsed, null), imported: false };
   const db = await getDb();
   return await db.transaction(async (tx) => {
-    // Without this lock two overlapping runs of a file (a second tab, or "try again" after a proxy gave up on the first)
-    // each find none of its entries in the account and both add them. NO KEY UPDATE, so that entries saved meanwhile
-    // are not held up (their foreign key to the user takes KEY SHARE).
-    await tx.select({ id: users.id }).from(users).where(eq(users.id, userId)).for("no key update");
+    // Or two overlapping runs of a file (a second tab, or "try again" after a proxy gave up on the first) would each find
+    // none of its entries in the account and both add them.
+    await lockAccount(tx, userId);
     const plan = await planImport(tx, userId, parsed.file, opts);
     const summary = summarize(parsed, plan);
     if (!summary.ok) return { ...summary, imported: false };

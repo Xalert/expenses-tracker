@@ -4,6 +4,7 @@ import { getDb, type DBOrTx } from "@/db";
 import { walletGroups, wallets, type WalletGroup } from "@/db/schema";
 import { ServiceError } from "@/lib/errors";
 import { isGroupColor, type GroupColor } from "@/lib/group-colors";
+import { lockAccount } from "./_lock";
 import { MAX_ID, assertId, isPgId, normalizeName } from "./_validate";
 
 export type WalletGroupView = {
@@ -127,10 +128,11 @@ export async function seedDefaultGroup(userId: number, tx?: DBOrTx): Promise<voi
 }
 
 /**
- * Internal: lock the user's group rows for the rest of the transaction (so two concurrent changes to the order or the
- * archive state cannot both pass their checks) and return them by position, then id.
+ * Internal: lock the account and the user's group rows for the rest of the transaction (so two concurrent changes to the
+ * names, the order or the archive state cannot both pass their checks) and return the groups by position, then id.
  */
 async function lockGroups(tx: DBOrTx, userId: number): Promise<WalletGroup[]> {
+  await lockAccount(tx, userId);
   return tx
     .select()
     .from(walletGroups)
