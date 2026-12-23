@@ -13,7 +13,7 @@ live. To just run the app, use the Compose quick start in the [README](../README
 
 ## Run it
 
-Requires Node 20.9+ (developed on Node 26) and Docker (for the development database). Install the dependencies and
+Requires Node 22.12+ (developed on Node 26) and Docker (for the development database). Install the dependencies and
 start PostgreSQL 17 in Docker (`compose.dev.yaml`, on `127.0.0.1:5433`, data in a named volume):
 
 ```bash
@@ -24,7 +24,7 @@ npm install
 npm run db:up
 ```
 
-Try it with demo data. This seeds the `expenses_demo` database with a demo user, five wallets and two months of
+Try it with demo data. This seeds the `expenses_demo` database with a demo user, six wallets and two months of
 sample data (only if it is not there yet) and starts the dev server on it at http://localhost:3000:
 
 ```bash

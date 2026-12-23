@@ -54,7 +54,7 @@ Both Compose files also read these (they configure Compose, not the app; the `EX
 | `EXPENSES_TRACKER_PORT` | `3000` | host port; `127.0.0.1:3000` publishes it to the machine itself only (a reverse proxy on the same host) |
 | `EXPENSES_TRACKER_IMAGE` | `ghcr.io/xalert/expenses-tracker` | image repository, for a fork or a mirror |
 | `POSTGRES_VERSION` | `17-alpine` | PostgreSQL image tag of `db` and the backup services; an exact release (`17.12-alpine`, or `17.12-alpine3.24` to fix the Alpine release too) [pins it](#pinning-every-version), a digest pins one image. Stay on major 17 and on `-alpine` |
-| `POSTGRES_PASSWORD` | `expenses` | password of the `db` service's `expenses` user, also put into `DATABASE_URL`; use URL-safe characters (or URL-encode). Set it in `.env` before the first start; the port is not published, which is why the default is tolerable |
+| `POSTGRES_PASSWORD` | `expenses` | password of the `db` service's `expenses` user, also put into `DATABASE_URL`; use URL-safe characters. Set it in `.env` before the first start; the port is not published, which is why the default is tolerable |
 | `BACKUP_KEEP` | `10` | how many `expenses-*.dump` files the [backup services](#backup) keep (the newest); `0` keeps all |
 | `BACKUP_DIR` | `./backups` | folder on the host that the backup services write to; start it with `/` or `./` (Compose reads a bare name such as `backups` as a volume); an absolute path puts the dumps on another disk |
 | `BACKUP_INTERVAL_HOURS` | `24` | hours (1–999) between the dumps of the [scheduled backup](#scheduled-backups) |
@@ -296,7 +296,8 @@ the volume; `docker compose down -v` **deletes it**, and with it every account.
 
 The database port is not published, so only the Compose network reaches it. The default password (`expenses`) is
 acceptable for that reason alone; put `POSTGRES_PASSWORD=<URL-safe password>` in `.env` before the first start
-(or URL-encode special characters, since the password is part of `DATABASE_URL`). Changing it afterwards does not
+(it is part of `DATABASE_URL`; URL-encoding other characters does not help, because the database gets the text as
+written and the app the decoded one). Changing it afterwards does not
 change the password stored in an existing database (`docker compose exec db psql -U expenses -c "ALTER USER expenses
 PASSWORD '…'"` does, then update `.env` and run `docker compose up -d`). To reach the database from the host (a GUI,
 `psql`), publish it on loopback only by adding `ports: ["127.0.0.1:5432:5432"]` to the `db` service.
@@ -521,8 +522,10 @@ From then on the override file sets the Postgres image and `POSTGRES_VERSION` no
 
 The old volume is never changed or removed. If any step after stopping the app fails, the script moves the
 override aside and starts the old database and the app again. Afterwards: to go back (losing what was written
-since), `docker compose down`, delete the override file, `docker compose up -d`; once you are satisfied, remove the
-old volume yourself with the `docker volume rm` line the script prints. Keep running `docker compose` from that
+since), run the "Back to …" line the script prints: `docker compose down`, delete the override file (after a second
+upgrade: put back the one of the first, which the script keeps next to it as `….before-postgres-<version>`),
+`docker compose up -d`; once you are satisfied, remove the old volume yourself with the `docker volume rm` line the
+script prints. Keep running `docker compose` from that
 folder without `-f`, or the override is not loaded and the old database comes back. It refuses to start when the
 database is on a bind mount, the Compose file has no `backup` service (a copy older than the backup services: download
 the current one first), or the override file already exists and was not written by it; then do it by hand: take
@@ -569,7 +572,7 @@ replace `xalert/expenses-tracker` in both commands.
 
 ## Running without Docker (standalone build)
 
-You need a PostgreSQL server (17 recommended) with an empty database and a user that owns it, and Node 20.9+.
+You need a PostgreSQL server (17 recommended) with an empty database and a user that owns it, and Node 22.12+.
 `next build` produces a self-contained server in `.next/standalone` (`output: "standalone"`; the `drizzle/`
 migrations are traced into it, and the app applies them on start):
 

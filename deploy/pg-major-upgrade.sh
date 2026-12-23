@@ -163,10 +163,18 @@ if [ -f "$override" ]; then
   previous_override="$override.before-postgres-$target"
   cp "$override" "$previous_override"
 fi
+# The way back to the version this run started from: without an override that is the Compose file's own database, with
+# one (an earlier upgrade) it is that override.
+back="rm $override"
+back_note="delete this file"
+if [ -n "${previous_override:-}" ]; then
+  back="mv $previous_override $override"
+  back_note="replace this file with $previous_override"
+fi
 cat > "$override" <<EOF
 $marker for PostgreSQL $target ($(date -u +%Y-%m-%d)).
 # Compose merges this file into $compose_file. To go back to PostgreSQL $current on the old volume
-# ($old_volume): docker compose down, delete this file${previous_override:+ (or restore $previous_override)}, docker compose up -d.
+# ($old_volume): docker compose down, $back_note, docker compose up -d.
 services:
   db:
     image: postgres:$target-alpine
@@ -202,7 +210,6 @@ say "Row counts match"
 say "Starting the app"
 up_all
 armed=0
-[ -n "${previous_override:-}" ] && rm -f "$previous_override"
 pin_note=""
 if [ -n "${POSTGRES_VERSION:-}" ] || grep -qsE '^[[:space:]]*POSTGRES_VERSION=' .env; then
   pin_note="POSTGRES_VERSION no longer applies: $override sets the image. To pin an exact $target.x release, edit its image lines."
@@ -212,7 +219,7 @@ cat <<EOF
 
 Done: PostgreSQL $target on volume $new_volume, the app is starting (docker compose ps shows it healthy).
 Kept: the dump $dump_name in the backup folder (BACKUP_DIR, default ./backups) and the old volume $old_volume.
-Back to $current (loses what was written since): docker compose down && rm $override && docker compose up -d
+Back to $current (loses what was written since): docker compose down && $back && docker compose up -d
 Once you are satisfied, free the space of the old volume:  docker volume rm $old_volume
 ${pin_note}
 EOF

@@ -6,7 +6,7 @@ this file in the same change and call the deviation out in your final report.
 
 ## Stack
 
-- Next.js 16.4 (App Router, `src/` dir, TypeScript strict, Turbopack), React 19.3, React Server Components.
+- Next.js 16 (App Router, `src/` dir, TypeScript strict, Turbopack), React 19, React Server Components.
   **`cacheComponents` is off** (classic dynamic rendering): every page reads the session cookie, so pages and
   layouts can `await requireUser()` at the top level without `<Suspense>` boundaries. Don't use `'use cache'`.
 - Tailwind CSS v4
@@ -3080,7 +3080,7 @@ Vercel or any hosted platform; remove any create-next-app Vercel boilerplate (RE
   ${POSTGRES_PASSWORD:-expenses}`; healthcheck `pg_isready -U expenses -d expenses`; **no host port published**,
   so the default password is reachable only from the Compose network). The app service has `depends_on: db:
   condition: service_healthy`, `DATABASE_URL: postgres://expenses:${POSTGRES_PASSWORD:-expenses}@db:5432/expenses`
-  (the password must be URL-safe or URL-encoded), the port mapping, the other env vars above with their defaults and
+  (the password must be URL-safe: `db` gets it as written, the app decodes it from the URL), the port mapping, the other env vars above with their defaults and
   `restart: unless-stopped`. There is no `expenses-data` volume any more. `docker compose up -d` must be all a user
   needs, with no `.env` (default password).
 - **Backup services** (identical in both Compose files; `tests/ops.test.ts` keeps them in step). Two services share

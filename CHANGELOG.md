@@ -11,6 +11,12 @@ the last tag are used instead) and starts a new one. See [`docs/DEVELOPMENT.md`]
   - Import: starting the same import twice (a second tab, or trying again while the server was still working on the
     first) no longer adds every entry twice; the second run skips what the first added.
   - Import: choosing other files while a preview is being prepared no longer shows the old preview for the new files.
+  - `deploy/pg-major-upgrade.sh`: after a second major upgrade, the printed way back returns to the version before it, not
+    to the database of before the first upgrade. If you have upgraded twice already: the line printed by the second run
+    is wrong; your data is on the volume it names as the old one, and in the `before-postgres-…` dump.
+  - Self-hosting guide: `POSTGRES_PASSWORD` takes URL-safe characters only; URL-encoding others, as the guide offered,
+    never worked. Building without Docker needs Node 22.12 or later.
+  - The log says "Could not connect to the database" when it cannot be reached, instead of "Database migration failed".
   - Two changes at the same moment (a category removed while a repeating entry falls due, two tags merged into each
     other, an entry saved while its wallet is deleted) no longer end in a server error for one of them.
 - Fixes from a review of the whole project ([report](docs/audits/2026-12-09-project-sweep.md)):

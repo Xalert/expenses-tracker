@@ -26,7 +26,7 @@ the move to PostgreSQL cannot be upgraded in place**; carry each account across 
 
 ## Development
 
-From a clone, with Node 20.9+ and Docker. `make` lists every shortcut; details in
+From a clone, with Node 22.12+ and Docker. `make` lists every shortcut; details in
 [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md).
 
 Run the app on demo data at http://localhost:3000 (sign in as `demo` / `demo-password`):

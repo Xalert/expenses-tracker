@@ -133,6 +133,12 @@ export async function createDatabase(url?: string): Promise<DB> {
   pool.on("error", (err) => console.error("[db] idle client error:", err.message));
   const db = drizzlePg({ client: pool, schema });
   try {
+    (await pool.connect()).release();
+  } catch (err) {
+    await pool.end().catch(() => {});
+    throw new Error(`Could not connect to the database: ${(err as Error).message}`, { cause: err });
+  }
+  try {
     const migrationsFolder = resolveMigrationsDir();
     const notice = migrationNotice(await migrationStatus(db, migrationsFolder));
     if (notice) (notice.warn ? console.warn : console.log)(notice.text);
