@@ -1,5 +1,5 @@
 import { expect, hydrated, test } from "./support/fixtures";
-import { seedEntry, seedWallet } from "./support/seed";
+import { seedEntry, seedWallet, todayISO } from "./support/seed";
 
 async function threeEntries(userId: number) {
   const bank = await seedWallet(userId, { name: "Bank", currency: "EUR", initialBalanceMinor: 100_000 });
@@ -124,8 +124,8 @@ test("the phone's Pick a day calendar lists one day @phone-only", async ({ signe
   const first = days.getByRole("link").first();
   const target = (await first.boundingBox())!;
   expect(target.height).toBeGreaterThanOrEqual(44);
-  const today = new Date();
-  const label = `${today.getDate()} ${today.toLocaleString("en-GB", { month: "long" })}`;
+  // The account's today, not this process's: the two differ around midnight.
+  const label = new Date(todayISO()).toLocaleString("en-GB", { day: "numeric", month: "long", timeZone: "UTC" });
   await days.getByRole("link", { name: new RegExp(`^${label}:`) }).click();
   await expect(page).toHaveURL(/from=\d{4}-\d{2}-\d{2}&to=\d{4}-\d{2}-\d{2}/);
   await expect(page.getByRole("button", row(/^Food/))).toHaveCount(3);
