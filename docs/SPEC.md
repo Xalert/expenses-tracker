@@ -443,7 +443,7 @@ both fit) and `type DBOrTx`. `DATABASE_URL` is a `postgres://` / `postgresql://`
 development default is `postgres://expenses:expenses@localhost:5433/expenses`). The runtime driver is `pg`'s `Pool`
 (max 10, `connectionTimeoutMillis` 10 000: a host that drops packets fails the connection, and so the first
 `getDb()`, after 10 s instead of the OS TCP timeout; a request waiting for a free client gives up after the same 10 s). `db.transaction` runs its callback again, at most
-three times in all, when it lost to an overlapping request with nothing written (`retryOverlaps`): Postgres cancelled it
+five times in all, when it lost to an overlapping request with nothing written (`retryOverlaps`): Postgres cancelled it
 to end a deadlock (40P01), or a foreign key's row was deleted or put to use after the service had checked it (23503).
 The second run sees what the other request did, so it works or the service's own check answers. A callback must
 therefore do database work only and start from nothing each time. Migrations folder: `MIGRATIONS_DIR` or `<cwd>/drizzle`; `next.config.ts` traces `drizzle/**` into

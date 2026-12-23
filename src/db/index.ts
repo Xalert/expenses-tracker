@@ -107,9 +107,10 @@ function lostToAnother(err: unknown): boolean {
  * its rule, then its category; removing that category locks the category, then its rules), or one can delete a row the
  * other has just checked. The second run sees what the other request did, so it either works or the service's own check
  * answers ("Wallet not found."); without it the request would end as a server error. The callbacks only touch the
- * database, so running one again has no other effect.
+ * database, so running one again has no other effect. Five attempts, because a removal can lose to several due entries
+ * one after the other; Postgres takes a second to notice each deadlock.
  */
-export function retryOverlaps<T extends Pick<DB, "transaction">>(db: T, attempts = 3): T {
+export function retryOverlaps<T extends Pick<DB, "transaction">>(db: T, attempts = 5): T {
   const transaction = db.transaction.bind(db);
   db.transaction = (async (run, config) => {
     for (let attempt = 1; ; attempt++) {

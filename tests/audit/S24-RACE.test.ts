@@ -29,10 +29,10 @@ describe("a transaction that lost to an overlapping one", () => {
     expect(calls()).toBe(2);
   });
 
-  it("RACE-2: it gives up after three attempts, and never repeats any other error", async () => {
-    const stuck = stub([1, 2, 3, 4].map(() => failure("40P01")));
+  it("RACE-2: it gives up after five attempts, and never repeats any other error", async () => {
+    const stuck = stub([1, 2, 3, 4, 5, 6].map(() => failure("40P01")));
     await expect(stuck.db.transaction(async () => "done")).rejects.toThrow("Failed query");
-    expect(stuck.calls()).toBe(3);
+    expect(stuck.calls()).toBe(5);
     const other = stub([failure("23505")]);
     await expect(other.db.transaction(async () => "done")).rejects.toThrow("Failed query");
     expect(other.calls()).toBe(1);
