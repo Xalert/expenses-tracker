@@ -133,6 +133,25 @@ describe("developing and releasing", () => {
     expect(hasCurrentAgentUpgrade(root), "upgrade block").toBe(false);
   });
 
+  it("HOST-10: only a push to main moves the image's `latest` tag", () => {
+    const workflow = read(".github/workflows/docker-image.yml");
+    expect(workflow).toContain("type=raw,value=latest,enable={{is_default_branch}}");
+    expect(workflow, "docker/metadata-action adds `latest` to a version tag by default").toMatch(/^ {10}flavor: latest=false$/m);
+  });
+
+  it("HOST-11: a changelog entry's headings survive in the release tag", () => {
+    const repo = path.join(dir, "tagged");
+    mkdirSync(repo);
+    const git = (...args: string[]) =>
+      execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "tag.gpgSign=false", "-c", "commit.gpgSign=false", ...args], { cwd: repo, encoding: "utf8" });
+    git("init", "-q");
+    git("commit", "-q", "--allow-empty", "-m", "x");
+    // The options release.mjs passes, with an entry that has a heading.
+    const options = /git\("tag", "-a", tag, (.*?)"-m",/.exec(read("scripts/release.mjs"))![1].match(/[^",\s]+/g) ?? [];
+    git("tag", "-a", "v1.0.0", ...options, "-m", "v1.0.0\n\n### Fixes\n- one");
+    expect(git("tag", "-l", "--format=%(contents)", "v1.0.0")).toContain("### Fixes");
+  });
+
   it("HOST-8: `make release` pushes only with PUSH=1", () => {
     // -n prints the commands instead of running them.
     const printed = (...args: string[]) =>

@@ -116,7 +116,8 @@ function main(argv) {
   run("npm", ["version", version, "--no-git-tag-version", "--allow-same-version"]);
   git("add", "CHANGELOG.md", "package.json", "package-lock.json");
   git("commit", "--quiet", "-m", `Release ${tag}`);
-  git("tag", "-a", tag, "-m", `${tag}\n\n${entry.split("\n").slice(2).join("\n")}`);
+  // Without --cleanup git drops every line that starts with "#", the headings of the entry included.
+  git("tag", "-a", tag, "--cleanup=whitespace", "-m", `${tag}\n\n${entry.split("\n").slice(2).join("\n")}`);
   console.log(`Committed "Release ${tag}" and tagged ${tag}.`);
 
   if (push) {
