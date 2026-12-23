@@ -754,6 +754,17 @@ the finding's ID. The rows below are the decisions the fixes needed.
 | **New wallet and Edit wallet are plain pages, not dialogs; only `/transactions/new` is intercepted**, and no route the Add dialog (N) can open over may be. A save redirects to the wallet's page; the forms' dialog variant and the actions' `mode=dialog` branch are gone | With the Add dialog opened over a directly loaded `/wallets/new` or `/wallets/<id>/edit`, the refresh behind it ("+ New category", a save) brought the wallet page back as its own dialog (Next.js intercepts for any request carrying `Next-URL`), the Add dialog became the full `/transactions/new` and both forms lost what was typed (LIVE2-1). Two rules in `src/proxy.ts` that dropped `Next-URL` made pages request themselves without end and were taken out. Of the two ways left, this one and making N a full navigation on those pages, the owner chose this one. What it costs: creating or editing a wallet leaves the page it was started from, and a save lands on the wallet instead of back on that page | owner |
 | **Left as they are, and recorded under Known gaps:** a lone comma in a three-decimal currency (CORE-5) and a CSV transfer between two wallets with one name (IMPEXP-2) | Both follow a rule SPEC states; changing either would refuse input that is correct today | planner |
 
+### Bug sweep (2026-12-24)
+
+The report is `docs/audits/2026-12-24-bug-sweep.md`; its proofs are the `S24-*` tests in `tests/audit/` and, for what needs
+a real Postgres or a browser, tests in `e2e/`. The rows below are the decisions the fixes needed.
+
+| Decision | Why | Decided by |
+|---|---|---|
+| **One import at a time per account**: `runImport` locks the account's `users` row before it plans | Two overlapping runs of one file (a second tab, or "try again" after a proxy gave up on an upload the server was still writing) each found none of the other's entries and doubled every row (RACE-1). `FOR NO KEY UPDATE` lets ordinary entries be saved meanwhile | planner |
+| **`db.transaction` retries a deadlock (40P01) and a foreign-key failure (23503), three attempts in all**, in one place (`retryOverlaps` in `src/db/index.ts`), instead of one lock order across the services | A due repeating entry and the removal of its category, two tag merges, or a save and a delete of the same row ended in a server error for one of the two (RACE-2, RACE-3). A common lock order would have to hold for every pair of services, cascades included; the retry covers new ones too. Nothing was written by the attempt that lost, and the callbacks only touch the database | planner |
+| **An import preview that answers after the selection or an option changed is dropped**; the inputs stay usable while a preview is prepared and are disabled while an import is written | The late preview was shown for the new files, so "Import" wrote files nobody had previewed (RACE-4). Blocking the inputs during a preview would make a wrong choice of a large file wait for its answer | planner |
+
 ### Process
 
 | Decision | Why | Decided by |
@@ -956,9 +967,6 @@ for now, so none of this is queued)
     range before the provider's first day, 1999-01-04, is no longer asked for).
     `getDailyRates` also takes "today" from the server's clock while the stored days are judged in UTC (at most one
     day's request at the edge).
-  - *An entry racing a wallet delete.* `deleteWallet` and `deleteCategory` now lock their row, so an entry being added
-    commits first and is counted; an entry that arrives after the delete took the lock still ends in a foreign-key
-    error (a 500), because `createTransaction` does not read the wallet `FOR SHARE`. Not reproducible on PGlite.
   - *Without JavaScript, the Categories filter still drops an id it cannot name* when another filter is applied; the
     Tags and Wallet selects keep one as "Unknown …".
   - *Without JavaScript, "+ New category" in the entry form is shown and does nothing*; a category is created on

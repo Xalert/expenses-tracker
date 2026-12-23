@@ -47,7 +47,8 @@ function browserTimeZone(): string {
 /**
  * Two-step import: the chosen Files stay in state, and each step uploads them again with a fresh FormData (the
  * server re-validates on confirm; a preview is never trusted). Changing the files or an option discards the
- * preview, so what is confirmed is always what was previewed. Several files are one import. Files come from the
+ * preview, also one still being prepared, and nothing can be changed while an import is being written, so what is
+ * confirmed is always what was previewed. Several files are one import. Files come from the
  * (visually hidden, label-wrapped) file input or are dropped on the drop area; both just replace the selection.
  */
 export function ImportPanel({
@@ -68,6 +69,9 @@ export function ImportPanel({
   const [step, setStep] = useState<"preview" | "import" | null>(null);
   const [dragging, setDragging] = useState(false);
   const [pending, startTransition] = useTransition();
+  const importing = pending && step === "import";
+  /** Counts the selections and requests: an answer that is no longer about the current one is dropped. */
+  const current = useRef(0);
   const inputRef = useRef<HTMLInputElement>(null);
   const resultRef = useRef<HTMLDivElement>(null);
 
@@ -83,6 +87,7 @@ export function ImportPanel({
   const tooMany = files.length > IMPORT_MAX_FILES;
 
   function reset(next: { files?: File[]; skip?: boolean }) {
+    current.current++;
     if (next.files !== undefined) {
       setFiles(next.files);
       setUnpairedAsEntries(false);
@@ -113,11 +118,13 @@ export function ImportPanel({
     fd.set("skipDuplicates", skipDuplicates ? "on" : "off");
     fd.set("unpairedTransfers", unpaired ? "on" : "off");
     fd.set("timeZone", browserTimeZone());
+    const request = ++current.current;
     setStep(kind);
     setPreviewed(kind === "import" ? (state?.preview ?? null) : null);
     startTransition(async () => {
       try {
         const next = await (kind === "preview" ? previewImportAction(fd) : runImportAction(fd));
+        if (request !== current.current) return;
         setState(next);
         if (next.result?.imported) {
           setFiles([]);
@@ -125,6 +132,7 @@ export function ImportPanel({
           if (inputRef.current) inputRef.current.value = "";
         }
       } catch (err) {
+        if (request !== current.current) return;
         // src/proxy.ts refuses an oversized upload with this exact message (a text/plain 413 the client turns into
         // an Error); anything else is a connection or proxy problem.
         setState({
@@ -155,6 +163,7 @@ export function ImportPanel({
   function onDrop(e: DragEvent<HTMLLabelElement>) {
     e.preventDefault();
     setDragging(false);
+    if (importing) return;
     const dropped = Array.from(e.dataTransfer.files);
     if (dropped.length === 0) return;
     // The input keeps no stale selection: the dropped files in state are what is uploaded.
@@ -209,6 +218,7 @@ export function ImportPanel({
             aria-labelledby="import-file-label"
             aria-describedby="import-file-hint"
             aria-invalid={tooBig || tooMany || undefined}
+            disabled={importing}
             onChange={(e) => reset({ files: Array.from(e.currentTarget.files ?? []) })}
             className="sr-only"
           />
@@ -287,6 +297,7 @@ export function ImportPanel({
             id="skip-duplicates"
             type="checkbox"
             checked={skipDuplicates}
+            disabled={importing}
             onChange={(e) => reset({ skip: e.currentTarget.checked })}
             aria-describedby="skip-duplicates-hint"
             className="mt-0.5 size-4 shrink-0 accent-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
@@ -344,9 +355,9 @@ export function ImportPanel({
                         <Button
                           onClick={() => submit("import")}
                           disabled={pending}
-                          pending={pending && step === "import"}
+                          pending={importing}
                         >
-                          {pending && step === "import" ? "Importing…" : importLabel(preview)}
+                          {importing ? "Importing…" : importLabel(preview)}
                         </Button>
                       )}
                     </>

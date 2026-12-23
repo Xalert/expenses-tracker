@@ -83,6 +83,37 @@ test("a Spendee .zip of per-wallet CSVs imports as one", async ({ signedIn: page
   await expect(page.getByRole("button", { name: /^Travel train · Card/ })).toBeVisible();
 });
 
+test("RACE-4: a selection or option changed while its preview is being prepared discards that preview", async ({ user, signedIn: page }) => {
+  await seedWallet(user.id, { name: "Cash", currency: "EUR" });
+  const csv = (...notes: string[]) =>
+    Buffer.from(["date,type,wallet,currency,amount,category,note", ...notes.map((n) => `2026-02-03,expense,Cash,EUR,1.00,Food,${n}`)].join("\n"));
+  // Hold the first preview's answer until the selection has changed.
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  let first = true;
+  await page.route("**/data", async (route) => {
+    if (route.request().method() !== "POST" || !first) return route.fallback();
+    first = false;
+    await held;
+    await route.fallback();
+  });
+  await page.goto("/data");
+  await hydrated(page);
+  await fileInput(page).setInputFiles({ name: "one.csv", mimeType: "text/csv", buffer: csv("one") });
+  await page.getByRole("button", { name: "Preview import" }).click();
+  await expect(page.getByRole("button", { name: "Checking file…" })).toBeVisible();
+  await fileInput(page).setInputFiles({ name: "three.csv", mimeType: "text/csv", buffer: csv("a", "b", "c") });
+  const answered = page.waitForResponse((r) => r.request().method() === "POST" && r.url().endsWith("/data"));
+  release();
+  await answered;
+  await expect(page.getByRole("button", { name: "Preview import" })).toBeEnabled();
+  // The late answer is about one.csv; three.csv is what "Import" would send.
+  await expect(page.getByRole("heading", { name: /^Ready to import/ })).toHaveCount(0);
+  await page.getByRole("button", { name: "Preview import" }).click();
+  await page.getByRole("button", { name: "Import 3 entries" }).click();
+  await expect(page.getByRole("heading", { name: "Import complete" })).toBeVisible();
+});
+
 test.describe("oversized uploads", () => {
   test("a file over 5 MB is refused before it is sent", async ({ signedIn: page }) => {
     await page.goto("/data");

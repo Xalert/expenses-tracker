@@ -30,7 +30,7 @@ test.beforeEach(async ({ browserName }) => {
   await Promise.all([1, 2, 3, 4].map(() => db.execute(sql`select pg_sleep(0.05)`)));
 });
 
-test("two overlapping runs of one import add its entries once", async () => {
+test("RACE-1: two overlapping runs of one import add its entries once", async () => {
   // The second run is a second tab, or "try again" after a proxy gave up on an upload the server was still writing.
   const rows = Array.from({ length: 300 }, (_, i) => `2026-03-${String((i % 28) + 1).padStart(2, "0")},expense,Cash,EUR,1.00,Food,row ${i}`);
   const csv = ["date,type,wallet,currency,amount,category,note", ...rows].join("\n");
@@ -43,7 +43,7 @@ test("two overlapping runs of one import add its entries once", async () => {
   }
 });
 
-test("a category is removed while its repeating entries fall due: both finish", async () => {
+test("RACE-2: a category is removed while its repeating entries fall due: both finish", async () => {
   for (let i = 0; i < TIMES; i++) {
     const user = await seedUser();
     const cash = await seedWallet(user.id, { name: "Cash", currency: "EUR" });
@@ -61,7 +61,7 @@ test("a category is removed while its repeating entries fall due: both finish", 
   }
 });
 
-test("two tags are merged into each other at once: one is left, on every entry", async () => {
+test("RACE-2: two tags are merged into each other at once: one is left, on every entry", async () => {
   for (let i = 0; i < TIMES; i++) {
     const user = await seedUser();
     const cash = await seedWallet(user.id, { name: "Cash", currency: "EUR" });
@@ -76,7 +76,7 @@ test("two tags are merged into each other at once: one is left, on every entry",
   }
 });
 
-test("an empty wallet is deleted while its repeating entries fall due: no database error", async () => {
+test("RACE-2: an empty wallet is deleted while its repeating entries fall due: no database error", async () => {
   for (let i = 0; i < TIMES; i++) {
     const user = await seedUser();
     const cash = await seedWallet(user.id, { name: "Cash", currency: "EUR" });
@@ -94,7 +94,7 @@ test("an empty wallet is deleted while its repeating entries fall due: no databa
   }
 });
 
-test("something is saved while its wallet, its group or itself is deleted: the loser gets a message", async () => {
+test("RACE-3: something is saved while its wallet, its group or itself is deleted: the loser gets a message", async () => {
   for (let i = 0; i < TIMES * 2; i++) {
     const user = await seedUser();
     const cash = await seedWallet(user.id, { name: "Cash", currency: "EUR" });

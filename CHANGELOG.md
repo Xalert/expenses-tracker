@@ -7,6 +7,12 @@ the last tag are used instead) and starts a new one. See [`docs/DEVELOPMENT.md`]
 ## Unreleased
 
 - The Docker image runs on Node 26 (the current LTS) instead of Node 24, and on Next.js 16.5.
+- Fixes from a second review ([report](docs/audits/2026-12-24-bug-sweep.md)):
+  - Import: starting the same import twice (a second tab, or trying again while the server was still working on the
+    first) no longer adds every entry twice; the second run skips what the first added.
+  - Import: choosing other files while a preview is being prepared no longer shows the old preview for the new files.
+  - Two changes at the same moment (a category removed while a repeating entry falls due, two tags merged into each
+    other, an entry saved while its wallet is deleted) no longer end in a server error for one of them.
 - Fixes from a review of the whole project ([report](docs/audits/2026-12-09-project-sweep.md)):
   - Import: a full backup (JSON) can be imported up to 64 MB, plain or zipped, so the backup of a large account (over
     about 25,000 entries) can be read back; other imports keep the 5 MB limit. Upgrade note: behind a reverse proxy,

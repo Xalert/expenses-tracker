@@ -442,7 +442,11 @@ retries), `createDatabase(url)` (async, for scripts), `setDb(db | undefined)` (t
 both fit) and `type DBOrTx`. `DATABASE_URL` is a `postgres://` / `postgresql://` URL (required in production; the
 development default is `postgres://expenses:expenses@localhost:5433/expenses`). The runtime driver is `pg`'s `Pool`
 (max 10, `connectionTimeoutMillis` 10 000: a host that drops packets fails the connection, and so the first
-`getDb()`, after 10 s instead of the OS TCP timeout; a request waiting for a free client gives up after the same 10 s). Migrations folder: `MIGRATIONS_DIR` or `<cwd>/drizzle`; `next.config.ts` traces `drizzle/**` into
+`getDb()`, after 10 s instead of the OS TCP timeout; a request waiting for a free client gives up after the same 10 s). `db.transaction` runs its callback again, at most
+three times in all, when it lost to an overlapping request with nothing written (`retryOverlaps`): Postgres cancelled it
+to end a deadlock (40P01), or a foreign key's row was deleted or put to use after the service had checked it (23503).
+The second run sees what the other request did, so it works or the service's own check answers. A callback must
+therefore do database work only and start from nothing each time. Migrations folder: `MIGRATIONS_DIR` or `<cwd>/drizzle`; `next.config.ts` traces `drizzle/**` into
 `.next/standalone`, so `node server.js` run from `.next/standalone` auto-migrates without extra copying. `src/db/test.ts` (not
 imported by the app) holds `createTestDatabase()` (async; in-memory PGlite plus its migrator, for tests).
 
@@ -2255,7 +2259,10 @@ type BrokenTransferRow = { direction; walletKey | null; currency | null; amountM
   file parses it, with zod + the `_validate` helpers the services use) → `planImport`
   (one query each for the user's wallets, categories, grouped non-transfer entries and transfers-with-legs; the
   multiset is a `Map<key, count>` consumed per file entry) → `writePlan`. `runImport` re-parses and re-plans inside
-  the same DB transaction it writes in; with any problem it writes nothing and returns `imported: false`.
+  the same DB transaction it writes in; with any problem it writes nothing and returns `imported: false`. It first locks
+  the account's `users` row (`FOR NO KEY UPDATE`, which does not hold up entries being saved), so overlapping imports of
+  one account run one after the other and the second skips the entries of the first. `previewImport` plans in a
+  repeatable-read, read-only transaction.
   Inserts are chunked multi-row `INSERT`s (≤ 1000 rows); transfer ids come back from `RETURNING`, sorted (assigned
   in VALUES order). Measured on SQLite before the move to Postgres: 50 000 CSV rows (45 000 entries + 5 000 transfers, 2.5 MB) into a
   file-backed DB in ≈ 1 s; preview ≈ 0.1 s; re-import of the same file (all duplicates) ≈ 0.25 s. On PGlite (the
@@ -2270,7 +2277,9 @@ type BrokenTransferRow = { direction; walletKey | null; currency | null; amountM
   the preview). The preview lists the files with their detected format and row count (several files), shows
   `notices` under "Good to know" (also next to problems) and after a successful import, prefixes problems with their
   file, and shows the "Import unpaired transfers as income / expense" checkbox whenever `unpairedTransfers > 0` or
-  it is on; toggling it re-runs the preview, choosing other files turns it off.
+  it is on; toggling it re-runs the preview, choosing other files turns it off. Choosing other files or changing an
+  option discards the preview, also one still being prepared (its late answer is dropped); while an import is being
+  written the file input, the drop area and the duplicates option are disabled.
   `experimental.serverActions.bodySizeLimit = "65mb"` (one 64 MB backup + multipart overhead; this limit applies to
   all actions), and `experimental.proxyClientMaxBodySize = "65mb"` (with a proxy, Next.js buffers request bodies and
   silently truncates them past this size, 10 MB by default). The 5 MB / 50-file caps are checked in the browser

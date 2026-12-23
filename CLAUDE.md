@@ -114,7 +114,8 @@ amounts. A check constraint ties `kind`, `categoryId` and `transferId` together.
 development it defaults to `DEFAULT_DEV_DATABASE_URL`, `postgres://expenses:expenses@localhost:5433/expenses`),
 applies the migrations in `drizzle/` once (logging a warning that lists pending ones on an existing database), then resolves; a failed attempt clears it so the next call retries. DDL is
 transactional and foreign keys are always on; there is no pre-migration copy. Timestamps are `timestamptz`, calendar
-dates stay `text`. Inside `await db.transaction(async (tx) => …)` await every statement and use only `tx`.
+dates stay `text`. Inside `await db.transaction(async (tx) => …)` await every statement and use only `tx`; the callback may run again when it
+lost to an overlapping request (`retryOverlaps`), so it does database work only and keeps no state outside itself.
 `createDatabase(url)` is for scripts, `createTestDatabase()` (PGlite) for tests. Migrations must ship with the build
 (`outputFileTracingIncludes` in `next.config.ts`, and an explicit copy in the Dockerfile). Never edit an existing
 migration that has shipped; generate a new one and read it by hand if it rewrites data. `drizzle-kit generate`
