@@ -387,10 +387,13 @@ export async function updateTransaction(userId: number, id: number, input: Trans
     const existing = await getEditableRow(userId, id, tx);
     const v = await validateTransactionInput(userId, input, tx, existing);
     const tagNames = input.tags === undefined ? undefined : normalizeTagList(input.tags);
-    await tx
+    const updated = await tx
       .update(transactions)
       .set(v)
-      .where(and(eq(transactions.id, id), eq(transactions.userId, userId)));
+      .where(and(eq(transactions.id, id), eq(transactions.userId, userId)))
+      .returning({ id: transactions.id });
+    // Deleted by another request since `getEditableRow` read it.
+    if (updated.length === 0) throw new ServiceError("NOT_FOUND", "Transaction not found.");
     if (tagNames !== undefined) await setEntryTags(userId, id, tagNames, tx);
   });
   return (await getTransaction(userId, id))!;

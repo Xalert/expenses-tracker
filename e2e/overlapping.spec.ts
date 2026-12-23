@@ -1,0 +1,129 @@
+import { sql } from "drizzle-orm";
+import { getDb } from "@/db";
+import { deleteCategory, listCategories } from "@/server/categories";
+import { runImport } from "@/server/import";
+import { createRecurringEntry, materializeDueRecurring } from "@/server/recurring";
+import { listTags, renameTag } from "@/server/tags";
+import { createTransaction, deleteTransaction, listTransactions, updateTransaction } from "@/server/transactions";
+import { createTransfer, deleteTransfer, updateTransfer } from "@/server/transfers";
+import { createWalletGroup, deleteWalletGroup } from "@/server/wallet-groups";
+import { createWallet, deleteWallet, listWallets } from "@/server/wallets";
+import { expect, test } from "./support/fixtures";
+import { categoryByName, seedEntry, seedUser, seedWallet } from "./support/seed";
+
+/**
+ * Two requests of one account at the same moment (two tabs, or a phone and a computer), through the services: they need
+ * a real Postgres (the unit tests' PGlite has one connection, so two transactions never overlap there) and no browser.
+ * Each pair runs a few times: without its fix, every one of them fails within the first two or three.
+ */
+const TIMES = 3;
+
+/** What the losing side of a pair may answer: a message for the user (ServiceError), never a database error. */
+function expectOnlyMessages(runs: PromiseSettledResult<unknown>[], messages: RegExp) {
+  for (const r of runs) if (r.status === "rejected") expect(String(r.reason)).toMatch(messages);
+}
+
+test.beforeEach(async ({ browserName }) => {
+  test.skip(browserName !== "chromium", "no browser involved: once is enough");
+  // Connections opened beforehand, or the second transaction starts only after the first is done.
+  const db = await getDb();
+  await Promise.all([1, 2, 3, 4].map(() => db.execute(sql`select pg_sleep(0.05)`)));
+});
+
+test("two overlapping runs of one import add its entries once", async () => {
+  // The second run is a second tab, or "try again" after a proxy gave up on an upload the server was still writing.
+  const rows = Array.from({ length: 300 }, (_, i) => `2026-03-${String((i % 28) + 1).padStart(2, "0")},expense,Cash,EUR,1.00,Food,row ${i}`);
+  const csv = ["date,type,wallet,currency,amount,category,note", ...rows].join("\n");
+  for (let i = 0; i < TIMES; i++) {
+    const user = await seedUser();
+    await seedWallet(user.id, { name: "Cash", currency: "EUR" });
+    const runs = await Promise.all([runImport(user.id, csv), runImport(user.id, csv)]);
+    expect((await listTransactions(user.id)).total).toBe(300);
+    expect(runs.map((r) => [r.transactionsToAdd, r.duplicateTransactions]).sort((a, b) => a[0] - b[0])).toEqual([[0, 300], [300, 0]]);
+  }
+});
+
+test("a category is removed while its repeating entries fall due: both finish", async () => {
+  for (let i = 0; i < TIMES; i++) {
+    const user = await seedUser();
+    const cash = await seedWallet(user.id, { name: "Cash", currency: "EUR" });
+    const food = await categoryByName(user.id, "Food");
+    const bills = await categoryByName(user.id, "Bills");
+    const input = { walletId: cash.id, kind: "expense" as const, categoryId: food.id, amountMinor: 100, date: "2026-01-01" };
+    for (let n = 0; n < 4; n++) await createRecurringEntry(user.id, input, { frequency: "daily" }, "2026-01-01");
+    const [due] = await Promise.all([
+      materializeDueRecurring(user.id, "2026-02-20"),
+      deleteCategory(user.id, food.id, { moveToCategoryId: bills.id }),
+    ]);
+    expect(due).toEqual({ created: 200, paused: 0 });
+    expect((await listTransactions(user.id, { categoryId: bills.id })).total).toBe(204);
+    expect((await listCategories(user.id)).some((c) => c.id === food.id)).toBe(false);
+  }
+});
+
+test("two tags are merged into each other at once: one is left, on every entry", async () => {
+  for (let i = 0; i < TIMES; i++) {
+    const user = await seedUser();
+    const cash = await seedWallet(user.id, { name: "Cash", currency: "EUR" });
+    for (const tags of [["trip"], ["travel"], ["trip", "travel"]]) {
+      await seedEntry(user.id, { walletId: cash.id, kind: "expense", category: "Food", amountMinor: 100, date: "2026-01-01", tags });
+    }
+    const [a, b] = await listTags(user.id);
+    const runs = await Promise.allSettled([renameTag(user.id, a.id, { name: b.name }), renameTag(user.id, b.id, { name: a.name })]);
+    // The one that comes second finds its tag gone; never a database error.
+    for (const r of runs) if (r.status === "rejected") expect(String(r.reason)).toContain("Tag not found.");
+    expect((await listTags(user.id)).map((t) => t.transactionCount)).toEqual([3]);
+  }
+});
+
+test("an empty wallet is deleted while its repeating entries fall due: no database error", async () => {
+  for (let i = 0; i < TIMES; i++) {
+    const user = await seedUser();
+    const cash = await seedWallet(user.id, { name: "Cash", currency: "EUR" });
+    const food = await categoryByName(user.id, "Food");
+    const input = { walletId: cash.id, kind: "expense" as const, categoryId: food.id, amountMinor: 100, date: "2026-01-01" };
+    for (let n = 0; n < 3; n++) {
+      const { transaction } = await createRecurringEntry(user.id, input, { frequency: "daily" }, "2026-01-01");
+      await deleteTransaction(user.id, transaction.id);
+    }
+    const [due, deleted] = await Promise.allSettled([materializeDueRecurring(user.id, "2026-02-20"), deleteWallet(user.id, cash.id)]);
+    // Either the entries come first and the wallet stays, or the wallet goes and its rules with it.
+    if (deleted.status === "rejected") expect(String(deleted.reason)).toContain("This wallet has transactions");
+    if (due.status === "rejected") expect(String(due.reason)).toContain("not found");
+    expect(await listWallets(user.id)).toHaveLength(deleted.status === "rejected" ? 1 : 0);
+  }
+});
+
+test("something is saved while its wallet, its group or itself is deleted: the loser gets a message", async () => {
+  for (let i = 0; i < TIMES * 2; i++) {
+    const user = await seedUser();
+    const cash = await seedWallet(user.id, { name: "Cash", currency: "EUR" });
+    const bank = await seedWallet(user.id, { name: "Bank", currency: "EUR" });
+    const spare = await seedWallet(user.id, { name: "Spare", currency: "EUR" });
+    const side = await createWalletGroup(user.id, { name: "Side" });
+    const food = (await categoryByName(user.id, "Food")).id;
+    const entry = { walletId: cash.id, kind: "expense" as const, categoryId: food, amountMinor: 100, date: "2026-01-01" };
+    const saved = await createTransaction(user.id, entry);
+    const move = { fromWalletId: cash.id, toWalletId: bank.id, amountMinor: 100, date: "2026-01-01" };
+    const transfer = await createTransfer(user.id, move);
+
+    // Sometimes the delete starts first, sometimes the save.
+    const pair = (save: () => Promise<unknown>, remove: () => Promise<unknown>) =>
+      Promise.allSettled(i % 2 ? [remove(), save()] : [save(), remove()]);
+    expectOnlyMessages(
+      await pair(() => createTransaction(user.id, { ...entry, walletId: spare.id }), () => deleteWallet(user.id, spare.id)),
+      /Wallet not found|This wallet has transactions/,
+    );
+    expectOnlyMessages(
+      await pair(() => createWallet(user.id, { name: "New", currency: "EUR", initialBalanceMinor: 0, groupId: side.id }), () => deleteWalletGroup(user.id, side.id)),
+      /Group not found|still has wallets/,
+    );
+    expectOnlyMessages(
+      await pair(() => updateTransaction(user.id, saved.id, { ...entry, tags: ["trip"] }), () => deleteTransaction(user.id, saved.id)),
+      /Transaction not found/,
+    );
+    const edits = await pair(() => updateTransfer(user.id, transfer.id, { ...move, amountMinor: 200 }), () => deleteTransfer(user.id, transfer.id));
+    expectOnlyMessages(edits, /Transfer not found/);
+    expect((await listTransactions(user.id, { kind: "transfer" })).total).toBe(0);
+  }
+});

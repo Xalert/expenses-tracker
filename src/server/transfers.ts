@@ -160,10 +160,13 @@ export async function updateTransfer(
       fromWalletId: existing.from.walletId,
       toWalletId: existing.to.walletId,
     });
-    await tx
+    const updated = await tx
       .update(transfers)
       .set({ date: v.date, note: v.note })
-      .where(and(eq(transfers.id, transferId), eq(transfers.userId, userId)));
+      .where(and(eq(transfers.id, transferId), eq(transfers.userId, userId)))
+      .returning({ id: transfers.id });
+    // Deleted by another request since it was read above.
+    if (updated.length === 0) throw new ServiceError("NOT_FOUND", "Transfer not found.");
     const legWhere = (kind: "transfer_out" | "transfer_in") =>
       and(
         eq(transactions.transferId, transferId),
@@ -191,7 +194,8 @@ export async function deleteTransfer(userId: number, transferId: number): Promis
       : await tx
           .select({ id: transfers.id })
           .from(transfers)
-          .where(and(eq(transfers.id, transferId), eq(transfers.userId, userId)));
+          .where(and(eq(transfers.id, transferId), eq(transfers.userId, userId)))
+          .for("update"); // the transfer before its legs, the order `updateTransfer` locks them in
     if (!t) throw new ServiceError("NOT_FOUND", "Transfer not found.");
     await tx.delete(transactions).where(eq(transactions.transferId, transferId));
     await tx.delete(transfers).where(eq(transfers.id, transferId));

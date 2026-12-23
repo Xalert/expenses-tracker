@@ -10,6 +10,7 @@ import {
   transactions,
   transactionTags,
   transfers,
+  users,
   walletGroups,
   wallets,
   type CategoryKind,
@@ -165,18 +166,26 @@ export async function previewImport(userId: number, input: ImportInput, opts: Im
   if (parsed.file.problems.length) return summarize(parsed, null);
   const db = await getDb();
   // A transaction only so the read-only plan sees one consistent snapshot of the account.
-  return await db.transaction(async (tx) => summarize(parsed, await planImport(tx, userId, parsed.file, opts)));
+  return await db.transaction(async (tx) => summarize(parsed, await planImport(tx, userId, parsed.file, opts)), {
+    isolationLevel: "repeatable read",
+    accessMode: "read only",
+  });
 }
 
 /**
  * Re-run the whole validation and planning (nothing from a previous preview is trusted) and, when there are no
  * problems, write everything in one DB transaction. With problems nothing is written and `imported` is false.
+ * One import at a time per account: an overlapping one waits, then plans with this one's entries in view.
  */
 export async function runImport(userId: number, input: ImportInput, opts: ImportOptions = {}): Promise<ImportResult> {
   const parsed = parseImportFiles(input, opts, await getUserTimeZone(userId));
   if (parsed.file.problems.length) return { ...summarize(parsed, null), imported: false };
   const db = await getDb();
   return await db.transaction(async (tx) => {
+    // Without this lock two overlapping runs of a file (a second tab, or "try again" after a proxy gave up on the first)
+    // each find none of its entries in the account and both add them. NO KEY UPDATE, so that entries saved meanwhile
+    // are not held up (their foreign key to the user takes KEY SHARE).
+    await tx.select({ id: users.id }).from(users).where(eq(users.id, userId)).for("no key update");
     const plan = await planImport(tx, userId, parsed.file, opts);
     const summary = summarize(parsed, plan);
     if (!summary.ok) return { ...summary, imported: false };

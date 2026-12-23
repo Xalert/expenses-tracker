@@ -86,6 +86,43 @@ export function migrationNotice(status: MigrationStatus): { warn: boolean; text:
   return { warn: true, text };
 }
 
+/**
+ * SQLSTATEs of a transaction that lost to an overlapping one, with nothing written: a deadlock Postgres ended by
+ * cancelling it, and a foreign key whose row changed after the service had checked it (its wallet was deleted, or the
+ * row being deleted has just been used).
+ */
+const LOST_TO_ANOTHER = ["40P01", "23503"];
+
+/** True when `err`, raw or wrapped by Drizzle (`cause`), has one of `LOST_TO_ANOTHER`. */
+function lostToAnother(err: unknown): boolean {
+  for (let e = err, depth = 0; e && depth < 3; e = (e as { cause?: unknown }).cause, depth++) {
+    if (LOST_TO_ANOTHER.includes(String((e as { code?: unknown }).code))) return true;
+  }
+  return false;
+}
+
+/**
+ * Make `db.transaction` run its callback again when it lost to an overlapping request (`LOST_TO_ANOTHER`). Two requests
+ * of one account at the same moment can lock the same rows in opposite orders (a repeating entry that falls due locks
+ * its rule, then its category; removing that category locks the category, then its rules), or one can delete a row the
+ * other has just checked. The second run sees what the other request did, so it either works or the service's own check
+ * answers ("Wallet not found."); without it the request would end as a server error. The callbacks only touch the
+ * database, so running one again has no other effect.
+ */
+export function retryOverlaps<T extends Pick<DB, "transaction">>(db: T, attempts = 3): T {
+  const transaction = db.transaction.bind(db);
+  db.transaction = (async (run, config) => {
+    for (let attempt = 1; ; attempt++) {
+      try {
+        return await transaction(run, config);
+      } catch (err) {
+        if (attempt >= attempts || !lostToAnother(err)) throw err;
+      }
+    }
+  }) as DB["transaction"];
+  return db;
+}
+
 /** Open a pooled connection and apply pending migrations (one transaction; rolled back as a whole on error). */
 export async function createDatabase(url?: string): Promise<DB> {
   // A database host that drops packets fails a connection after 10 s instead of the OS TCP timeout (minutes); the
@@ -105,7 +142,7 @@ export async function createDatabase(url?: string): Promise<DB> {
     const cause = e.cause instanceof Error ? ` (${e.cause.message})` : "";
     throw new Error(`Database migration failed: ${e.message.replace(/\s+/g, " ").trim()}${cause}`, { cause: err });
   }
-  return db;
+  return retryOverlaps(db);
 }
 
 // Survives Next.js dev hot reloads, so we keep a single pool per process.
