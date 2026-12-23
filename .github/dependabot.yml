@@ -29,7 +29,7 @@ updates:
           - "minor"
           - "patch"
     ignore:
-      # @types/node follows the Node major the app runs on (node:24 in the Dockerfile and the workflows); it moves
+      # @types/node follows the Node major the app runs on (node:26 in the Dockerfile and the workflows); it moves
       # with that, by hand.
       - dependency-name: "@types/node"
         update-types: ["version-update:semver-major"]
@@ -44,7 +44,7 @@ updates:
         patterns:
           - "*"
 
-  # The Dockerfile's base stage (node:24-bookworm-slim). The floating tag already picks up Node and Debian patches on
+  # The Dockerfile's base stage (node:26-bookworm-slim). The floating tag already picks up Node and Debian patches on
   # every rebuild, so this only proposes a new Node major; take an LTS one, close a PR for an odd (non-LTS) major.
   - package-ecosystem: "docker"
     directory: "/"

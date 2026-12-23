@@ -375,8 +375,9 @@ Decided 2026-11-09.
 | iOS standalone: `apple-mobile-web-app-status-bar-style` is `default`, and the viewport has no `viewport-fit=cover`; the top bar was left as it is | With `default` the page starts below the status bar, and without `viewport-fit=cover` the safe-area insets are zero (iOS letterboxes landscape), so nothing sits under the notch or the home indicator; the Add button and the bottom sheet already use `max(…, env(safe-area-inset-bottom))`. `black-translucent` / `cover` would need `env(safe-area-inset-top)` padding on the sticky top bar; not worth it for a few pixels of colour | built |
 | The manifest's `theme_color` is Sand's `--surface` (`#FFFCF7`, the top bar) and `background_color` Sand's `--background` (`#F4EFE7`, the launch screen) | A manifest has one colour each; the per-scheme `<meta name="theme-color">` tags (Sand / Graphite surface) take over once a page loads. A dark-mode phone sees a light launch screen for a moment | built |
 | **Dependency updates: Dependabot (`.github/dependabot.yml`, 2026-11-25), monthly and grouped**: npm in two groups (`next-react`: `next`, `eslint-config-next`, `react`, `react-dom` and their types, majors included; `minor-and-patch`: everything else), other majors one PR each, a 7-day cooldown on npm; GitHub Actions in one group; the Dockerfile's base image | Quiet enough for a one-person project; `next` and `eslint-config-next` are pinned to the same exact version and must move in one PR. Each PR runs the Docker image and E2E workflows | planner |
-| `@types/node` majors are ignored by Dependabot | The types follow the Node major the app runs on (`node:24` in the Dockerfile and both workflows), which is changed by hand together | built |
-| The Dockerfile's `ARG NODE_IMAGE` + `FROM ${NODE_IMAGE}` became a literal `FROM node:24-bookworm-slim AS base` stage the other stages start from | Dependabot's Docker parser does not resolve build arguments, so it would never have seen the image. Nothing used the argument (no workflow or doc passed `--build-arg NODE_IMAGE`). The floating `24-bookworm-slim` tag stays: rebuilds pick up Node 24 and Debian patches, so Dependabot only proposes a new Node major; an odd (non-LTS) one is closed, which makes Dependabot skip that version. The workflows' `node-version: 24` is not bumped by Dependabot and moves with it by hand | built |
+| `@types/node` majors are ignored by Dependabot | The types follow the Node major the app runs on (`node:26` in the Dockerfile and both workflows), which is changed by hand together | built |
+| **Node 26 (2026-12-24)**: the Dockerfile, both workflows' `node-version` and `@types/node` moved from 24 together, on Dependabot's Docker PR | Node 26 has been the active LTS since 2026-10-28; Node 24 is in maintenance. `engines` stays `>=20.9` (Next's own minimum) for the standalone build without Docker | built |
+| The Dockerfile's `ARG NODE_IMAGE` + `FROM ${NODE_IMAGE}` became a literal `FROM node:<major>-bookworm-slim AS base` stage the other stages start from | Dependabot's Docker parser does not resolve build arguments, so it would never have seen the image. Nothing used the argument (no workflow or doc passed `--build-arg NODE_IMAGE`). The floating major tag stays: rebuilds pick up Node and Debian patches, so Dependabot only proposes a new Node major; an odd (non-LTS) one is closed, which makes Dependabot skip that version. The workflows' `node-version` is not bumped by Dependabot and moves with it by hand | built |
 
 ### Development tools and documentation
 
@@ -1414,9 +1415,9 @@ for now, so none of this is queued)
   installing on a real iPhone (Safari "Add to Home Screen": icon, title, status bar, the top bar and Add button in
   standalone mode, sign-in surviving a relaunch) or a real Android phone (Chrome's install prompt, the maskable icon
   under the launcher's mask), and the icons by eye on a dark home screen.
-- **Dependabot (2026-11-25) has not run.** `.github/dependabot.yml` was checked only against the documented options
-  (and parsed as YAML): not whether the groups come out as intended (`next` and `eslint-config-next` in one PR), the
-  cooldown, or the Docker entry finding `FROM node:24-bookworm-slim` and which tag it proposes.
+- **Dependabot (2026-11-25) has run**: the groups come out as intended (`next` and `eslint-config-next` in one PR) and
+  the Docker entry finds the Dockerfile's `FROM` and proposes the next major. Not checked: that the 7-day npm cooldown
+  is applied.
 - **Repeating entries (2026-11-25).** Covered: the date maths (`tests/recurrence.test.ts`), the services on PGlite
   (`tests/recurring.test.ts`: catch-up, the per-run bound, pause / resume, archive pausing, editing, deletion,
   categories, another user's rule), the hook through `getCurrentUser` (`tests/current-user.test.ts`), the actions,

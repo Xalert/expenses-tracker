@@ -10,7 +10,7 @@
 
 # ---- base: the one Node image every stage starts from ------------------------------------------------------
 # A literal FROM (not a build argument) so Dependabot (.github/dependabot.yml) can read and bump it; it cannot
-# resolve `FROM ${ARG}`. The floating major tag picks up Node 24 and Debian patches on every rebuild.
+# resolve `FROM ${ARG}`. The floating major tag picks up Node 26 and Debian patches on every rebuild.
 FROM node:26-bookworm-slim AS base
 
 # ---- deps: install node_modules from the lockfile only (cached until package*.json change) ----------------
