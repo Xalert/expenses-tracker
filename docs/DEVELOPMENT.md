@@ -13,7 +13,7 @@ live. To just run the app, use the Compose quick start in the [README](../README
 
 ## Run it
 
-Requires Node 20.9+ (developed on Node 24) and Docker (for the development database). Install the dependencies and
+Requires Node 20.9+ (developed on Node 26) and Docker (for the development database). Install the dependencies and
 start PostgreSQL 17 in Docker (`compose.dev.yaml`, on `127.0.0.1:5433`, data in a named volume):
 
 ```bash

@@ -3057,7 +3057,7 @@ Vercel or any hosted platform; remove any create-next-app Vercel boilerplate (RE
   (`retry()`) for any other error.
 - **Password reset script.** The image also holds `/app/scripts/reset-password.mjs` (see Auth → "Forgotten
   password"); the Dockerfile copies it and fails the build if `node_modules/pg` is missing from the standalone output.
-- `Dockerfile`: multi-stage on `node:24-bookworm-slim` (a literal `FROM node:24-bookworm-slim AS base` that the
+- `Dockerfile`: multi-stage on `node:26-bookworm-slim` (a literal `FROM node:26-bookworm-slim AS base` that the
   `deps`, `build` and `runner` stages start from, so Dependabot can read it), final stage runs the standalone server as a non-root user,
   `EXPOSE 3000`, `HEALTHCHECK` on `/api/health`. The image is pure JavaScript (`pg` has no native module), so it
   builds for `linux/amd64` and `linux/arm64` without per-platform steps. No `/data` volume and no `DATABASE_URL`
@@ -3154,7 +3154,7 @@ Vercel or any hosted platform; remove any create-next-app Vercel boilerplate (RE
   majors are one PR each); `@types/node` majors are ignored. `github-actions` in one group (`actions`). `docker` for
   the Dockerfile's base stage.
 - `.dockerignore` keeps `node_modules`, `.next`, `data`, `backups`, `.env*`, `.git`, `.github`, `deploy` out of the build context.
-- **Prebuilt image.** `.github/workflows/docker-image.yml`: job `test` (Node 24: `npm ci`, typecheck, lint,
+- **Prebuilt image.** `.github/workflows/docker-image.yml`: job `test` (Node 26: `npm ci`, typecheck, lint,
   `npm test`), then job `image` builds `linux/amd64,linux/arm64` with Buildx (QEMU for arm64, GHA layer cache) and
   pushes `ghcr.io/<owner>/<repo>` with `GITHUB_TOKEN`. Tags: `latest` + `main` + `sha-<short>` on pushes to `main`;
   `X.Y.Z`, `X.Y`, `X` on a `vX.Y.Z` tag; pull requests build without pushing. Pushed images carry BuildKit

@@ -476,7 +476,7 @@ Built from source:
 ```bash
 docker compose run --rm backup  # first: a dump in backups/
 git pull
-docker compose build --pull     # rebuild on the latest node:24-bookworm-slim
+docker compose build --pull     # rebuild on the latest node:26-bookworm-slim
 docker compose up -d            # recreates the container; the database volume is kept
 ```
 
