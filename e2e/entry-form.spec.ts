@@ -28,6 +28,17 @@ const amount = (form: Locator) => form.locator('input[name="amount"]');
 /** A pill or a segment by its text. */
 const pick = (form: Locator, text: string) => form.locator("label").filter({ hasText: new RegExp(`^${text}$`) }).click();
 
+/** Holds every form post back until the returned function is called. */
+async function holdPosts(page: Page): Promise<() => void> {
+  let release = () => {};
+  const gate = new Promise<void>((resolve) => (release = resolve));
+  await page.route("**/*", async (route) => {
+    if (route.request().method() === "POST") await gate;
+    await route.continue();
+  });
+  return () => release();
+}
+
 /** Counts the calls of `history.back()`: one too many also leaves the page behind the dialog. */
 async function countBacks(page: Page): Promise<() => Promise<number>> {
   await page.addInitScript(() => {
@@ -40,6 +51,26 @@ async function countBacks(page: Page): Promise<() => Promise<number>> {
   });
   return () => page.evaluate(() => (window as unknown as { backs: number }).backs);
 }
+
+test.describe("Manage categories and drafts", () => {
+  test("FORM-16: a category that is added after Escape does not take over the choice", async ({ signedIn: page, user }) => {
+    await wallets(user.id);
+    await page.goto("/transactions");
+    const dialog = await openAddDialog(page);
+    await pick(dialog, "Food");
+    const release = await holdPosts(page);
+    await dialog.getByRole("button", { name: "+ New category" }).click();
+    const name = dialog.getByLabel("New expense category name");
+    await name.fill("Tpyo");
+    await name.press("Enter");
+    await expect(dialog.getByRole("button", { name: "Adding…" })).toBeVisible();
+    await name.press("Escape");
+    release();
+    await expect(dialog.getByRole("radio", { name: "Tpyo" })).not.toBeChecked();
+    await expect(dialog.getByRole("radio", { name: "Food" })).toBeChecked();
+    await expect(dialog.getByRole("button", { name: "+ New category" })).toBeFocused();
+  });
+});
 
 test("FORM-8: the full Add page has no Add button, and N does not empty its form @phone", async ({ signedIn: page, user }) => {
   await wallets(user.id);

@@ -1683,7 +1683,8 @@ at a time it has a currency switch (`?currency=XXX`, see `pickDefaultCurrency`).
     category: { id, name, kind } }`) inside a transition (Add shows "Adding…"). An error shows under the field
     (`FieldError`, `aria-invalid`) and focus returns to it. On success the field closes, the new category is added
     to the form's list (kept in state, deduped by id against the refreshed props), selected (the picker remounts
-    with it checked) and focused. The action is an `EntryForm` prop (`categoryAction`, default the real action).
+    with it checked) and focused. Cancelled, or with the kind switched, while it is being added, it only joins the list.
+    The action is an `EntryForm` prop (`categoryAction`, default the real action).
     **Manage categories keeps a draft:** before the link navigates, `saveEntryDraft(draftKey, kind, form)`
     (`components/transactions/entry-draft.ts`) writes `{ kind, values, savedAt }` to sessionStorage under
     `entry-draft:<draftKey>` — `values` are the non-empty posted `amount`, `receivedAmount`, `walletId`,

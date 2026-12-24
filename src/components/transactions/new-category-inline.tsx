@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState, useTransition } from "react";
+import { useEffect, useRef, useState, useTransition } from "react";
 import type { NewCategoryState } from "@/app/(app)/transactions/actions";
 import { Button, FieldError, Input } from "@/components/ui";
 
@@ -13,7 +13,7 @@ type Action = (prev: NewCategoryState, formData: FormData) => Promise<NewCategor
  * Cancel, creating a category of `kind` through `action` without leaving the form (it sits inside the entry
  * <form>, so it has no <form> of its own and its field has no `name`: nothing extra is posted). Enter adds, Escape
  * cancels (and does not close the dialog around it). On success `onCreated` gets the new category, which the form
- * selects.
+ * selects, unless the person has cancelled or switched the kind meanwhile: the category then only joins the others.
  */
 export function NewCategoryInline({
   kind,
@@ -37,13 +37,23 @@ export function NewCategoryInline({
   const toggleRef = useRef<HTMLButtonElement>(null);
   const inputId = `${idPrefix}newCategoryName`;
   const noun = kind === "expense" ? "expense" : "income";
+  // Counts the requests and the cancels: an answer that is not to the latest request has nothing to do here any more.
+  const request = useRef(0);
+  useEffect(
+    () => () => {
+      request.current++;
+    },
+    [],
+  );
 
   function submit() {
     const data = new FormData();
     data.set("kind", kind);
     data.set("name", name);
+    const current = ++request.current;
     startTransition(async () => {
       const result = await action({}, data);
+      if (current !== request.current) return;
       if (result.ok && result.category) {
         setOpen(false);
         setName("");
@@ -57,6 +67,7 @@ export function NewCategoryInline({
   }
 
   function cancel() {
+    request.current++;
     setOpen(false);
     setName("");
     setError(undefined);
