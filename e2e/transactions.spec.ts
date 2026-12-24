@@ -1,5 +1,6 @@
+import { shiftMonth } from "@/lib/dates";
 import { expect, hydrated, test } from "./support/fixtures";
-import { seedEntry, seedWallet, todayISO } from "./support/seed";
+import { currentMonth, seedEntry, seedWallet, todayISO } from "./support/seed";
 
 async function threeEntries(userId: number) {
   const bank = await seedWallet(userId, { name: "Bank", currency: "EUR", initialBalanceMinor: 100_000 });
@@ -65,6 +66,52 @@ test.describe("/transactions rows", () => {
     await page.getByRole("button", { name: "Save", exact: true }).click();
     await expect(page.getByRole("button", row(/^Food second/))).toHaveCount(0);
     await expect(page.getByRole("button", row(/^Food first/))).toBeFocused();
+  });
+
+  test("PAGE-18: a save that moves the entry to another day or month closes its row and says so", async ({ signedIn: page, user }) => {
+    await threeEntries(user.id);
+    await page.goto("/transactions");
+    await hydrated(page);
+    const move = async (name: RegExp, day: string, monthBefore: boolean) => {
+      await page.getByRole("button", { name }).click();
+      await page.getByRole("combobox", { name: "Choose another date" }).click();
+      const picker = page.getByRole("dialog", { name: "Choose a date" });
+      if (monthBefore) await picker.getByRole("button", { name: /^Previous month, / }).click();
+      await picker.getByRole("gridcell").filter({ hasText: new RegExp(`^${day}$`) }).first().click();
+      await page.getByRole("button", { name: "Save", exact: true }).click();
+    };
+    await move(/^Food second/, todayISO().endsWith("-10") ? "11" : "10", false);
+    await expect(page.getByRole("status").filter({ hasText: /^Saved/ })).toHaveText("Saved €2.00 · Food");
+    await expect(page.getByRole("textbox", { name: "Amount" })).toHaveCount(0);
+    await move(/^Food third/, "10", true);
+    await expect(page.locator("#expandable-row-announcer")).toHaveText(
+      "Saved €3.00 · Food. It is no longer in this list. Focus is on the next entry.",
+    );
+  });
+
+  test("PAGE-16: going to another month with the focus on a row does not say that the row's entry is gone", async ({ signedIn: page, user }) => {
+    const bank = await threeEntries(user.id);
+    const before = `${shiftMonth(currentMonth(), -1)}-15`;
+    await seedEntry(user.id, { walletId: bank.id, kind: "expense", category: "Bills", amountMinor: 400, date: before });
+    // Everything the line for entries that left the list gets to say.
+    await page.addInitScript(() => {
+      const said: string[] = [];
+      Object.assign(window, { said });
+      new MutationObserver(() => {
+        const text = document.getElementById("expandable-row-announcer")?.textContent;
+        if (text && text !== said.at(-1)) said.push(text);
+      }).observe(document, { childList: true, subtree: true });
+    });
+    await page.goto("/transactions");
+    await hydrated(page);
+    await page.getByRole("button", row(/^Food second/)).focus();
+    await page.keyboard.press("[");
+    page.on("dialog", (d) => d.accept());
+    await page.getByRole("button", row(/^Bills/)).click();
+    await page.getByRole("button", { name: "Delete" }).click();
+    await expect
+      .poll(() => page.evaluate(() => (window as unknown as { said: string[] }).said))
+      .toEqual(["Expense deleted. The list is empty."]);
   });
 
   test("an empty search keeps the URL clean; a search adds q", async ({ signedIn: page, user }) => {

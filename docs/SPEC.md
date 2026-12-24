@@ -1384,18 +1384,21 @@ at a time it has a currency switch (`?currency=XXX`, see `pickDefaultCurrency`).
       page" (the edit page with `returnTo`) and **"Duplicate"** (`/transactions/new?from=<the row's id>` with `returnTo`;
       a transfer row passes its own leg) on the left, Cancel and Save (`form=`) on the right. Wallets, categories,
       today and the list URL reach every panel once through `InlineEditProvider`. On `ok` the row closes, focus
-      returns to its button, the message is announced and `router.refresh()` runs; errors show inline and focus the
-      first invalid control.
+      returns to its button, the message is announced and `router.refresh()` runs, also when the save moves the entry to
+      another day or out of the list (the form hears of it through `useActionDone`, before the refreshed list takes the
+      row away); errors show inline and focus the first invalid control.
       **Focus** (`ExpandableRow`): opening a row by its button moves focus to the panel's first control (a radio
       group's checked option: the Expense / Income switch; a transfer's From). Each row button carries
       `data-expandable-row=<id>`. When a row that is open or holds the focus leaves the DOM (Delete; a Save that
-      moves the entry to another page or month) and focus has fallen to `<body>` on the same pathname, focus goes to
-      `pickFocusTarget(focusCandidates(order, id))`: the same row if it came back (moved to another day), else the
+      moves the entry to another page or month) and focus has fallen to `<body>` on the same pathname (and the same
+      query, unless a Delete or a Save took the row away: another month or filter is another list, and nothing is said
+      or focused then), focus goes to `pickFocusTarget(focusCandidates(order, id))`: the same row if it came back
+      (moved to another day), else the
       next row, else the previous one, else the list heading (`[data-list-heading]` — the wallet page's "Entries in
       …" — else the page's `<h1>`, given `tabindex=-1`). A polite live region outside React then says
       "<notice> Focus is on the next entry." / "… The list is empty." — the notice is "Expense deleted." /
-      "Income deleted." / "Transfer deleted." (set by `ConfirmDeleteForm`'s `onConfirmed`) or "<save message>. It is
-      no longer in this list.".
+      "Income deleted." / "Transfer deleted." (set by `ConfirmDeleteForm`'s `onConfirmed`), "<save message>. It is no
+      longer in this list." or, for an entry that went for another reason, "That entry is no longer in this list.".
     - **Selection mode** (`?select=1`; `components/transactions/bulk-edit.tsx`, `transactions/bulk-actions.ts`,
       `src/server/bulk.ts`, `src/lib/bulk-result.ts`): the day list's rows become `<label>`s around a checkbox
       (`name="ids"`, value the row's id, `form="bulk-edit"`: the bar's form, since forms cannot nest and the rows are

@@ -100,11 +100,19 @@ function announcePolitely(message: string) {
 /**
  * After a row that held the focus left the DOM: once the update has landed, focus the row `pickFocusTarget` gives
  * (its button), else the list heading (`[data-list-heading]`, else the page's `<h1>`). Only when the focus was
- * actually lost (it is on `<body>`) and the page is still the one the row was on.
+ * actually lost (it is on `<body>`) and the page is still the one the row was on. With no Delete or save behind it
+ * (`notice` null), another query is another page too: the user went to another month or filter, and nothing left the
+ * list. A Delete's redirect may change the query itself (the last page is gone).
  */
-function restoreFocusAfterRemoval(order: string[], id: string, pathname: string, notice: string | null) {
+function restoreFocusAfterRemoval(
+  order: string[],
+  id: string,
+  from: { pathname: string; search: string },
+  notice: string | null,
+) {
   window.setTimeout(() => {
-    if (window.location.pathname !== pathname) return;
+    if (window.location.pathname !== from.pathname) return;
+    if (notice === null && window.location.search !== from.search) return;
     const active = document.activeElement;
     if (active && active !== document.body && active.isConnected) return;
     const button = (rowId: string) => document.querySelector<HTMLElement>(`[${ROW_ATTR}="${CSS.escape(rowId)}"]`);
@@ -186,12 +194,12 @@ export function ExpandableRow({
   const focusOnOpen = useRef(false);
   // Read by the unmount cleanup below (it has no fresh props then).
   const openRef = useRef(open);
-  const pathnameRef = useRef("");
+  const pageRef = useRef({ pathname: "", search: "" });
   const noticeRef = useRef<string | null>(null);
 
   useLayoutEffect(() => {
     openRef.current = open;
-    pathnameRef.current = window.location.pathname;
+    pageRef.current = { pathname: window.location.pathname, search: window.location.search };
   });
 
   useEffect(() => {
@@ -200,6 +208,11 @@ export function ExpandableRow({
     const panel = panelRef.current;
     if (panel) firstField(panel)?.focus();
   }, [open]);
+
+  // The list has been rendered again and still has the row: what a save noted in case it left is out of date.
+  useEffect(() => {
+    noticeRef.current = null;
+  }, [summary]);
 
   // Leaving the DOM (a Delete, or a save that moved the entry off this page or month) while the row held the focus
   // or was open: hand the focus to a neighbour instead of letting it fall back to <body>. A layout-effect cleanup
@@ -211,7 +224,7 @@ export function ExpandableRow({
       const active = document.activeElement;
       if (!openRef.current && !(active && row.contains(active))) return;
       const order = [...document.querySelectorAll<HTMLElement>(`[${ROW_ATTR}]`)].map((el) => el.getAttribute(ROW_ATTR)!);
-      restoreFocusAfterRemoval(order, id, pathnameRef.current, noticeRef.current);
+      restoreFocusAfterRemoval(order, id, pageRef.current, noticeRef.current);
     };
   }, [id]);
 

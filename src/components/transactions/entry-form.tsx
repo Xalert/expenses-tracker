@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useActionState, useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { createCategoryFromEntryAction, type NewCategoryState } from "@/app/(app)/transactions/actions";
 import {
   Button,
@@ -21,6 +21,7 @@ import {
 } from "@/components/ui";
 import { BigAmount } from "@/components/ui/big-amount";
 import { CalendarIcon } from "@/components/ui/picker-icons";
+import { useActionDone } from "@/components/ui/use-action-done";
 import { GroupDot } from "@/components/wallets/group-dot";
 import { cn } from "@/lib/cn";
 import { addDays, formatDate } from "@/lib/dates";
@@ -213,8 +214,11 @@ export function EntryForm({
     ...(transferAction ? (["transfer"] as const) : []),
   ];
 
-  const [txState, txFormAction, txPending] = useActionState(transactionAction ?? noop, initialFormState);
-  const [trState, trFormAction, trPending] = useActionState(transferAction ?? noop, initialFormState);
+  // Called with the result, not from the effect below: the refreshed list comes with it, and a row that the save moved
+  // to another day or month is gone from its place by then.
+  const inlineSaved = isInline ? ({ message }: FormState) => onSaved?.(message) : undefined;
+  const [txState, txFormAction, txPending] = useActionDone(transactionAction ?? noop, inlineSaved);
+  const [trState, trFormAction, trPending] = useActionDone(transferAction ?? noop, inlineSaved);
 
   const activeWallets = wallets.filter((w) => !w.archived);
   const firstWallet = (activeWallets[0] ?? wallets[0])?.id;
@@ -335,9 +339,8 @@ export function EntryForm({
     handled.current.add(state);
     const form = formRef.current;
     if (state.ok) {
-      if (isInline) {
-        onSaved?.(state.message);
-      } else if (keepOpen) {
+      if (isInline) return;
+      if (keepOpen) {
         // The next entry starts without Repeat, so a second save cannot make a second rule by accident.
         // eslint-disable-next-line react-hooks/set-state-in-effect -- reacting to the action's result, once
         setFrequency("never");
@@ -364,7 +367,7 @@ export function EntryForm({
         ? (invalid.querySelector<HTMLElement>("input:checked") ?? invalid.querySelector<HTMLElement>("input"))
         : invalid;
     target?.focus();
-  }, [state, keepOpen, router, isInline, onSaved, remount, txState, trState]);
+  }, [state, keepOpen, router, isInline, remount, txState, trState]);
 
   const byId = (id: string) => wallets.find((w) => String(w.id) === id);
   const wallet = byId(walletId);
