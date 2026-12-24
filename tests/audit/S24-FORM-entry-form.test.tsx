@@ -1,7 +1,8 @@
-// Sweep of 2026-12-24, area FORM: the entry form's defaults (Duplicate) and the reconcile form. What only a browser
-// shows is in e2e/entry-form.spec.ts and e2e/wallets.spec.ts, under the same finding IDs.
+// Sweep of 2026-12-24, area FORM: the entry form's defaults (Duplicate, Repeat), its draft, and the reconcile form.
+// `renderToStaticMarkup` with `useActionState` mocked to hand out a given result is the page after a save refused
+// without JavaScript. What only a browser shows is in e2e/entry-form.spec.ts, under the same finding IDs.
 import { renderToStaticMarkup } from "react-dom/server";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { DB } from "@/db";
 import type { FormState } from "@/lib/form";
 import { archiveWallet, createWallet } from "@/server/wallets";
@@ -9,9 +10,18 @@ import { createTransaction, listTransactions } from "@/server/transactions";
 import { createTransfer } from "@/server/transfers";
 import { makeUser, useFreshDb } from "../helpers";
 
+const results = vi.hoisted(() => new Map<unknown, unknown>());
+vi.mock("react", async (importOriginal) => {
+  const react = await importOriginal<typeof import("react")>();
+  return {
+    ...react,
+    useActionState: <S,>(action: unknown, initial: S) => [(results.get(action) as S | undefined) ?? initial, () => {}, false],
+  };
+});
 vi.mock("next/navigation", () => ({ useRouter: () => ({ back() {}, refresh() {}, push() {}, replace() {} }) }));
 
 import { duplicateInitial } from "@/app/(app)/transactions/form-options";
+import { sanitizeDraft, saveEntryDraft, takeEntryDraft } from "@/components/transactions/entry-draft";
 import { EntryForm, type CategoryOption, type WalletOption } from "@/components/transactions/entry-form";
 import { ReconcileForm } from "@/components/wallets/reconcile-form";
 
@@ -25,6 +35,7 @@ const categories: CategoryOption[] = [
   { id: 21, name: "Salary", kind: "income" },
 ];
 
+/** A distinct action per render, so the mocked `useActionState` can hand it a result. */
 const action = () => async (state: FormState) => state;
 const selected = (html: string, name: string) => {
   const select = html.match(new RegExp(`<select[^>]*name="${name}"[^>]*>(.*?)</select>`))?.[1] ?? "";
@@ -34,15 +45,19 @@ const selected = (html: string, name: string) => {
     ?.match(/ value="([^"]*)"/)?.[1];
 };
 type Props = Parameters<typeof EntryForm>[0];
-const renderForm = (initial: Props["initial"]) =>
+const renderForm = (initial: Props["initial"], tx = action(), repeat: Props["repeat"] = { frequency: "never" }) =>
   renderToStaticMarkup(
-    <EntryForm wallets={wallets} categories={categories} initial={initial} today={TODAY} transactionAction={action()}
-      transferAction={action()} returnTo="/transactions" canTransfer />,
+    <EntryForm wallets={wallets} categories={categories} initial={initial} today={TODAY} transactionAction={tx}
+      transferAction={action()} returnTo="/transactions" canTransfer repeat={repeat} />,
   );
 
 let db: DB;
 beforeEach(async () => {
   db = await useFreshDb();
+});
+afterEach(() => {
+  results.clear();
+  vi.unstubAllGlobals();
 });
 
 describe("FORM: Duplicate", () => {
@@ -78,6 +93,70 @@ describe("FORM: Duplicate", () => {
     // What `duplicateInitial` returns then: no From, and the entry's To (here the form's own default From).
     const html = renderForm({ kind: "transfer", fromWalletId: undefined, toWalletId: 1, amount: "20.00", date: TODAY });
     expect([selected(html, "fromWalletId"), selected(html, "toWalletId")]).toEqual(["2", "1"]);
+  });
+});
+
+describe("FORM: Repeat", () => {
+  const refused = (values: Record<string, string>, repeat?: Props["repeat"]) => {
+    const tx = action();
+    results.set(tx, {
+      fieldErrors: { amount: "Enter an amount greater than zero." },
+      values: { kind: "expense", walletId: "1", categoryId: "11", amount: "0", date: "2026-09-24", note: "", tags: "", ...values },
+    });
+    return renderForm({ kind: "expense", walletId: 1, date: TODAY }, tx, repeat);
+  };
+
+  it('FORM-19: with "Every" emptied (saved as every 1) the form still says how many entries saving adds', () => {
+    expect(refused({ frequency: "monthly", interval: "1" })).toContain("saving also adds 3 more entries");
+    expect(refused({ frequency: "monthly", interval: "" })).toContain("saving also adds 3 more entries");
+  });
+
+  it('FORM-13: "Never" chosen on the page of the "New" button of /recurring is still chosen after a refused save', () => {
+    expect(selected(refused({ frequency: "never" }, { frequency: "monthly" }), "frequency")).toBe("never");
+  });
+});
+
+describe('FORM: the draft kept by "Manage categories"', () => {
+  /** Saves `posted` as the form would post it, and reads it back as the next form does. */
+  function roundTrip(posted: Record<string, string>, stored?: { then: string; now: string }) {
+    const store = new Map<string, string>();
+    vi.stubGlobal("window", {
+      sessionStorage: {
+        getItem: (k: string) => store.get(k) ?? null,
+        setItem: (k: string, v: string) => void store.set(k, v),
+        removeItem: (k: string) => void store.delete(k),
+      },
+    });
+    // `new FormData(form)`: the "form" here is the fields it posts.
+    vi.stubGlobal("FormData", class {
+      constructor(private readonly fields: Record<string, string>) {}
+      get(name: string) {
+        return this.fields[name] ?? null;
+      }
+    });
+    const now = Date.now();
+    saveEntryDraft("k", "expense", posted as unknown as HTMLFormElement, now, stored?.then);
+    const offered = { kinds: ["expense", "income"] as const, walletIds: [1, 2], categories, now, stored: stored?.now };
+    return sanitizeDraft(takeEntryDraft("k"), offered)?.values;
+  }
+  const posted = { amount: "950", walletId: "1", categoryId: "11", date: TODAY, note: "rent", tags: "home" };
+
+  it("FORM-13: Repeat comes back with the rest", () => {
+    const repeat = { frequency: "monthly", interval: "2", endDate: "2027-06-30" };
+    expect(roundTrip({ ...posted, ...repeat })).toEqual({ ...posted, ...repeat });
+    // Never is what the form starts with, or what the "New" button of /recurring replaces.
+    expect(roundTrip({ ...posted, frequency: "never" })).toEqual(posted);
+    expect(roundTrip({ ...posted, frequency: "hourly", endDate: "soon" })).toEqual(posted);
+  });
+
+  it("FORM-14: a note and tags the person cleared come back empty, not as the entry's old ones", () => {
+    // On an edit page the form falls back to the stored entry for a field the draft does not hold.
+    expect(roundTrip({ ...posted, note: "", tags: "" })).toMatchObject({ note: "", tags: "" });
+  });
+
+  it("FORM-10: a draft made on other stored values than the entry has now is dropped", () => {
+    expect(roundTrip(posted, { then: '{"amount":"900.00"}', now: '{"amount":"900.00"}' })).toEqual(posted);
+    expect(roundTrip(posted, { then: '{"amount":"900.00"}', now: '{"amount":"920.00"}' })).toBeUndefined();
   });
 });
 

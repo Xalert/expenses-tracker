@@ -1061,7 +1061,10 @@ at a time it has a currency switch (`?currency=XXX`, see `pickDefaultCurrency`).
   now (below). The dialog: `role="dialog"`, `aria-modal`, labelled by its heading, focus moved into it and
   trapped, Escape and the ✕ close it (`router.back()`), the page behind is dimmed (`--scrim`). On phones it is a
   bottom sheet (rounded top, drag handle, full width). After a successful save the dialog closes and the page
-  behind refreshes (`router.refresh()`); nothing redirects inside the dialog.
+  behind refreshes (`router.refresh()`); nothing redirects inside the dialog. A link in it that leads to another page
+  ("Manage categories", "Create a wallet") takes the dialog's place in the history (`replace`), so Back leads to the
+  page behind it: Next.js would show a dialog that Back brings back, but without the page it was opened over, and the
+  first refresh after a save or "+ New category" in it ends on the full `/transactions/new` page, empty.
   - As built (step 1; the wallet routes taken out 2026-12-09): `src/app/(app)/@modal/` has `default.tsx` (null),
     the intercepted `(.)transactions/new`, and **a `page.tsx` returning null at every other `(app)` route**
     (`page.tsx` for `/`, `transactions/`, `transactions/[id]/edit/`, `transactions/transfers/[id]/edit/`,
@@ -1403,14 +1406,14 @@ at a time it has a currency switch (`?currency=XXX`, see `pickDefaultCurrency`).
       amount box with a 32px number, `space-y-4`, element ids prefixed `edit-<rowId>-` (names unchanged) so they
       cannot clash with the Add dialog opened over the list. A transaction keeps the edit page's Expense / Income
       switch; a transfer row (either leg) edits the whole transfer (From / To / Sent / Received, no switch). Wallets:
-      active plus the archived ones the entry uses. The footer sits outside the keyed form: Delete
+      active plus the archived ones the entry uses. The footer sits outside the form: Delete
       (`ConfirmDeleteForm`, danger text, `confirm()`, the delete action redirects back to the list URL) and "Open as
       page" (the edit page with `returnTo`) and **"Duplicate"** (`/transactions/new?from=<the row's id>` with `returnTo`;
       a transfer row passes its own leg) on the left, Cancel and Save (`form=`) on the right. Wallets, categories,
-      today and the list URL reach every panel once through `InlineEditProvider`. On `ok` the row closes, focus
-      returns to its button, the message is announced and `router.refresh()` runs, also when the save moves the entry to
-      another day or out of the list (the form hears of it through `useActionDone`, before the refreshed list takes the
-      row away); errors show inline and focus the first invalid control.
+      today, the list URL and the user's id (for the draft keys) reach every panel once through `InlineEditProvider`.
+      On `ok` the row closes, focus returns to its button, the message is announced and `router.refresh()` runs, also
+      when the save moves the entry to another day or out of the list (the form hears of it through `useActionDone`,
+      before the refreshed list takes the row away); errors show inline and focus the first invalid control.
       **Focus** (`ExpandableRow`): opening a row by its button moves focus to the panel's first control (a radio
       group's checked option: the Expense / Income switch; a transfer's From). Each row button carries
       `data-expandable-row=<id>`. When a row that is open or holds the focus leaves the DOM (Delete; a Save that
@@ -1622,7 +1625,8 @@ at a time it has a currency switch (`?currency=XXX`, see `pickDefaultCurrency`).
     and Received — with **today's** date (`duplicateInitial` in `transactions/form-options.ts`). An archived wallet or
     category is not preselected (the form's usual default applies, From and To never the same wallet), and an amount
     comes along only when the wallet the form shows instead has its currency (¥1,200 is not €1,200). Repeat stays Never
-    (the rule is never copied). Another user's or a missing id is ignored: the empty form shows.
+    (the rule is never copied). A copy keeps no draft and shows none (below). Another user's or a missing id is
+    ignored: the empty form shows.
   Server Actions, field names and services are unchanged; the form still posts `walletId`, `categoryId`, `amount`,
   `date`, `note` (and the transfer fields), so the pills are radio inputs with those names.
   - As built (step 6): one `EntryForm` (`components/transactions/entry-form.tsx`) with `variant: 'page' | 'dialog'`
@@ -1633,18 +1637,32 @@ at a time it has a currency switch (`?currency=XXX`, see `pickDefaultCurrency`).
     entry) included, whose forms use the plain ids; posts a hidden `mode=dialog`. With it `createTransactionAction` /
     `createTransferAction` call `revalidatePath("/", "layout")` and return `{ ok: true, message }` instead of
     redirecting — `message` is "Added €12.40 to Food" or "Moved €20.00 from Cash to Revolut USD", formatted on the
-    server. On `ok`: with "Keep open for another" checked, the form remounts (amount and note empty; type, wallet,
-    category and date are React state and stay), focus goes to the amount and the message shows in a
-    `role="status"` line in the footer; unchecked, it calls `router.back()` and, on the `popstate` that follows,
-    `router.refresh()`. The footer (status line, checkbox, Cancel = `router.back()`, submit) sits outside the keyed
-    `<form>` so the checkbox and the status line survive the remount; the submit joins the form with `form=<id>`
-    (Enter in a field still submits) and shows the pending state from `useActionState`. **Page variant** (full page,
-    edit pages): a `Card`, Cancel links to `returnTo`, the actions redirect as before; the edit pages keep Delete
-    in their header. After any failed action the form remounts with the echoed values and focus moves to the first
-    `aria-invalid` control; the choices kept in React state (kind, wallet, category, the transfer's From / To, date,
-    Repeat) start from the result's echoed values when the first render already carries one — the server render after
-    a refused save without JavaScript — and from `initial` otherwise (the checked or first radio of a pill group), so it never drops to `<body>` inside the
-    dialog.
+    server. On `ok`: with "Keep open for another" checked, amount, Received and note are emptied (also the ones a
+    copy came with), Repeat goes back to Never, the rest stays, focus goes to the amount and the message shows in a
+    `role="status"` line in the footer; unchecked, it closes the dialog (`useCloseDialog`) and, on the `popstate` that
+    follows, calls `router.refresh()`. **The next entry may be typed while the save runs:** with "Keep open" on, the
+    amount is focused and selected as the form is sent, so typing replaces it, and what the person changed since
+    (`onInput`) is neither emptied nor loses the focus; it can be sent once the first is saved, whichever kind. An older
+    refusal of the other kind (expense / income against transfer) is dropped with the save. The footer (status line,
+    checkbox, Cancel, submit) sits outside the `<form>`; the submit joins it with `form=<id>` (Enter in a field still
+    submits) and shows the pending state from `useActionState`. **Page variant** (full page, edit pages): a `Card`,
+    Cancel links to `returnTo`, the actions redirect as before; the edit pages keep Delete in their header.
+    **After a failed action nothing in the form changes**: React's reset of the form is cancelled (`onReset`), and
+    focus moves to the first `aria-invalid` control (the checked or first radio of a pill group); with a message only,
+    that is scrolled into view, and focused when nothing else is. The result is handled in a layout effect, once, in the
+    commit that brings it, so an Enter that is held down cannot save an entry twice. The choices kept in React state
+    (kind, wallet, category, the transfer's From / To, date, Repeat) and the text fields' defaults start from the
+    result's echoed values when the first render already carries one — the server render after a refused save without
+    JavaScript — else from the draft (below), else from `initial`.
+    **No answer** (`withLostAnswer`, `components/transactions/lost-answer.ts`; also around "+ New category"): once the
+    scripts run, an action that throws (no connection, a proxy's error page, a server error) is a message on the form
+    instead of the app's error page, which would take everything typed with it: "No confirmation from the server: this
+    may or may not have been saved. Check before you try again.", since the connection may also break after the save.
+    When the server does not know the action (the app was updated since the page was opened) it asks for a reload, and
+    the form keeps a draft for that. Next.js's redirects pass through (`unstable_rethrow`). The form in the page's HTML
+    has the bare Server Action, the only one that can be posted without scripts.
+    **Before the scripts run** the full pages can be used already: what was chosen and typed by then counts (the form
+    reads its own fields once on mount), also what the browser restores after Back.
     **Layout:** type switch = `Segmented` `name="kind"` (the transaction edit page offers Expense / Income, the
     transfer edit page no switch). Without JavaScript a radio cannot swap the fields, so on the full pages (`kindHrefs`, built by
     `kindSwitchHrefs` in `transactions/form-options.ts`) the `Segmented` is hidden (`noscript:hidden!`; its checked
@@ -1685,20 +1703,24 @@ at a time it has a currency switch (`?currency=XXX`, see `pickDefaultCurrency`).
     to the form's list (kept in state, deduped by id against the refreshed props), selected (the picker remounts
     with it checked) and focused. Cancelled, or with the kind switched, while it is being added, it only joins the list.
     The action is an `EntryForm` prop (`categoryAction`, default the real action).
-    **Manage categories keeps a draft:** before the link navigates, `saveEntryDraft(draftKey, kind, form)`
-    (`components/transactions/entry-draft.ts`) writes `{ kind, values, savedAt }` to sessionStorage under
-    `entry-draft:<draftKey>` — `values` are the non-empty posted `amount`, `receivedAmount`, `walletId`,
-    `categoryId`, `fromWalletId`, `toWalletId`, `date`, `note`, `tags`. On mount, a form with a `draftKey` takes (reads and
-    removes) that entry and applies it through `sanitizeDraft` — a kind the form offers, wallets that are in its
-    list, a category of the draft's kind that still exists, a `YYYY-MM-DD` date, strings of at most 500 characters,
-    at most an hour old; anything else is dropped (field by field, or the whole draft) — then remounts with those
-    values. Keys: the Add form, dialog and full page alike, `new`; the expense / income edit page `edit-<id>`; the
-    inline editor its `idPrefix`; no key, no draft. Every storage access is in `try/catch`: without storage the
-    link simply navigates. The "Create one" link of the old empty state is gone (the inline creator replaces it).
+    **Manage categories keeps a draft:** when the link navigates in this tab (`onNavigate`, so not when it is opened in
+    a new one), `saveEntryDraft(draftKey, kind, form)` (`components/transactions/entry-draft.ts`) writes `{ kind,
+    values, savedAt, stored }` to sessionStorage under `entry-draft:<draftKey>` — `values` are the posted `amount`,
+    `receivedAmount`, `walletId`, `categoryId`, `fromWalletId`, `toWalletId`, `date`, `note`, `tags`, `frequency`,
+    `interval`, `endDate`, emptied ones included; `stored` is the entry as it was when an edit form opened. The next
+    form with that `draftKey` takes it (reads and removes) through `sanitizeDraft` — a kind the form offers, wallets
+    that are in its list, a category of the draft's kind that still exists, `YYYY-MM-DD` dates, a frequency other than
+    Never, strings of at most 500 characters, at most an hour old, and made on the same `stored` values the entry has
+    now; anything else is dropped (field by field, or the whole draft). A form that mounts in the browser (the dialog,
+    an open row, a page reached by a link) starts from it, so focus lands as in any other opening; a page the server
+    rendered applies it once the scripts run. Keys, each starting with the user's id, since the storage outlives
+    signing out: the Add form, dialog and full page alike, `<user id>:new` (none for a copy); the expense / income edit
+    page `<user id>:edit-<id>`; the inline editor `<user id>:edit-<row id>-`; no key, no draft. Every storage access is
+    in `try/catch`: without storage the link simply navigates. The "Create one" link of the old empty state is gone
+    (the inline creator replaces it).
     **Switching the kind keeps what was typed:** Transfer and Expense / Income render different amount inputs, so
-    `changeKind` reads the current `amount` and `note` from the form and uses them as the defaults of the newly
-    mounted inputs (for that form instance only; the next action result remounts the form with its own echoed
-    values). The date is React state and already stayed; the wallet carries over as the transfer's From and back,
+    `changeKind` reads the current `amount`, `note` and `tags` from the form and uses them as the defaults of the newly
+    mounted inputs. The date is React state and already stayed; the wallet carries over as the transfer's From and back,
     the category only when it fits the new kind; Received is not carried.
 - **/categories** — month + currency switch at the top (default current month, `pickDefaultCurrency`). A "Spending
   split" card: the month's expense total and one segmented bar with a legend (one shade of the accent ramp per
@@ -2654,8 +2676,9 @@ transaction with the caller's today (a Server Action's redirect renders in the s
   wrapping row, "Every [N] <unit>" (`name="interval"`, default 1) and "Until" (a `DatePicker` with `allowEmpty`,
   `name="endDate"`, "No end date"), and, when the entry's date is in the past, "The date is in the past: saving also
   adds N more entries for the dates up to today." (`countOccurrencesAfter`, on the client, from the server's
-  `today`). Frequency, every and until are React state (they survive a refused save; a first render carrying a
-  result starts from its echoed values); a "Keep open for another" save resets Repeat to Never. Without JavaScript
+  `today`; an emptied "Every" counts as the 1 it is saved as). Frequency, every and until are React state (they survive
+  a refused save; a first render carrying a result starts from its echoed values, "Never" included) and part of the
+  "Manage categories" draft; a "Keep open for another" save resets Repeat to Never. Without JavaScript
   only the select is there (every 1, no end) unless the page preselected a frequency. `?repeat=monthly` (any
   frequency) preselects it. `createTransactionAction` reads `frequency` ("never" / absent = a plain entry),
   `interval` and `endDate`, and calls `createRecurringEntry` with `todayInZone(user.timeZone)`; the dialog's message
@@ -3195,11 +3218,11 @@ Vercel or any hosted platform; remove any create-next-app Vercel boilerplate (RE
   mismatch, logs `[origin-check] Refused a form post to <path>: the browser's Origin "<host>" does not match the
   host "<host>". A reverse proxy in front of the app must pass the original Host header or set X-Forwarded-Host
   (docs/SELF-HOSTING.md, "Behind a reverse proxy").` and answers 403: for a fetch action a `text/plain` body with
-  `HOST_MISMATCH_MESSAGE` (the Next.js client throws it as the error message; `src/app/error.tsx`, the app's error
-  boundary, shows it under "Request refused"), for a form post without JavaScript a small self-contained HTML page
-  with the same text. Everything else passes through unchanged. `serverActions.allowedOrigins` is not configured
-  (the check would have to honour it too). `src/app/error.tsx` shows "Something went wrong" + "Try again"
-  (`retry()`) for any other error.
+  `HOST_MISMATCH_MESSAGE` (the Next.js client throws it as the error message; the entry form shows it above its
+  fields, any other form through `src/app/error.tsx`, the app's error boundary, under "Request refused"), for a form
+  post without JavaScript a small self-contained HTML page with the same text. Everything else passes through
+  unchanged. `serverActions.allowedOrigins` is not configured (the check would have to honour it too).
+  `src/app/error.tsx` shows "Something went wrong" + "Try again" (`retry()`) for any other error.
 - **Password reset script.** The image also holds `/app/scripts/reset-password.mjs` (see Auth → "Forgotten
   password"); the Dockerfile copies it and fails the build if `node_modules/pg` is missing from the standalone output.
 - `Dockerfile`: multi-stage on `node:26-bookworm-slim` (a literal `FROM node:26-bookworm-slim AS base` that the

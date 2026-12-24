@@ -374,6 +374,7 @@ export default async function TransactionsPage({
         </BulkEditProvider>
       ) : (
         <InlineEditProvider
+          userId={user.id}
           wallets={editWalletOptions}
           categories={categoryOptions}
           tags={editTagOptions}

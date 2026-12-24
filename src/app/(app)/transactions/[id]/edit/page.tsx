@@ -71,7 +71,7 @@ export default async function EditTransactionPage({
         returnTo={returnTo}
         submitLabel="Save changes"
         canTransfer={false}
-        draftKey={`edit-${t.id}`}
+        draftKey={`${user.id}:edit-${t.id}`}
         kindHrefs={kindSwitchHrefs(`/transactions/${t.id}/edit`, sp, ["expense", "income"])}
       />
     </div>

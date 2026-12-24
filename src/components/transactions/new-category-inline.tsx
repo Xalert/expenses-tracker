@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState, useTransition } from "react";
 import type { NewCategoryState } from "@/app/(app)/transactions/actions";
 import { Button, FieldError, Input } from "@/components/ui";
+import { withLostAnswer } from "./lost-answer";
 
 type Kind = "expense" | "income";
 type Created = NonNullable<NewCategoryState["category"]>;
@@ -52,7 +53,7 @@ export function NewCategoryInline({
     data.set("name", name);
     const current = ++request.current;
     startTransition(async () => {
-      const result = await action({}, data);
+      const result = await withLostAnswer(action)({}, data);
       if (current !== request.current) return;
       if (result.ok && result.category) {
         setOpen(false);

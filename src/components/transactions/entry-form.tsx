@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createCategoryFromEntryAction, type NewCategoryState } from "@/app/(app)/transactions/actions";
 import {
   Button,
@@ -28,9 +28,17 @@ import { cn } from "@/lib/cn";
 import { addDays, formatDate } from "@/lib/dates";
 import { initialFormState, type FormState } from "@/lib/form";
 import { countOccurrencesAfter, isFrequency, unitLabel, type Frequency } from "@/lib/recurrence";
-import { sanitizeDraft, saveEntryDraft, takeEntryDraft, type DraftField } from "./entry-draft";
+import {
+  draftValues,
+  readEntryDraft,
+  sanitizeDraft,
+  saveEntryDraft,
+  takeEntryDraft,
+  type EntryDraft,
+} from "./entry-draft";
+import { OUTDATED_MESSAGE, withLostAnswer } from "./lost-answer";
 import { NewCategoryInline } from "./new-category-inline";
-import { TagsField, type TagOption } from "./tags-field";
+import { TagsField, useHydrated, type TagOption } from "./tags-field";
 
 export type EntryKind = "expense" | "income" | "transfer";
 
@@ -73,21 +81,6 @@ const KIND_LABEL: Record<EntryKind, string> = { expense: "Expense", income: "Inc
 /** Small muted heading over a group of pills (and the visible label of the big amount inputs). */
 const sectionLabel = "text-[13px] font-semibold text-muted-foreground";
 const focusRing = "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring";
-
-// Stable small ids for action-state objects. The form is keyed by them so it remounts after every action
-// result: React resets a form after its action runs, which would otherwise snap the controlled <select>s
-// back to their initial options while their React state still holds the user's choice. The remount is also what
-// clears the amount and note after a "Keep open for another" save (a success state carries no `values`).
-const stateIds = new WeakMap<object, number>();
-let nextStateId = 0;
-function stateId(state: object): number {
-  let id = stateIds.get(state);
-  if (id === undefined) {
-    id = nextStateId++;
-    stateIds.set(state, id);
-  }
-  return id;
-}
 
 function walletLabel(w: WalletOption) {
   return `${w.name} (${w.currency})${w.archived ? " — archived" : ""}`;
@@ -186,8 +179,7 @@ export function EntryForm({
   categoryAction?: CategoryAction;
   /**
    * The sessionStorage key of this form's draft ("Manage categories" saves it, the next mount with the same key
-   * restores it). The Add form (dialog and page) shares "new"; the edit pages use their entry. Defaults to `idPrefix`
-   * for the inline editor and to no draft otherwise.
+   * restores it), with the user's id in it: the storage outlives signing out. None: no draft.
    */
   draftKey?: string;
   /**
@@ -216,25 +208,37 @@ export function EntryForm({
     ...(transferAction ? (["transfer"] as const) : []),
   ];
 
+  // Once the scripts run, an answer that never comes is a message on the form. The form in the page's HTML keeps the
+  // bare Server Action: only that one posts without scripts, or before they have loaded.
+  const hydrated = useHydrated();
+  const answered = (action: Action = noop) => (hydrated ? withLostAnswer(action) : action);
   // Called with the result, not from the effect below: the refreshed list comes with it, and a row that the save moved
   // to another day or month is gone from its place by then.
   const inlineSaved = isInline ? ({ message }: FormState) => onSaved?.(message) : undefined;
-  const [txState, txFormAction, txPending] = useActionDone(transactionAction ?? noop, inlineSaved);
-  const [trState, trFormAction, trPending] = useActionDone(transferAction ?? noop, inlineSaved);
+  const [txState, txFormAction, txPending] = useActionDone(answered(transactionAction), inlineSaved);
+  const [trState, trFormAction, trPending] = useActionDone(answered(transferAction), inlineSaved);
 
   const activeWallets = wallets.filter((w) => !w.archived);
   const firstWallet = (activeWallets[0] ?? wallets[0])?.id;
 
-  // The choices below are React state, so they survive the remount after a refused save. A first render that already
-  // carries a result (a refused save without JavaScript: the server renders the page with it) starts from the values
-  // that were sent, never from `initial`, so the page shows what was submitted next to the error about it.
-  const sent = trState.values ?? txState.values;
+  // The entry being edited, as it was stored when the form opened (the Add form, which takes every kind, has none).
+  const [stored] = useState(() => (transactionAction && transferAction ? undefined : JSON.stringify(initial)));
+  const usableDraft = (raw: unknown) =>
+    sanitizeDraft(raw, { kinds, walletIds: wallets.map((w) => w.id), categories, now: Date.now(), stored });
+  // A form that mounts in the browser (the dialog, an open row, a page reached by a link) starts from the draft that
+  // "Manage categories" kept. The server cannot read it: a page it rendered applies it after mount, below.
+  const [draft] = useState(() => (hydrated && draftKey ? usableDraft(readEntryDraft(draftKey)) : null));
+
+  // The choices below are React state. A first render that already carries a result (a refused save without JavaScript:
+  // the server renders the page with it) starts from the values that were sent, never from `initial`, so the page shows
+  // what was submitted next to the error about it.
+  const sent = trState.values ?? txState.values ?? draft?.values;
   const sentKind: EntryKind | undefined = trState.values
     ? "transfer"
     : txState.values?.kind === "expense" || txState.values?.kind === "income"
       ? txState.values.kind
-      : undefined;
-  const sentWallet = (name: string) => {
+      : draft?.kind;
+  const sentWallet = (name: "walletId" | "fromWalletId" | "toWalletId") => {
     const id = sent?.[name];
     return id !== undefined && wallets.some((w) => String(w.id) === id) ? id : undefined;
   };
@@ -249,21 +253,30 @@ export function EntryForm({
     initial.walletId ??
     (activeWallets.find((w) => w.id !== initial.toWalletId) ?? activeWallets[0] ?? wallets[0])?.id;
   const [fromWalletId, setFromWalletId] = useState(() => sentWallet("fromWalletId") ?? String(initialFrom ?? ""));
-  const [toWalletId, setToWalletId] = useState(
+  const [chosenTo, setChosenTo] = useState(
     () =>
       sentWallet("toWalletId") ??
       String(initial.toWalletId ?? activeWallets.find((w) => w.id !== initialFrom)?.id ?? ""),
   );
+  // One wallet cannot be on both sides. While From is on it, To has no choice (and gets it back when From moves on).
+  const toWalletId = chosenTo === fromWalletId ? "" : chosenTo;
   const [date, setDate] = useState(() => sent?.date ?? initial.date);
   // Repeat (Add form only), likewise.
-  const echoed = txState.values ?? {};
   const [frequency, setFrequency] = useState<Frequency | "never">(() =>
-    isFrequency(echoed.frequency) ? echoed.frequency : (repeat?.frequency ?? "never"),
+    sent?.frequency === undefined ? (repeat?.frequency ?? "never") : isFrequency(sent.frequency) ? sent.frequency : "never",
   );
-  const [every, setEvery] = useState(() => echoed.interval ?? "1");
-  const [endDate, setEndDate] = useState(() => echoed.endDate ?? "");
+  const [every, setEvery] = useState(() => sent?.interval ?? "1");
+  const [endDate, setEndDate] = useState(() => sent?.endDate ?? "");
+  // The text fields keep what is typed themselves; this is what one starts with when it is mounted (switching the kind
+  // mounts other ones).
+  const [texts, setTexts] = useState<EntryDraft["values"]>(() => ({
+    amount: initial.amount,
+    receivedAmount: initial.receivedAmount,
+    note: initial.note,
+    tags: initial.tags,
+    ...sent,
+  }));
   const [keepOpen, setKeepOpen] = useState(false);
-  const draft = draftKey ?? (isInline ? idPrefix : undefined);
   // Categories made with "+ New category" since the page was rendered; the refreshed props bring them too (deduped).
   const [created, setCreated] = useState<CategoryOption[]>([]);
   const allCategories = [...categories, ...created.filter((c) => !categories.some((p) => p.id === c.id))];
@@ -279,100 +292,112 @@ export function EntryForm({
     focusCreated.current = null;
     pill.focus();
   });
-  // Bumped to remount the form with a restored draft.
-  const [remount, setRemount] = useState(0);
-  // Defaults for the uncontrolled fields (amount, note…) that win over the echoed / initial values, for one form
-  // instance only (`key`): the amount carried across a kind switch, or a restored draft. The next action result
-  // remounts the form under another key, and its own values apply again.
-  const [carried, setCarried] = useState<{ key: string; values: Partial<Record<DraftField, string>> } | null>(null);
-  const formKey = `${stateId(txState)}-${stateId(trState)}-${remount}`;
-  const carry = carried?.key === formKey ? carried.values : {};
 
   const isTransfer = kind === "transfer";
-  const state = isTransfer ? trState : txState;
-  const pending = isTransfer ? trPending : txPending;
+  // The refused save of one kind is over once an entry of the other kind has been saved.
+  const [dismissed, setDismissed] = useState<FormState | null>(null);
+  const result = isTransfer ? trState : txState;
+  const state = result === dismissed ? initialFormState : result;
+  // One save at a time, also after a switch of the kind: which fields belong to which save would be lost otherwise.
+  const pending = txPending || trPending;
   const err = state.fieldErrors ?? {};
-  const v = state.values ?? {};
-  const fieldDefault = (field: "amount" | "receivedAmount" | "note" | "tags") => carry[field] ?? v[field] ?? initial[field];
 
-  // A draft saved by "Manage categories" comes back once, on the next mount with the same key (then it is gone).
-  // Read after mount: sessionStorage does not exist on the server.
+  // Bumped to remount the form with a draft.
+  const [remount, setRemount] = useState(0);
+  const started = useRef(false);
   useEffect(() => {
-    if (!draft) return;
-    const restored = sanitizeDraft(takeEntryDraft(draft), {
-      kinds,
-      walletIds: wallets.map((w) => w.id),
-      categories,
-      now: Date.now(),
-    });
-    if (!restored) return;
-    const d = restored.values;
-    /* eslint-disable react-hooks/set-state-in-effect -- applied once, from storage that only exists in the browser */
-    setKind(restored.kind);
+    if (started.current) return;
+    started.current = true;
+    // A draft comes back once, also when the first render has already used it.
+    const raw = draftKey ? takeEntryDraft(draftKey) : null;
+    const form = formRef.current;
+    if (hydrated || !form) return;
+    // A page rendered by the server. Without a draft, what was chosen and typed in it before the scripts ran counts:
+    // the browser keeps showing it, and React does not know.
+    const restored = sent ? null : usableDraft(raw);
+    const next = restored?.kind ?? ((new FormData(form).get("kind") ?? kind) as EntryKind);
+    const d = restored?.values ?? draftValues(form);
+    setKind(next);
     if (d.walletId) setWalletId(d.walletId);
-    setCategoryId(d.categoryId ?? "");
+    setCategoryId(categories.some((c) => String(c.id) === d.categoryId && c.kind === next) ? d.categoryId! : "");
+    if (next === "transfer" && d.walletId) transferFrom(d.walletId);
     if (d.fromWalletId) setFromWalletId(d.fromWalletId);
-    if (d.toWalletId) setToWalletId(d.toWalletId);
+    if (d.toWalletId) setChosenTo(d.toWalletId);
     if (d.date) setDate(d.date);
-    setCarried({ key: `${stateId(txState)}-${stateId(trState)}-1`, values: d });
-    setRemount(1);
-    /* eslint-enable react-hooks/set-state-in-effect */
+    if (d.frequency) setFrequency(d.frequency as Frequency | "never");
+    if (d.interval !== undefined) setEvery(d.interval);
+    if (d.endDate !== undefined) setEndDate(d.endDate);
+    setTexts((t) => ({ ...t, ...d }));
+    if (restored) setRemount(1);
     // Once, on mount: later prop changes must not re-read storage.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  const amountInput = () => formRef.current?.elements.namedItem("amount") as HTMLInputElement | null | undefined;
+
   function saveDraft() {
-    if (draft) saveEntryDraft(draft, kind, formRef.current);
+    if (draftKey) saveEntryDraft(draftKey, kind, formRef.current, Date.now(), stored);
   }
 
-  // After each action result: close / clear on success, else move focus to the first invalid control (the form
-  // remounted, so focus would otherwise be lost to <body>, outside the dialog).
-  // Each result is handled once, also when switching kinds brings an older result back into `state`.
+  /** The names of the fields the person has changed since the last submit. */
+  const changed = useRef(new Set<string>());
+  // Each action result is handled once, when it arrives (the other kind may be shown by then). A layout effect: in the
+  // commit that brings the result, so that no key press comes in between (an Enter held down would save the same entry
+  // again).
   const handled = useRef(new WeakSet<FormState>([initialFormState]));
-  /** The tags of the last submitted expense / income, kept for the next entry after a "Keep open" save. */
-  const submittedTags = useRef("");
-  // Set when a "Keep open" save remounts the form with the kept tags: the amount of the remounted form takes the focus.
-  // Declared before the result effect below, so it only acts on the render after the one that set it.
-  const focusAmountNext = useRef(false);
-  useEffect(() => {
-    if (!focusAmountNext.current) return;
-    focusAmountNext.current = false;
-    (formRef.current?.elements.namedItem("amount") as HTMLInputElement | null)?.focus();
-  });
-  useEffect(() => {
-    if (handled.current.has(state)) return;
-    handled.current.add(state);
+  useLayoutEffect(() => {
+    const arrived = [txState, trState].find((s) => !handled.current.has(s));
+    if (!arrived) return;
+    handled.current.add(arrived);
     const form = formRef.current;
-    if (state.ok) {
-      if (isInline) return;
-      if (keepOpen) {
-        // The next entry starts without Repeat, so a second save cannot make a second rule by accident.
-        // eslint-disable-next-line react-hooks/set-state-in-effect -- reacting to the action's result, once
-        setFrequency("never");
-        // Its tags stay (a run of holiday expenses shares them); the amount and note are cleared.
-        // The form has already remounted empty; remount it once more with the tags as the field's default.
-        if (submittedTags.current.trim()) {
-          const next = remount + 1;
-          setCarried({ key: `${stateId(txState)}-${stateId(trState)}-${next}`, values: { tags: submittedTags.current } });
-          setRemount(next);
-          focusAmountNext.current = true;
-        } else {
-          (form?.elements.namedItem("amount") as HTMLInputElement | null)?.focus();
+    if (!arrived.ok) {
+      // Refused: everything stays as it is, and focus moves to the first invalid control.
+      if (arrived.message === OUTDATED_MESSAGE) saveDraft();
+      const invalid = form?.querySelector<HTMLElement>('[aria-invalid="true"]');
+      const target =
+        invalid?.getAttribute("role") === "radiogroup"
+          ? (invalid.querySelector<HTMLElement>("input:checked") ?? invalid.querySelector<HTMLElement>("input"))
+          : invalid;
+      const alert = form?.querySelector<HTMLElement>('[role="alert"]');
+      if (target) {
+        target.focus();
+      } else if (alert) {
+        // Only a message: it may be far above the button that was pressed, and that button lost the focus while it was
+        // disabled.
+        alert.scrollIntoView({ block: "nearest" });
+        if (document.activeElement === document.body) {
+          alert.tabIndex = -1;
+          alert.focus();
         }
-      } else {
-        // Refresh once the page behind is back, so it shows the new entry (back() is asynchronous).
-        window.addEventListener("popstate", () => router.refresh(), { once: true });
-        closeDialog();
       }
       return;
     }
-    const invalid = form?.querySelector<HTMLElement>('[aria-invalid="true"]');
-    const target =
-      invalid?.getAttribute("role") === "radiogroup"
-        ? (invalid.querySelector<HTMLElement>("input:checked") ?? invalid.querySelector<HTMLElement>("input"))
-        : invalid;
-    target?.focus();
-  }, [state, keepOpen, router, closeDialog, isInline, remount, txState, trState]);
+    if (isInline) return; // `inlineSaved` has closed the row
+    // Saved: the next entry starts without the amount and the note (and never from `initial`, the copied entry). The
+    // person may have begun it while the save ran: what was typed since the submit stays.
+    for (const name of ["amount", "receivedAmount", "note"]) {
+      const input = form?.elements.namedItem(name);
+      if (input instanceof HTMLInputElement && !changed.current.has(name)) input.value = "";
+    }
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- reacting to the action's result, once
+    setTexts({});
+    if (!keepOpen) {
+      // Refresh once the page behind is back, so it shows the new entry (back() is asynchronous).
+      window.addEventListener("popstate", () => router.refresh(), { once: true });
+      closeDialog();
+      return;
+    }
+    // Without Repeat, so a second save cannot make a second rule by accident. The tags stay (a run of holiday expenses
+    // shares them).
+    if (!changed.current.has("frequency")) setFrequency("never");
+    setDismissed(arrived === trState ? txState : trState);
+    // Back to the amount, unless the person has gone on to another text field meanwhile.
+    const active = document.activeElement;
+    const elsewhere = active instanceof HTMLInputElement && active.type === "text" && Boolean(form?.contains(active));
+    if (!elsewhere) amountInput()?.focus();
+    // When a result arrives, with the form as it is then.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [txState, trState]);
 
   const byId = (id: string) => wallets.find((w) => String(w.id) === id);
   const wallet = byId(walletId);
@@ -390,46 +415,44 @@ export function EntryForm({
   const yesterday = addDays(today, -1);
   const otherDate = date !== today && date !== yesterday;
 
+  /** The wallet of an expense / income becomes the source of a transfer. */
+  function transferFrom(id: string) {
+    setFromWalletId(id);
+    if (chosenTo === id) setChosenTo(String(activeWallets.find((w) => String(w.id) !== id)?.id ?? ""));
+  }
+
   function changeKind(next: EntryKind) {
     if (next === kind) return;
     setKind(next);
-    // The amount (and note) input belongs to the kind's branch of the form, so switching between Transfer and
+    // The amount (and tags) input belongs to the kind's branch of the form, so switching between Transfer and
     // Expense / Income mounts a new one: carry what is typed over as its default.
-    const field = (name: string) => {
-      const el = formRef.current?.elements.namedItem(name);
-      return el instanceof HTMLInputElement ? el.value : undefined;
-    };
-    const typed = { amount: field("amount"), note: field("note"), tags: field("tags") };
-    setCarried({
-      key: formKey,
-      values: {
-        ...carry,
-        ...(typed.amount !== undefined && { amount: typed.amount }),
-        ...(typed.note !== undefined && { note: typed.note }),
-        ...(typed.tags !== undefined && { tags: typed.tags }),
-      },
-    });
+    const typed = formRef.current ? draftValues(formRef.current) : {};
+    setTexts((t) => ({ ...t, amount: typed.amount ?? t.amount, note: typed.note ?? t.note, tags: typed.tags ?? t.tags }));
     // Categories belong to one kind; keep the choice only if it still fits.
     if (!allCategories.some((c) => String(c.id) === categoryId && c.kind === next)) setCategoryId("");
     // Carry the chosen wallet over as the transfer source and back.
-    if (next === "transfer" && walletId) {
-      setFromWalletId(walletId);
-      if (toWalletId === walletId) setToWalletId(String(activeWallets.find((w) => String(w.id) !== walletId)?.id ?? ""));
-    } else if (kind === "transfer" && fromWalletId) {
-      setWalletId(fromWalletId);
-    }
+    if (next === "transfer" && walletId) transferFrom(walletId);
+    else if (kind === "transfer" && fromWalletId) setWalletId(fromWalletId);
   }
 
   const form = (
     <form
       id={formId}
       ref={formRef}
-      key={formKey}
+      key={remount}
       action={isTransfer ? trFormAction : txFormAction}
-      onSubmit={(e) => {
-        const tagsInput = e.currentTarget.elements.namedItem("tags");
-        submittedTags.current = tagsInput instanceof HTMLInputElement ? tagsInput.value : "";
+      onInput={(e) => changed.current.add((e.target as HTMLInputElement).name)}
+      onSubmit={() => {
+        changed.current.clear();
+        // "Keep open": what is typed from here on is the next entry, and its amount replaces the one being saved.
+        if (keepOpen) {
+          amountInput()?.focus();
+          amountInput()?.select();
+        }
       }}
+      // React resets a form once its action has run. This one keeps what is in it: a refused save is corrected, not
+      // typed again, and after a save the effect above clears what belonged to that entry.
+      onReset={(e) => e.preventDefault()}
       className={isInline ? "space-y-4" : "space-y-6"}
       noValidate
     >
@@ -473,7 +496,7 @@ export function EntryForm({
       {transferBlocked ? (
         <div className="rounded-2xl border border-dashed border-border-strong px-4 py-6 text-center text-sm text-muted-foreground">
           <p>A transfer needs at least two active wallets.</p>
-          <Link href="/wallets/new" className="mt-2 inline-block font-medium text-accent-hover hover:underline">
+          <Link href="/wallets/new" replace={isDialog} className="mt-2 inline-block font-medium text-accent-hover hover:underline">
             Create another wallet
           </Link>
         </div>
@@ -506,7 +529,7 @@ export function EntryForm({
                 id={pid("toWalletId")}
                 name="toWalletId"
                 value={toWalletId}
-                onChange={(e) => setToWalletId(e.target.value)}
+                onChange={(e) => setChosenTo(e.target.value)}
                 error={err.toWalletId}
               >
                 {!toWalletId && <option value="">Choose a wallet</option>}
@@ -524,7 +547,7 @@ export function EntryForm({
                 label="Sent"
                 currency={from?.currency}
                 currencyText={from?.currency ?? ""}
-                defaultValue={fieldDefault("amount")}
+                defaultValue={texts.amount}
                 error={err.amount}
                 autoFocus={isDialog}
               />
@@ -536,7 +559,7 @@ export function EntryForm({
                   label="Received"
                   currency={to?.currency}
                   currencyText={to?.currency ?? ""}
-                  defaultValue={fieldDefault("receivedAmount")}
+                  defaultValue={texts.receivedAmount}
                   error={err.receivedAmount}
                 />
               )}
@@ -557,7 +580,7 @@ export function EntryForm({
             label="Amount"
             currency={wallet?.currency}
             currencyText={wallet ? `${wallet.currency} · from ${wallet.name}` : ""}
-            defaultValue={fieldDefault("amount")}
+            defaultValue={texts.amount}
             error={err.amount}
             autoFocus={isDialog}
           />
@@ -608,8 +631,15 @@ export function EntryForm({
                   setCategoryId(String(c.id));
                 }}
               />
-              {/* Leaves the form: what was typed is kept as a draft and comes back when this form opens again. */}
-              <Link href="/categories" onClick={saveDraft} className={cn(dashedPill, focusRing)}>
+              {/* Leaves the form: what was typed is kept as a draft and comes back when this form opens again. It takes
+                  the dialog's place in the history: a dialog that Back has brought back no longer knows the page behind
+                  it (Next.js), and a save in it would end on an empty full page. */}
+              <Link
+                href="/categories"
+                replace={isDialog}
+                onNavigate={saveDraft}
+                className={cn(dashedPill, focusRing)}
+              >
                 Manage categories
               </Link>
             </div>
@@ -711,14 +741,14 @@ export function EntryForm({
               maxLength={500}
               placeholder="Note (optional)"
               autoComplete="off"
-              defaultValue={fieldDefault("note")}
+              defaultValue={texts.note}
               error={err.note}
             />
             <FieldError id={pid("note")}>{err.note}</FieldError>
           </div>
 
           {!isTransfer && (
-            <TagsField id={pid("tags")} defaultValue={fieldDefault("tags") ?? ""} options={tags} error={err.tags} />
+            <TagsField id={pid("tags")} defaultValue={texts.tags ?? ""} options={tags} error={err.tags} />
           )}
         </>
       )}
@@ -743,7 +773,7 @@ export function EntryForm({
   }
 
   if (isInline) {
-    // Like the dialog, the footer sits outside the keyed <form>: it holds the Delete form (forms cannot nest).
+    // Like the dialog's, the footer sits outside the <form>: it holds the Delete form (forms cannot nest).
     return (
       <div className="space-y-4">
         {form}
@@ -764,8 +794,7 @@ export function EntryForm({
     );
   }
 
-  // The dialog's footer sits outside the keyed <form> (its submit button joins it through `form=`), so the
-  // "Keep open" choice and the status line survive the remount after each save.
+  // The dialog's footer sits outside the <form>; its submit button joins it through `form=`.
   return (
     <div className="space-y-5">
       {form}
@@ -841,7 +870,8 @@ function RepeatFields({
   errors: Partial<Record<string, string>>;
 }) {
   const on = frequency !== "never";
-  const n = /^\d{1,2}$/.test(every.trim()) && Number(every) >= 1 ? Number(every) : null;
+  // Left empty it is saved as every 1.
+  const n = every.trim() === "" ? 1 : /^\d{1,2}$/.test(every.trim()) && Number(every) >= 1 ? Number(every) : null;
   const more =
     on && n !== null
       ? countOccurrencesAfter({ frequency, interval: n, startDate, endDate: endDate || null }, startDate, today)

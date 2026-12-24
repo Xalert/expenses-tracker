@@ -267,6 +267,7 @@ export default async function WalletPage({ params, searchParams }: Props) {
             </p>
           ) : (
             <InlineEditProvider
+              userId={user.id}
               wallets={walletOptions}
               categories={categoryOptions}
               tags={await tagOptions(user.id)}

@@ -46,6 +46,8 @@ export type InlineEntry =
     };
 
 type InlineEditContext = {
+  /** Whose entries these are: part of the editors' draft keys (`EntryForm` `draftKey`). */
+  userId: number;
   /** Every wallet of the user, archived ones flagged (each editor keeps the active ones plus those it uses). */
   wallets: WalletOption[];
   categories: CategoryOption[];
@@ -61,8 +63,15 @@ const Context = createContext<InlineEditContext | null>(null);
 /** Hands the wallets, categories, tags and today to every row editor once, instead of once per row. */
 export function InlineEditProvider({ children, ...value }: InlineEditContext & { children: ReactNode }) {
   const memo = useMemo(
-    () => ({ wallets: value.wallets, categories: value.categories, today: value.today, returnTo: value.returnTo, tags: value.tags }),
-    [value.wallets, value.categories, value.today, value.returnTo, value.tags],
+    () => ({
+      userId: value.userId,
+      wallets: value.wallets,
+      categories: value.categories,
+      today: value.today,
+      returnTo: value.returnTo,
+      tags: value.tags,
+    }),
+    [value.userId, value.wallets, value.categories, value.today, value.returnTo, value.tags],
   );
   return <Context.Provider value={memo}>{children}</Context.Provider>;
 }
@@ -98,6 +107,7 @@ export function InlineEditPanel({ entry, rowKey }: { entry: InlineEntry; rowKey:
       <EntryForm
         variant="inline"
         idPrefix={`edit-${rowKey}-`}
+        draftKey={`${ctx.userId}:edit-${rowKey}-`}
         wallets={wallets}
         categories={categories}
         initial={

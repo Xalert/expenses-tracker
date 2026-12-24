@@ -39,7 +39,8 @@ export async function NewEntry({
         headingLevel={variant === "dialog" ? 3 : 2}
         title="Create a wallet first"
         description="Transactions belong to a wallet — cash, a bank account, a card. Add one to start tracking."
-        action={<LinkButton href="/wallets/new">Create a wallet</LinkButton>}
+        // From the dialog, in its place in the history, like every link that leaves it (see `EntryForm`).
+        action={<LinkButton href="/wallets/new" replace={variant === "dialog"}>Create a wallet</LinkButton>}
       />
     );
     return variant === "dialog" ? empty : <Card>{empty}</Card>;
@@ -72,8 +73,9 @@ export async function NewEntry({
       transferAction={createTransferAction}
       returnTo={returnTo}
       canTransfer={wallets.length >= 2}
-      // Dialog and full page share the draft "Manage categories" keeps.
-      draftKey="new"
+      // Dialog and full page share the draft "Manage categories" keeps. A copy has none: it would show the values of
+      // whatever was typed before instead of the entry's.
+      draftKey={copied ? undefined : `${userId}:new`}
       // `?repeat=monthly` (the "New" button of /recurring) preselects Repeat.
       repeat={{ frequency: isFrequency(repeatParam) ? repeatParam : "never" }}
       // Without JavaScript the kind switch is links to this page (the dialog never shows without scripts).

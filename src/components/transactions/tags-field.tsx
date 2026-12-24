@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useSyncExternalStore } from "react";
+import { useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { FieldError, Input } from "@/components/ui";
 import { cn } from "@/lib/cn";
 import { MAX_TAGS_PER_ENTRY, TAG_SEPARATOR, cleanTagName, joinTags, splitTagInput, tagKey } from "@/lib/tags";
@@ -12,8 +12,8 @@ export type TagOption = { name: string; count: number };
 export const TAG_SUGGESTIONS = 8;
 
 const noopSubscribe = () => () => {};
-/** False during SSR and hydration, true afterwards: the suggestion buttons only exist once scripts run. */
-function useHydrated(): boolean {
+/** False during SSR and hydration, true afterwards (and at once in what mounts later, e.g. a dialog). */
+export function useHydrated(): boolean {
   return useSyncExternalStore(
     noopSubscribe,
     () => true,
@@ -82,6 +82,16 @@ export function TagsField({
   // Opened by focus or typing, and then left open: a pill click must not race the input's blur (WebKit does not
   // focus a clicked button, so the blur would arrive with no related target).
   const [open, setOpen] = useState(defaultValue.trim() !== "");
+  const inputRef = useRef<HTMLInputElement>(null);
+  // Typed before the scripts ran: the browser shows it, and the next render would write the older `value` over it.
+  useLayoutEffect(() => {
+    const typed = inputRef.current?.value;
+    if (!typed || typed === defaultValue) return;
+    setValue(typed);
+    setOpen(true);
+    // Once, on mount: a later `defaultValue` does not apply to a mounted field.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const names = splitTagInput(value);
   const known = new Set(options.map((o) => tagKey(o.name)));
   const fresh = names.filter((n) => !known.has(tagKey(n)));
@@ -95,6 +105,7 @@ export function TagsField({
         Tags
       </label>
       <Input
+        ref={inputRef}
         id={id}
         name="tags"
         value={value}

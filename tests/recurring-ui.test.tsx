@@ -99,7 +99,7 @@ const row = (over: Partial<TransactionView>): TransactionView => ({
 describe("the repeats marker", () => {
   it("shows on rows a rule made, with a text for screen readers", () => {
     const html = renderToStaticMarkup(
-      <InlineEditProvider wallets={WALLETS} categories={CATEGORIES} today={TODAY} returnTo="/transactions">
+      <InlineEditProvider userId={1} wallets={WALLETS} categories={CATEGORIES} today={TODAY} returnTo="/transactions">
         <DayList items={[row({ id: 1, recurringId: 7 }), row({ id: 2, note: "deposit" })]} today={TODAY} returnTo="/transactions" />
       </InlineEditProvider>,
     );
