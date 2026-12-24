@@ -569,8 +569,8 @@ reconcileWallet(userId, walletId, { actualBalanceMinor, date }, { today }):
 //   the rule under Domain rules → Reconciling. NOT_FOUND (no field) for a missing / another user's wallet; VALIDATION
 //   (no field) for an archived wallet or group, field `actualBalance` (not a safe integer, its absolute value or the
 //   difference above MAX_AMOUNT_MINOR),
-//   field `date` (invalid, or after `today`: "Choose today or an earlier date."). One DB transaction: the wallet row
-//   is locked FOR UPDATE, the balance read, the category found or created (insert … on conflict do nothing, then
+//   field `date` (invalid, or after `today`: "Choose today or an earlier date."). One DB transaction: the account's row
+//   is locked as for every change of a category (`lockAccount`), then the wallet row FOR UPDATE, the balance read, the category found or created (insert … on conflict do nothing, then
 //   read; read FOR SHARE like createTransaction) and the entry inserted, so two submissions cannot both add it.
 
 // categories.ts
@@ -821,8 +821,9 @@ All primitives are exported from `@/components/ui`. They take normal HTML props 
 - `Field` `{ id; label; hint?; error?; className? }` — label + control + hint + inline error (`<id>-error`); `FieldError`,
   `Label`. After a refused save every form puts the focus on its first control marked invalid: the error is read out with
   its field, and the pressed button, disabled while the action ran, has lost the focus. `useFocusInvalid(state)`
-  (`src/components/ui/use-focus-invalid.ts`) gives the ref for the `<form>`; forms with a radio group at fault or more
-  than one thing to focus do it themselves.
+  (`src/components/ui/use-focus-invalid.ts`) gives the ref for the `<form>`: in a radio group the chosen or first radio
+  gets the focus, and it is never taken out of a field of another form, nor out of any field when the refusal came with
+  the page (posted before the scripts had loaded). Forms with more than one thing to focus do it themselves.
 - `DatePicker` (client) `{ id; name; today: 'YYYY-MM-DD' /* the user's, from the server */; defaultValue?: 'YYYY-MM-DD' | ''; required?; error?; allowEmpty?; max?;
   align?: 'start'|'end'; placeholder? }` — used for every date field instead of `<input type="date">`. Renders a
   trigger `<button type="button" id={id} role="combobox" aria-haspopup="dialog">` styled like `Input`, showing
@@ -1237,8 +1238,9 @@ at a time it has a currency switch (`?currency=XXX`, see `pickDefaultCurrency`).
       running totals' last values; this month's line stops at day N; the previous month's line is cut to this
       month's length (31 October is not drawn on a November chart).
     - **Axis**: "1 Nov", 15, 22, the last day, and "<N> · today" for the current month; a fixed label closer than 5
-      days to today's (7 when one of the two is at an edge) is dropped, so that no two touch on a phone 320px wide (if
-      that is "1 Nov", today's label becomes "2 Nov · today"). Labels sit under their day's column but never leave the
+      days to today's is dropped (7 for "1 Nov", and for all of them in the last three days of the month, when today's
+      label is moved in from the edge), so that no two touch on a phone 320px wide (if that is "1 Nov", today's label
+      becomes "2 Nov · today"). Labels sit under their day's column but never leave the
       chart; the first and last are aligned to the edges.
     - **Text alternative**: the line SVG is the `role="img"` with the summary ("Spending in EUR, November 2026:
       €1,401.39 by 8 Nov, against €1,434.05 by 8 Oct. Largest day: 2 Nov, €1,150.00 (Rent). Bars show each day; the
@@ -1757,7 +1759,8 @@ at a time it has a currency switch (`?currency=XXX`, see `pickDefaultCurrency`).
       categories with an amount > 0, largest first (then name ignoring case, then id), ramp step `min(rank + 1, 5)`
       (`RAMP_BG`), an exact `fraction` for widths and whole `percent`s by largest remainder (they add up to exactly
       100; a non-zero share that rounds to 0 shows "<1%", `percentLabel`). The bar is a 14px `flex` row with 3px
-      gaps, one `rounded-[5px]` segment per category with `flex-grow` = its amount and a 4px minimum width,
+      gaps, one `rounded-[5px]` segment per category with `flex-grow` = its amount and a 4px minimum width (at most 20:
+      the smallest ones, which have one colour anyway, share the last segment, or a phone has no room for the shares),
       `aria-hidden` (`SplitBar`, `components/categories/split-bar.tsx`, shared with the /reports month view); the legend (`<ul>`, wrapping) carries the same data as text. Empty: "Nothing spent in August 2026
       in EUR."
     - **Lists**: one `<section>` card per kind — `<h2 tabIndex=-1>` "Expense · 5 categories" (active ones), a visible
@@ -2037,12 +2040,14 @@ per-bank presets) is **out of scope** for the app; the separate Statement Import
   missing at the end of a row read as empty. A row with **more** cells than the header is a problem at that line, and the
   only one reported for it: a separator in a cell without quotes (`12,50` in a comma-separated file) has moved its other
   cells over. A blank extra cell counts too, since that is how such a row ends when its last column is empty. Where the
-  header has a column to spare the row is no longer than it, so in a comma-separated file a whole amount followed by one
-  to three digits in the next column, when that is one of ours, is the row's only problem too (`12` + `50`, `1 234` +
-  `50 €`, `1` + `234.50`: decimals and a currency's sign or code may follow): it asks for quotes or for the decimals of a
-  whole amount (`12.00`, as the export writes it). In a currency without decimals only three digits count, and only in a
-  row shorter than the header (the export's rows are not). Spaces before an opening quote are ignored. Broken quoting (a quote never closed, text after a closing
-  quote) is a problem at that line; the reader then drops that record and resyncs on the next physical line, so the
+  header has a column to spare the row is no longer than it, so in a comma-separated file a whole amount (`amount`, or a
+  transfer's `to_amount`) followed by one to three digits in the next column, when that is one of ours, is the row's only
+  problem too (`12` + `50`, `1 234` + `50 €`, `1` + `234.50`): it asks for quotes or for the decimals of a whole amount
+  (`12.00`, as the export writes it). Decimals may follow three digits only, and after them the currency's code, the sign
+  the app writes for it (`lei`, `kr`) or a sign such as €; a cell that stands in quotes is never the rest of an amount. In
+  a currency without decimals only three digits count, and only in a row shorter than the header (the export's rows are
+  not). Spaces before an opening quote are ignored when the quotes hold the whole cell; else (`, "Lunch" with Bob`) they
+  are text. Other broken quoting (a quote never closed, text after a closing quote) is a problem at that line; the reader then drops that record and resyncs on the next physical line, so the
   rows after it are still checked and every problem shows in one preview (a broken header stops there). Amounts go through `parseAmount` with the wallet's
   currency (so `12,50` works and too many decimals is an error). Dates: `YYYY-MM-DD` or `DD.MM.YYYY`; anything
   else (e.g. slashes, which are ambiguous) is an error that says which formats are accepted.

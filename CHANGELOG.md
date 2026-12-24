@@ -12,8 +12,8 @@ the last tag are used instead) and starts a new one. See [`docs/DEVELOPMENT.md`]
     first) no longer adds every entry twice; the second run skips what the first added.
   - Import: choosing other files while a preview is being prepared no longer shows the old preview for the new files.
   - Import: a CSV row whose cells have moved one column over is refused, with what to do about it: one with more cells
-    than the header, one with an amount written `12,50` without quotes (it was stored as 12.00 in a category "50"), and an
-    expense or income with a receiving wallet. A cell in quotes may follow a space.
+    than the header, one with an amount written `12,50` without quotes (it was stored as 12.00 in a category "50"), sent or
+    received, and an expense or income with a receiving wallet. A cell in quotes may follow a space.
   - Import: a CSV in an old encoding (Excel's plain "CSV" on Windows) is refused with what to do about it; its accented
     letters used to be destroyed. Excel's "Unicode Text" can be read.
   - Import: a file you corrected can be chosen again without reloading the page, and the confirmed import is the one
@@ -32,7 +32,7 @@ the last tag are used instead) and starts a new one. See [`docs/DEVELOPMENT.md`]
   - Two changes at the same moment (a category removed while a repeating entry falls due, two tags merged into each
     other, an entry saved while its wallet is deleted) no longer end in a server error for one of them. A category that is
     turned into an income category while an import, or the removal of another category, puts expenses into it no longer
-    ends up with them, and one name in two spellings can no longer be added twice at once.
+    ends up with them, and one name in two spellings can no longer be added twice at once, also by reconciling a wallet.
   - Budgets and the reconcile preview show the right amount in every browser: in HUF, IDR, PKR and 14 other currencies
     Firefox and Safari showed a hundredth of it, and in Chrome an RSD budget saved unchanged was stored 100 times as
     large. Upgrade note: Docker installations need nothing. If you run the app without Docker on Node 24.13 or older and
@@ -71,7 +71,7 @@ the last tag are used instead) and starts a new one. See [`docs/DEVELOPMENT.md`]
   - On a phone: an iPhone no longer zooms the page in when a field is tapped, pages with many currencies or very long
     names no longer scroll sideways, and the days under a chart no longer run into each other around the start and the
     end of a month. A long note on a very large day no longer sticks out of the chart. With a filter open, the page can no
-    longer be dragged aside on Android.
+    longer be dragged aside on Android. With dozens of categories in a month the split bar shows their shares again.
   - When a form is refused, the focus goes to the field at fault everywhere, so that a screen reader reads out what is
     wrong; registering, the account forms, exchange rates and budgets used to say nothing.
   - Sign-in: one browser can stay signed in over HTTPS and over plain HTTP on the same host name; before, the plain address
