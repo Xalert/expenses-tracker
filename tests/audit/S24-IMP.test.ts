@@ -1,8 +1,10 @@
 import { strToU8, zipSync } from "fflate";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { DB } from "@/db";
+import { buildBackup } from "@/server/export";
 import { previewImport, runImport } from "@/server/import";
 import { expandUploads } from "@/server/import-upload";
+import { listTags } from "@/server/tags";
 import { listTransactions } from "@/server/transactions";
 import { makeUser, useFreshDb } from "../helpers";
 
@@ -69,6 +71,20 @@ describe("S24 IMP", () => {
     expect((await listTransactions(user.id, {})).items).toEqual([
       expect.objectContaining({ walletName: "Cash", categoryId: user.cat("Food"), note: "lunch", tags: ["holiday"] }),
     ]);
+  });
+
+  it("IMP-9: the import announces and keeps apart the tags the database does, not those JavaScript would", async () => {
+    // İ lower-cases to i in Postgres only; a Σ at the end of a word lower-cases to ς in JavaScript only.
+    const names = ["İZİN", "izin", "ΦΟΡΟΣ", "φορος", "Trip", "TRIP"];
+    const rows = names.map((tag, i) => `2026-01-0${i + 1},expense,Cash,EUR,1,Food,x,,,,,,,${tag}`);
+    const r = await runImport(user.id, [FULL_HEAD, ...rows].join("\n"));
+    expect(r.tagsToCreate).toEqual(["İZİN", "ΦΟΡΟΣ", "φορος", "Trip"]);
+    const counts = async (userId: number) => (await listTags(userId)).map((t) => [t.name, t.transactionCount]).sort();
+    expect(await counts(user.id)).toEqual([["Trip", 2], ["İZİN", 2], ["ΦΟΡΟΣ", 1], ["φορος", 1]].sort());
+    // A backup brings the same tags back.
+    const bob = await makeUser(db, "bob@example.com");
+    expect((await runImport(bob.id, JSON.stringify(await buildBackup(user.id)))).tagsToCreate.sort()).toEqual([...r.tagsToCreate].sort());
+    expect(await counts(bob.id)).toEqual(await counts(user.id));
   });
 
   it("IMP-10: a blank first row is skipped like any other blank row", async () => {

@@ -6,7 +6,6 @@ import {
   categories,
   manualRates,
   recurringTransactions,
-  tags,
   transactions,
   transactionTags,
   transfers,
@@ -14,8 +13,7 @@ import {
   wallets,
   type CategoryKind,
 } from "@/db/schema";
-import { tagKey } from "@/lib/tags";
-import { ensureTagIds } from "./tags";
+import { ensureTagIds, missingTagNames } from "./tags";
 import { parseCsv, stripBom } from "@/lib/csv";
 import {
   IMPORT_MAX_BACKUP_BYTES,
@@ -481,8 +479,8 @@ type Plan = {
   budgetsToAdd: BudgetSpec[];
   /** Non-blocking notes from planning (e.g. rates the account already had for a date). */
   notices: ImportNotice[];
-  /** File tag indexes the account lacks that the import creates (used by an added entry, or listed by a backup). */
-  tagsToCreate: number[];
+  /** Names of the tags the account lacks that the import creates (used by an added entry, or listed by a backup). */
+  tagsToCreate: string[];
   entriesToAdd: EntrySpec[];
   transfersToAdd: TransferSpec[];
   duplicateTransactions: number;
@@ -804,15 +802,9 @@ async function planImport(tx: DBOrTx, userId: number, parsed: ParsedFile, opts: 
 
   // Tags: matched by name ignoring case; a missing one is created when an entry the import adds carries it, or when a
   // backup lists it. A duplicate entry adds nothing, not even its tags (import adds, never changes).
-  const existingTagIds = new Map<string, number>();
-  if (parsed.tags.length > 0) {
-    for (const t of await tx.select({ id: tags.id, name: tags.name }).from(tags).where(eq(tags.userId, userId))) {
-      existingTagIds.set(tagKey(t.name), t.id);
-    }
-  }
   const neededTags = new Set<number>(parsed.tags.flatMap((t, i) => (t.listed ? [i] : [])));
   for (const e of entriesToAdd) for (const i of e.tags ?? []) neededTags.add(i);
-  const tagsToCreate = [...neededTags].filter((i) => !existingTagIds.has(parsed.tags[i].key)).sort((a, b) => a - b);
+  const tagsToCreate = await missingTagNames(userId, [...neededTags].sort((a, b) => a - b).map((i) => parsed.tags[i].name), tx);
 
   // Report problems in file order (entries and transfers are interleaved in a CSV).
   const sortedProblems = sortByLocation(problems);
@@ -880,7 +872,7 @@ function summarize({ file: parsed, files }: ParsedSelection, plan: Plan | null):
     recurringToAdd: plan?.recurringToCreate.length ?? 0,
     duplicateRecurring: plan ? plan.recurringTargets.length - plan.recurringToCreate.length : 0,
     budgetsToAdd: plan?.budgetsToAdd.length ?? 0,
-    tagsToCreate: (plan?.tagsToCreate ?? []).map((i) => parsed.tags[i].name),
+    tagsToCreate: plan?.tagsToCreate ?? [],
     problems: problems.slice(0, MAX_PROBLEMS_SHOWN).map(publicLocation),
     problemCount: problems.length,
     notices: [...parsed.notices, ...(plan?.notices ?? [])].map(publicLocation),
@@ -1022,13 +1014,9 @@ async function writePlan(tx: DBOrTx, userId: number, parsed: ParsedFile, plan: P
   }
 
   // Tags: the ones to create (unused ones a backup lists too) and those the added entries carry, by name.
-  const tagNames = new Set<number>(plan.tagsToCreate);
-  for (const e of plan.entriesToAdd) for (const i of e.tags ?? []) tagNames.add(i);
-  const tagIdOf = await ensureTagIds(
-    userId,
-    [...tagNames].map((i) => parsed.tags[i].name),
-    tx,
-  );
+  const tagNames = new Set(plan.tagsToCreate);
+  for (const e of plan.entriesToAdd) for (const i of e.tags ?? []) tagNames.add(parsed.tags[i].name);
+  const tagIdOf = await ensureTagIds(userId, [...tagNames], tx);
 
   for (const chunk of chunks(plan.entriesToAdd)) {
     // Identity values are assigned in VALUES order within one INSERT, so the ascending ids line up with `chunk`.

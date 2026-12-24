@@ -998,6 +998,11 @@ for now, so none of this is queued)
   is not sticky: after ticking rows far down the list one scrolls back up to Apply. The amount range cannot say "in
   EUR only" (combine it with the Wallet filter).
 
+- *(2026-12-24)* **Tags with letters that JavaScript and Postgres lower-case differently** (İ; a Greek Σ at the end of a
+  word). The database's `lower()` says which names are one tag, and an import follows it. The pure rules in
+  `src/lib/tags.ts` use `toLowerCase`: an entry given both "ΦΟΡΟΣ" and "φορος", two tags to the database, keeps only the
+  first, and the entry form announces "İZİN" as a new tag when the save will use "izin". Wallet, category and group names
+  are compared in JavaScript everywhere, so they agree with themselves.
 - Without JavaScript the no-JS month select covers 24 months back and one ahead (plus the month in view); older
   months are reached with ‹.
 - The day-strip bars themselves stay about 10px wide at 375px (the hit areas now touch and are 48px tall); the
@@ -1168,9 +1173,8 @@ for now, so none of this is queued)
   all five projects (Chromium, Firefox, WebKit desktop; Chromium and WebKit phone), including the no-JS form;
   screenshots of the Add dialog with the Tags field, the day list with pills, the Tag chip, a filtered list and the
   Tags card at 375px and 1280px in light and dark, looked at by eye. Not checked: a screen reader on the suggestion
-  pills and the row names ("Tags: …"), a real phone keyboard over the Add sheet while the suggestions open, case
-  folding of non-ASCII names where JavaScript's `toLowerCase` and Postgres `lower()` disagree (the database's index
-  decides; the importer maps names back with SQL `lower()`), and the query time of the tag filter on a large account.
+  pills and the row names ("Tags: …"), a real phone keyboard over the Add sheet while the suggestions open, and the
+  query time of the tag filter on a large account.
 
 - **/reports month view (2026-12-02).** Checked: service tests on PGlite (`getMonthReport`: one currency, converted
   with a missing currency, wallet groups with an archived group and a cross-group transfer, archived wallet and

@@ -233,8 +233,7 @@ function parseBackup(body: string): ParsedFile {
     });
   }
 
-  // Tags: the account's list (optional; kept so unused tags survive), then each entry's names. One tag per name
-  // ignoring case, the first spelling wins.
+  // Tags: the account's list (optional; kept so unused tags survive), then each entry's names.
   const { tagFor } = specBuilder(out);
   data.tags?.forEach((t, i) => {
     const name = check(() => normalizeTagName(t.name), (m) => problem(`tags[${i}].name`, m));

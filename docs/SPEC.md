@@ -2411,8 +2411,8 @@ renameTag(userId, tagId, { name }): { tag: TagView; mergedFrom: string | null }
 //   renamed tag's old name when it was merged into `tag`
 deleteTag(userId, tagId): { name; transactionCount }      // NOT_FOUND for a missing / another user's tag
 normalizeTagName(value, field = "name"): string; normalizeTagList(value): string[]   // VALIDATION on `name` / `tags`
-// internal: resolveTagIds / setEntryTags (entry services), ensureTagIds (import), loadEntryTags (one query per 10 000
-// entry ids) / loadAllEntryTags (backup)
+// internal: resolveTagIds / setEntryTags (entry services), missingTagNames (the names ensureTagIds will create: the
+// import's preview) / ensureTagIds (import), loadEntryTags (one query per 10 000 entry ids) / loadAllEntryTags (backup)
 ```
 
 Changed elsewhere: `TransactionView.tags`, `TransactionInput.tags` (create / update / `createRecurringEntry`, field
@@ -2461,7 +2461,8 @@ query (not one per row).
   duplicate does **not** add its tags to the existing entry ("import adds, never changes"); a tag only skipped rows
   name is not created. A `tags` cell on a transfer row is a **problem** ("Transfers cannot have tags; leave it
   empty."), as on wallet and category rows. A file without the column imports as before. Across files of one
-  selection a tag is one tag per name ignoring case. The Statement Importer's CSV does not write the column.
+  selection a tag is one tag per name ignoring case, as the database's `lower()` sees it (its unique index;
+  JavaScript's `toLowerCase` differs for a few letters). The Statement Importer's CSV does not write the column.
 - **Backup**: per transaction `tags` (names) and a top-level `tags: [{ name }]` with every tag of the account (unused
   ones survive a round trip); both optional, version 1. Import: names checked like the services (problems at
   `tags[i].name` / `transactions[i].tags`); a listed tag the account lacks is created even when unused; entry tags as

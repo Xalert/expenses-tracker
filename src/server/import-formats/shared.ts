@@ -7,7 +7,7 @@ import { isServiceError } from "@/lib/errors";
 import type { GroupColor } from "@/lib/group-colors";
 import type { Frequency } from "@/lib/recurrence";
 import { currencyDecimals } from "@/lib/money";
-import { dedupeTagNames, tagKey, tagListProblem } from "@/lib/tags";
+import { dedupeTagNames, tagListProblem } from "@/lib/tags";
 import { MAX_CATEGORY_NAME_LENGTH } from "../categories";
 import { normalizeName } from "../_validate";
 
@@ -104,8 +104,6 @@ export type EntrySpec = {
 /** A tag the file names (on an entry, or in a backup's `tags` list); matched ignoring case, created when missing. */
 export type TagSpec = {
   name: string;
-  /** `tagKey(name)`. */
-  key: string;
   /** Backup: listed in the file's `tags` (created even when no added entry uses it, so unused tags survive). */
   listed?: boolean;
 };
@@ -183,7 +181,7 @@ export type ParsedFile = {
   /** Backup only: the file's `groups` list (normalized, one per name ignoring case); absent in older backups. */
   groups?: GroupSpec[];
   categories: CategorySpec[];
-  /** The tags the file names, one per name ignoring case (the first spelling wins). */
+  /** The tags the file names, one per spelling: the database says which are one tag (`missingTagNames`). */
   tags: TagSpec[];
   /** Backup only: the file's `manualRates` (absent in older backups); imported additively. */
   manualRates?: ManualRateSpec[];
@@ -312,16 +310,15 @@ export function specBuilder(out: ParsedFile) {
   // Seeded from what `out` already has, so it can also extend a merged selection.
   const walletByKey = new Map(out.wallets.map((w, i) => [w.key, i] as const));
   const categoryByKey = new Map(out.categories.map((c, i) => [c.key, i] as const));
-  const tagByKey = new Map(out.tags.map((t, i) => [t.key, i] as const));
+  const tagByName = new Map(out.tags.map((t, i) => [t.name, i] as const));
   return {
     /** The index of the tag `name` (already normalised), added on first use. */
     tagFor(name: string): number {
-      const key = tagKey(name);
-      let idx = tagByKey.get(key);
+      let idx = tagByName.get(name);
       if (idx === undefined) {
         idx = out.tags.length;
-        tagByKey.set(key, idx);
-        out.tags.push({ name, key });
+        tagByName.set(name, idx);
+        out.tags.push({ name });
       }
       return idx;
     },
