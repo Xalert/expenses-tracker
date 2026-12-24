@@ -1,6 +1,7 @@
 import type { Locator } from "@playwright/test";
+import { createCategory } from "@/server/categories";
 import { expect, expectNoHorizontalOverflow, hydrated, test } from "./support/fixtures";
-import { PASSWORD, seedEntry, seedGroup, seedRecurring, seedTransfer, seedWallet } from "./support/seed";
+import { PASSWORD, seedEntry, seedGroup, seedRecurring, seedTransfer, seedWallet, todayISO } from "./support/seed";
 
 // Every main page, with enough data to fill its cards, at 375px in both colour schemes: nothing scrolls sideways and
 // nothing logs a console error (the fixture checks that after each test).
@@ -89,6 +90,18 @@ test("PAGE-20: an open filter or calendar does not make the page wider than a ph
   await page.goto("/transactions?kind=expense");
   await hydrated(page);
   for (const name of ["Wallet", "Category", "Tag", "Amount"]) await open(page.getByRole("button", { name, exact: true }));
+});
+
+test("PAGE-21: very many categories in one month stay inside the split bar @phone-only", async ({ signedIn: page, user }) => {
+  const cash = await seedWallet(user.id, { name: "Cash", currency: "EUR" });
+  for (let i = 1; i <= 50; i++) {
+    await createCategory(user.id, { name: `Category ${i}`, kind: "expense" });
+    await seedEntry(user.id, { walletId: cash.id, kind: "expense", category: `Category ${i}`, amountMinor: i === 1 ? 100_000 : 1_000 });
+  }
+  for (const path of ["/categories", `/reports?month=${todayISO().slice(0, 7)}`]) {
+    await page.goto(path);
+    await expectNoHorizontalOverflow(page);
+  }
 });
 
 test("A11Y-1: every field has text of 16px or more on a touch screen @phone-only", async ({ signedIn: page, user }) => {
