@@ -73,8 +73,9 @@ export type PopoverProps = {
 
 /**
  * A small anchored popover: no portal, absolutely positioned under its anchor, or above it when there is no room
- * below (measured on open and again on resize, on scroll and when the panel's size changes). Renders nothing when
- * closed. Non-modal: Tab can leave it (which closes it), and it does not trap focus.
+ * below (measured on open and again on resize, on scroll and when the panel's size changes). Above, a panel higher than
+ * the room there is cut to it and scrolls. Renders nothing when closed. Non-modal: Tab can leave it (which closes it),
+ * and it does not trap focus.
  */
 export function Popover(props: PopoverProps) {
   const { open, trigger } = props;
@@ -161,9 +162,11 @@ function PopoverPanel({
     if (!el) return;
     const panel = el;
     function place() {
-      // Measure the unshifted panel: StrictMode runs this twice in development, and measuring an already shifted
-      // panel found a sub-pixel overflow and overwrote the shift with `translateX(0px)`.
+      // Measure the unshifted panel at its full height: StrictMode runs this twice in development, and measuring an
+      // already shifted panel found a sub-pixel overflow and overwrote the shift with `translateX(0px)`.
+      const { scrollTop } = panel;
       panel.style.transform = "";
+      panel.style.maxHeight = "";
       const rect = panel.getBoundingClientRect();
       const width = document.documentElement.clientWidth;
       let dx = 0;
@@ -171,12 +174,18 @@ function PopoverPanel({
       if (rect.left + dx < VIEWPORT_GUTTER) dx = VIEWPORT_GUTTER - rect.left;
       if (dx !== 0) panel.style.transform = `translateX(${Math.round(dx)}px)`;
 
-      const box = anchor.current;
-      if (box) {
-        setPlacement(
-          choosePlacement({ anchor: box.getBoundingClientRect(), bounds: visibleBounds(box), panelHeight: rect.height }),
-        );
-      }
+      const box = anchor.current?.getBoundingClientRect();
+      if (!anchor.current || !box) return;
+      const bounds = visibleBounds(anchor.current);
+      const next = choosePlacement({ anchor: box, bounds, panelHeight: rect.height });
+      // Above, the part that does not fit is out of reach: nothing scrolls back beyond its start (the calendar in the
+      // Add dialog lost its month switch). The panel scrolls itself then. Below, the page or the dialog can scroll on.
+      const room = box.top - PANEL_GAP - (bounds.top + VIEWPORT_GUTTER);
+      const cut = next === "above" && rect.height > room;
+      panel.style.maxHeight = cut ? `${room}px` : "";
+      panel.style.overflowY = cut ? "auto" : "";
+      panel.scrollTop = scrollTop;
+      setPlacement(next);
     }
     place();
 
@@ -185,14 +194,18 @@ function PopoverPanel({
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(place);
     };
+    // Not on the panel's own scrolling, which moves nothing (and `place` puts it back where it was, one more scroll).
+    const onScroll = (e: Event) => {
+      if (!(e.target instanceof Node) || !panel.contains(e.target)) schedule();
+    };
     window.addEventListener("resize", schedule);
-    window.addEventListener("scroll", schedule, true);
+    window.addEventListener("scroll", onScroll, true);
     const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(schedule);
     observer?.observe(panel);
     return () => {
       cancelAnimationFrame(frame);
       window.removeEventListener("resize", schedule);
-      window.removeEventListener("scroll", schedule, true);
+      window.removeEventListener("scroll", onScroll, true);
       observer?.disconnect();
     };
   }, [anchor]);

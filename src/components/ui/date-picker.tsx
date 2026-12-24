@@ -234,7 +234,15 @@ export function CalendarPanel({
   useEffect(() => {
     if (view !== "days" || !shouldFocus.current) return;
     shouldFocus.current = false;
-    cells.current.get(focusDate)?.focus({ preventScroll: true });
+    const cell = cells.current.get(focusDate);
+    cell?.focus({ preventScroll: true });
+    // A calendar cut to the room above its trigger scrolls itself (see Popover): keep the day in its view.
+    const panel = cell?.closest("[data-placement]");
+    if (!cell || !panel) return;
+    const day = cell.getBoundingClientRect();
+    const box = panel.getBoundingClientRect();
+    if (day.bottom > box.bottom) panel.scrollTop += day.bottom - box.bottom + 12;
+    else if (day.top < box.top) panel.scrollTop -= box.top - day.top + 12;
   }, [focusDate, view]);
 
   const maxMonth = max ? monthOf(max) : MAX_MONTH;

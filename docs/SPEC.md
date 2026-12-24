@@ -861,8 +861,11 @@ All primitives are exported from `@/components/ui`. They take normal HTML props 
   opens **above** the anchor instead (`bottom-full mb-2`, `data-placement="above"`) when the panel does not fit
   below and there is more room above (`choosePlacement`, a pure function exported from `popover.tsx`; room is
   measured against the viewport narrowed by every ancestor that clips overflow, e.g. the dialog's scrolling body,
-  with the 8px gap and 8px gutter). Measured before paint on open and again on window resize, on any scroll
-  (capture) and when the panel's own size changes (`ResizeObserver`; the date picker's month view is shorter).
+  with the 8px gap and 8px gutter). Above, a panel higher than that room is **cut to it and scrolls itself**
+  (`max-height`, `overflow-y: auto`): nothing scrolls back beyond its top, where the calendar has its month switch.
+  Below it keeps its height, since the page or the dialog can scroll on. The date picker keeps the focused day in the
+  view of a cut calendar. Measured before paint on open and again on window resize, on any scroll (capture) but the
+  panel's own, and when the panel's own size changes (`ResizeObserver`; the date picker's month view is shorter).
 - `FormError` `{ message? }` — form-level `role="alert"` banner. `Card`, `CardHeader { title; description?; actions? }`
   (title and description `wrap-anywhere`), `CardBody`. `Badge` `{ tone?: 'neutral'|'accent'|'income'|'expense'|'transfer'|'danger' }`
   (`accent` = `bg-accent-soft text-accent-soft-foreground`, 6.0:1; the accent itself is 3.8:1 on its soft fill).
@@ -879,15 +882,18 @@ All primitives are exported from `@/components/ui`. They take normal HTML props 
   at the bottom for the floating Add button) and the `@modal` slot — pages just render `PageHeader` + content.
 - Added by the redesign (see "UI direction" and "Screens"):
   - `Dialog` (client) `{ title; description?; onClose?; className?; children }` — the modal frame used by the
-    intercepted routes; a bottom sheet below `sm`. As built: `onClose` defaults to `router.back()`; `className`
+    intercepted routes; a bottom sheet below `sm`. As built: `onClose` defaults to `router.back()`, called **once**
+    however often the dialog is closed (the second click of a double click, Escape while a dismissed sheet still
+    slides out), or the page behind would be left as well; what is inside closes the dialog the same way with
+    `useCloseDialog()` (the Add form's Cancel, and its save). `className`
     replaces the desktop width (`sm:max-w-xl` by default; the Add dialog uses `sm:max-w-2xl`); the title is an
     `<h2>` the dialog is labelled by, `description` a line under it (`aria-describedby`). Focus goes to the panel
     on open and back to the previously focused element on close; Tab / Shift+Tab cycle inside; Escape is handled on
     `window`, after document-level handlers, so an open popover inside (the date picker) closes first and the
-    dialog stays. The page's scroll is locked on `<html>` (with scrollbar-width compensation). No portal (`fixed`,
-    `z-50`). **It renders nothing once `usePathname()` differs from the path it opened at**: a parallel slot keeps
-    its last content on a soft navigation to a URL it does not match, so a form that redirects on success, or a
-    link inside the dialog, would otherwise leave it open over the next page.
+    dialog stays; a click on the scrim while one is open does the same. The page's scroll is locked on `<html>` (with
+    scrollbar-width compensation). No portal (`fixed`, `z-50`). **It renders nothing once `usePathname()` differs from
+    the path it opened at**: a parallel slot keeps its last content on a soft navigation to a URL it does not match, so
+    a form that redirects on success, or a link inside the dialog, would otherwise leave it open over the next page.
     **Drag to close (bottom sheet, below `sm`):** the handle and the header row are one drag area (`touch-action:
     none` there only, so the body keeps scrolling and the gesture never fights it). A primary-button pointer-down
     there that is not on a button / link / field captures the pointer; the panel follows it downwards
@@ -1062,7 +1068,7 @@ at a time it has a currency switch (`?currency=XXX`, see `pickDefaultCurrency`).
     pages. A new `(app)` page needs its null page here; `tests/shell.test.tsx` fails until it has one. The full page and its intercepted copy render one shared body from
     the page's folder, `NewEntry` (`transactions/new/new-entry.tsx`), so the form is not forked. The dialog
     calls `requireUser()` itself. Since step 6 the dialog closes itself after a save
-    (`router.back()`, then `router.refresh()`) and its Cancel is `router.back()`; see /transactions/new. The Add
+    (`router.back()`, then `router.refresh()`) and its Cancel closes it like the ✕; see /transactions/new. The Add
     dialog ignores `?returnTo=`.
   - **Only a route that can never sit behind the Add dialog may be intercepted** (so: only `/transactions/new`,
     where N does nothing; `tests/audit/LIVE2-dialog-routes.test.ts`). Next.js intercepts a route for any request

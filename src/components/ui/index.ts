@@ -6,7 +6,7 @@ export { Card, CardBody, CardHeader } from "./card";
 export { ColorChoice } from "./color-choice";
 export { CurrencySwitch } from "./currency-switch";
 export { DatePicker, type DatePickerProps } from "./date-picker";
-export { Dialog, type DialogProps } from "./dialog";
+export { Dialog, useCloseDialog, type DialogProps } from "./dialog";
 export { EmptyState } from "./empty-state";
 export { ExpandableList, ExpandableRow, toggleOpen, useExpandableRow } from "./expandable-row";
 export { Field, FieldError } from "./field";

@@ -1,7 +1,17 @@
 "use client";
 
 import { usePathname, useRouter } from "next/navigation";
-import { useEffect, useId, useRef, useState, type PointerEvent, type ReactNode, type RefObject } from "react";
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type PointerEvent,
+  type ReactNode,
+  type RefObject,
+} from "react";
 import { cn } from "@/lib/cn";
 import { XIcon } from "./picker-icons";
 
@@ -33,6 +43,13 @@ export function sheetDragOutcome({ dy, height, velocity }: { dy: number; height:
   return velocity > FLICK_VELOCITY && dy >= FLICK_MIN_DISTANCE ? "close" : "stay";
 }
 
+const CloseContext = createContext<() => void>(() => {});
+
+/** Closes the dialog around the component, as its ✕ does. For a Cancel button in it, or after a save. */
+export function useCloseDialog(): () => void {
+  return useContext(CloseContext);
+}
+
 const FOCUSABLE =
   'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), ' +
   'textarea:not([disabled]), [tabindex]:not([tabindex="-1"]), [contenteditable="true"]';
@@ -60,9 +77,18 @@ function DialogPanel({ title, description, onClose, className, children }: Dialo
   const titleId = useId();
   const descriptionId = useId();
   const onCloseRef = useRef<() => void>(() => {});
+  // Going back happens once: the second click of a double click, or Escape while a dismissed sheet slides out, would
+  // leave the page behind the dialog as well.
+  const wentBack = useRef(false);
 
   useEffect(() => {
-    onCloseRef.current = onClose ?? (() => router.back());
+    onCloseRef.current =
+      onClose ??
+      (() => {
+        if (wentBack.current) return;
+        wentBack.current = true;
+        router.back();
+      });
   });
 
   // Focus in on open, back to where it was on close; lock the page's scroll meanwhile.
@@ -101,6 +127,9 @@ function DialogPanel({ title, description, onClose, className, children }: Dialo
   }, []);
 
   const drag = useSheetDrag(panelRef, () => onCloseRef.current());
+  // A press beside an open popover (the calendar) closes only that, like Escape. Noted on the press: by the time of the
+  // click the popover is gone.
+  const pressClosesPopover = useRef(false);
 
   // Keep Tab inside the panel.
   function onPanelKeyDown(e: React.KeyboardEvent) {
@@ -127,7 +156,16 @@ function DialogPanel({ title, description, onClose, className, children }: Dialo
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center sm:items-center sm:p-6">
       {/* The scrim: a click outside the panel closes, like Escape. Not focusable; the ✕ is the keyboard path. */}
-      <div aria-hidden="true" className="absolute inset-0 bg-scrim" onClick={() => onCloseRef.current()} />
+      <div
+        aria-hidden="true"
+        className="absolute inset-0 bg-scrim"
+        onPointerDownCapture={() => {
+          pressClosesPopover.current = Boolean(panelRef.current?.querySelector("[data-placement]"));
+        }}
+        onClick={() => {
+          if (!pressClosesPopover.current) onCloseRef.current();
+        }}
+      />
       <div
         ref={panelRef}
         role="dialog"
@@ -169,7 +207,7 @@ function DialogPanel({ title, description, onClose, className, children }: Dialo
           </div>
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 pt-2 pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:px-7 sm:pb-7">
-          {children}
+          <CloseContext value={() => onCloseRef.current()}>{children}</CloseContext>
         </div>
       </div>
     </div>

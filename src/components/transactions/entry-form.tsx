@@ -18,6 +18,7 @@ import {
   SubmitButton,
   buttonClasses,
   pillClasses,
+  useCloseDialog,
 } from "@/components/ui";
 import { BigAmount } from "@/components/ui/big-amount";
 import { CalendarIcon } from "@/components/ui/picker-icons";
@@ -203,6 +204,7 @@ export function EntryForm({
   kindHrefs?: Partial<Record<EntryKind, string>>;
 }) {
   const router = useRouter();
+  const closeDialog = useCloseDialog();
   const formId = useId();
   const formRef = useRef<HTMLFormElement>(null);
   const isDialog = variant === "dialog";
@@ -357,7 +359,7 @@ export function EntryForm({
       } else {
         // Refresh once the page behind is back, so it shows the new entry (back() is asynchronous).
         window.addEventListener("popstate", () => router.refresh(), { once: true });
-        router.back();
+        closeDialog();
       }
       return;
     }
@@ -367,7 +369,7 @@ export function EntryForm({
         ? (invalid.querySelector<HTMLElement>("input:checked") ?? invalid.querySelector<HTMLElement>("input"))
         : invalid;
     target?.focus();
-  }, [state, keepOpen, router, isInline, remount, txState, trState]);
+  }, [state, keepOpen, router, closeDialog, isInline, remount, txState, trState]);
 
   const byId = (id: string) => wallets.find((w) => String(w.id) === id);
   const wallet = byId(walletId);
@@ -783,7 +785,7 @@ export function EntryForm({
             Keep open for another
           </label>
           <div className="flex flex-col-reverse gap-2 sm:flex-row">
-            <Button variant="secondary" onClick={() => router.back()}>
+            <Button variant="secondary" onClick={closeDialog}>
               Cancel
             </Button>
             {canSubmit && (
