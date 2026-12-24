@@ -817,20 +817,21 @@ the account's "today", budgets, repeating entries, reports, tags, reconciliation
 home-screen install, Firefox / WebKit in the browser suite). Tick or remove an item when it is done; the details of
 each gap are under "Known gaps" below.
 
-**Releasing this round** (it is on the branch `next-features`, pushed as pull request #2, not on `main`)
+**Releasing this round** (on `main` since 2026-12-02, as pull request #2)
 
-- [ ] The owner reads the branch (and tries it on the demo database, `make demo`, and on their own data, `make personal`), then merges it into `main`.
+- [x] The owner reads the branch (and tries it on the demo database, `make demo`, and on their own data, `make personal`), then merges it into `main` (`7769097`).
 - [ ] Cut the release (`make release VERSION=0.2.0`; `CHANGELOG.md` "Unreleased" is written). The pushed workflows
   are the first run of the Firefox / WebKit projects on Linux and of the Dependabot config.
 - [ ] Upgrade the owner's own instance: `pg_dump` of `expenses` first, then the new image, then check that the
   migrations up to `0007_budgets-recurring-tags` applied.
 - [ ] Set the account's time zone under Account settings if it is empty: "today" follows it since this round.
 
-**Deploying to the owner's homelab** (the Compose changes of 2026-12-02 are on the branch `deploy/homelab-ready`;
+**Deploying to the owner's homelab** (the Compose changes of 2026-12-02 are on `main` since 2026-12-13, as pull request #10;
 the stack itself belongs in the homelab's own repository, which is private, so no address of it is written here)
 
-- [ ] Merge the branch before cutting `0.2.0` (the release item above): the homelab pins exact versions, and
-  `0.1.0` has neither these Compose changes nor the features since.
+- [x] Merge the branch before cutting `0.2.0` (`8c7bb3f`).
+- [ ] Cut `0.2.0` first (the release item above): the homelab pins exact versions, and `0.1.0` has neither these Compose
+  changes nor the features since.
 - [ ] In the homelab repository: a stack holding `deploy/compose.yaml` of that release tag, unchanged, and a `.env`
   with `EXPENSES_TRACKER_VERSION`, `POSTGRES_VERSION` (an exact `17.x-alpine`), `POSTGRES_PASSWORD`,
   `EXPENSES_TRACKER_PORT` (a free port on that host), `TRUST_PROXY=1`, `COMPOSE_PROFILES=backup-scheduled` and
