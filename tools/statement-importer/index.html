@@ -1838,7 +1838,7 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
           var queued = pendingWrites; pendingWrites = [];
           queued.forEach(function (w) { memWrite(w[0], w[1]); });
         }
-        resolveMemory(); renderAll();
+        resolveMemory(); listsChanged(); renderAll();
       }
     }
     function failed(e) {
@@ -1862,7 +1862,7 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
             if (added) saveConfig();
           } else S.config = cfg;
         } else if (waiting.config && (local.wallets.length || local.categories.length)) saveConfig();
-        arrived("config");
+        if (waiting.config) arrived("config"); else listsChanged();   // later: changed in another tab
         if (!waiting.accounts && !waiting.rules && !waiting.packs) renderAll();
       }, failed);
       accountsCol().onSnapshot(function (snap) {
@@ -2342,14 +2342,14 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
     if (!rule) return false;
     if (rule.kind === "transfer") {
       if (rule.direction !== row.direction) return false;
-      var k = wkey(rule.toWallet);
-      if (!walletByKey(k)) return false;   // the wallet is no longer in the list (archived in the tracker, or removed here)
+      var k = wkey(rule.toWallet), f = fileOf(row);
+      if (!walletByKey(k) || (f && f.wallet === k)) return false;   // no longer in the list (archived in the tracker, or removed here), or the statement's own
       row.kind = "transfer"; row.category = null; row.other = k;
     } else {
       if (rule.kind !== defaultKind(row)) return false;
       var cat = categoryFor(rule.kind, rule.category);
       if (!cat) return false;
-      row.kind = rule.kind; row.category = cat;
+      row.kind = rule.kind; row.category = cat; row.other = null;
     }
     row.ruleId = id;
     row.status = rule.confirmations >= 2 ? "remembered" : "remembered-once";
@@ -2424,8 +2424,8 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
   }
   function displayStatus(r) {
     if (r.pair && r.pair.role === "in") return "mirror";
+    if (rowProblem(r)) return "needs-choice";   // before "paired": the received amount of a pair can be cleared
     if (r.pair) return "paired";
-    if (rowProblem(r)) return "needs-choice";
     return r.status === "needs-choice" ? "confirmed" : r.status;
   }
   var STATUS_LABEL = { remembered: "remembered", "remembered-once": "remembered once", suggested: "suggested", guess: "best guess", "needs-choice": "needs choice",
@@ -2480,7 +2480,19 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
       });
     });
   }
+  /**
+   * Rows nobody has decided follow their merchant's rule as it is now: since they were read it may have come, changed, or
+   * named the statement's own wallet of the time. A merchant confirmed on this visit is left alone, because its other rows
+   * were offered that choice at that moment ("Apply my choice", perhaps undone).
+   */
+  function applyRules() {
+    allRows().forEach(function (r) {
+      if (r.userSet || r.pair || r.status === "confirmed" || S.confirmedKeys.has(Core.ruleDocId(r.key, r.direction))) return;
+      if (applyRule(r)) { r.hint = ""; r.confidence = null; }
+    });
+  }
   function runPairing() {
+    applyRules();
     leaveOutSameWalletMoves();
     var cands = [];
     S.files.forEach(function (f) {
@@ -2506,11 +2518,13 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
   }
   /** Rows dated before "Only from" are left out (and back in when the date moves), unless ticked or unticked by hand. */
   function applyFromDate() {
+    function before(r) { return !!S.fromDate && r.date < S.fromDate; }
+    // Transfers dated before are split first: that gives back their other rows, which may come earlier in the list.
+    allRows().forEach(function (r) { if (r.pair && r.pair.role === "out" && !r.userInclude && before(r)) unpair(r, false); });
     allRows().forEach(function (r) {
       if (r.userInclude) return;
-      var before = !!S.fromDate && r.date < S.fromDate;
-      if (before && r.include) { if (r.pair) unpair(r, false); r.include = false; r.offReason = "before " + S.fromDate; r.offByDate = true; }
-      else if (!before && r.offByDate) { r.include = true; r.offReason = null; r.offByDate = false; }
+      if (before(r) && r.include) { r.include = false; r.offReason = "before " + S.fromDate; r.offByDate = true; }
+      else if (!before(r) && r.offByDate) { r.include = true; r.offReason = null; r.offByDate = false; }
     });
   }
   function unpair(r, block) {
@@ -2530,6 +2544,16 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
     });
   }
 
+  /**
+   * The wallets or the categories changed (here or in another tab), or the memory arrived or was imported: work out again
+   * what hangs on them.
+   */
+  function listsChanged() {
+    S.files.forEach(function (f) { if (f.wallet && !walletByKey(f.wallet)) { f.wallet = null; f.walletSource = null; } });
+    S.files.forEach(assignRememberedWallet);
+    revalidatePairs(); runPairing();
+  }
+
   // --- user edits -------------------------------------------------------------------------------------------------
 
   var lastUndo = null;
@@ -2539,7 +2563,7 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
       return r.id !== row.id && r.key === row.key && r.direction === row.direction && !r.userSet && !r.pair;
     });
     if (!targets.length) return;
-    var saved = targets.map(function (r) { return { r: r, s: snapRow(r), userSet: r.userSet }; });
+    var saved = targets.map(function (r) { var s = snapRow(r); delete s.include; return { r: r, s: s }; });   // ticking is not part of the choice
     targets.forEach(function (r) {
       r.kind = row.kind; r.category = row.category; r.other = row.other; r.status = "confirmed";
       if (row.kind !== "transfer") { r.otherMinor = null; r.otherText = ""; }
@@ -2548,13 +2572,17 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
     var what = row.kind === "transfer" ? "a transfer with " + walletLabel(row.other) : row.category;
     toast("Set " + plural(targets.length, "other row") + " from " + row.merchant + " to " + what + ".", "Undo", function () {
       if (lastUndo !== saved) return;
-      saved.forEach(function (x) { Object.assign(x.r, x.s); x.r.userSet = x.userSet; });
+      saved.forEach(function (x) {
+        if (x.r.userSet) return;              // chosen by hand since
+        if (x.r.pair) unpair(x.r, false);     // as a transfer it may have found its other side
+        Object.assign(x.r, x.s);
+      });
       lastUndo = null;
       runPairing(); renderAll();
     });
   }
   function rowChanged(r, field, value) {
-    if (r.pair && field !== "note") unpair(r, true);
+    if (r.pair && field !== "note" && field !== "otherAmount") unpair(r, true);   // with another received amount it is still that transfer
     if (field === "include") { r.include = value; r.userInclude = true; if (value) r.offReason = null; }
     else if (field === "kind") {
       r.kind = value; r.userSet = true; r.category = null; r.other = null; r.otherMinor = null; r.otherText = ""; r.status = "needs-choice";
@@ -2562,6 +2590,7 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
       r.category = value || null; r.userSet = true;
       if (r.category) { r.status = "confirmed"; confirmRule(r); applySame(r); }
     } else if (field === "other") {
+      r.kind = "transfer"; r.category = null;   // splitting a pair gave the row back what it was before
       r.other = value || null; r.otherMinor = null; r.otherText = ""; r.userSet = true;
       // choosing the transfer wallet yourself re-allows a pair you split earlier
       S.unpaired.forEach(function (k) { var ids = k.split("|"); if (ids[0] === String(r.id) || ids[1] === String(r.id)) S.unpaired.delete(k); });
@@ -2570,7 +2599,7 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
       var w = walletByKey(r.other);
       r.otherText = value;
       r.otherMinor = w ? Core.decimalToMinor(String(value).trim().replace(",", "."), w.currency) : null;
-      if (!rowProblem(r)) { r.status = "confirmed"; confirmRule(r); }
+      if (!r.pair && !rowProblem(r)) { r.status = "confirmed"; confirmRule(r); }
     } else if (field === "accept") {
       r.status = "confirmed"; r.userSet = true; confirmRule(r); applySame(r);
     }
@@ -2589,7 +2618,7 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
 
   function rowsToSuggest(again) {
     return allRows().filter(function (r) {
-      return r.include && !r.pair && !r.userSet && r.kind !== "transfer" && displayStatus(r) === "needs-choice" && r.status === "needs-choice" && (again || !r.asked);
+      return r.include && !r.pair && !r.userSet && r.kind !== "transfer" && displayStatus(r) === "needs-choice" && (again || !r.asked);
     });
   }
   function ruleExamples() {
@@ -2614,8 +2643,10 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
     S.suggest = { running: true, ctl: null, thinking: true, received: 0, message: "", tone: "", done: 0, total: items.length };
     renderSuggest();
     var suggested = 0, guessed = 0, unsure = 0;
+    function stillHere(r) { return S.rows.get(r.id) === r; }   // its statement may be removed, or read again, while Claude answers
     for (var s = 0; s < items.length; s += SUGGEST_BATCH) {
-      var batch = items.slice(s, s + SUGGEST_BATCH);
+      var batch = items.slice(s, s + SUGGEST_BATCH).map(function (rs) { return rs.filter(stillHere); }).filter(function (rs) { return rs.length; });
+      if (!batch.length) continue;
       var prompt = Core.categorisePrompt({
         categories: S.config.categories, examples: ruleExamples(),
         items: batch.map(function (rs, i) {
@@ -2646,7 +2677,7 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
         var sg = answers.get(i);
         rs.forEach(function (r) {
           r.asked = true;
-          if (r.userSet || r.pair || r.status !== "needs-choice") return;
+          if (!stillHere(r) || r.userSet || r.pair || displayStatus(r) !== "needs-choice") return;
           var want = defaultKind(r), cat = sg ? sg.category : null, conf = sg ? sg.confidence : 0;
           // Claude named a category the list doesn't have for this direction (an expense category for money in, say):
           // the list's catch-all, when it has one, as a best guess rather than a row that blocks the download.
@@ -2811,9 +2842,9 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
         });
         savePacks(Array.from(all.values()));
       }
-      S.ui.memMsg = "Imported " + plural(m.accounts.length, "account") + " and " + plural(m.rules.length, "merchant rule") + ". They apply to statements you add from now on.";
+      S.ui.memMsg = "Imported " + plural(m.accounts.length, "account") + " and " + plural(m.rules.length, "merchant rule") + ". They apply to rows without a choice of yours and to statements you add from now on.";
       S.ui.memTone = "ok";
-      renderAll();
+      listsChanged(); renderAll();
     });
   }
 
@@ -3198,7 +3229,7 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
     var w = Core.readWallet({ name: name, currency: currency });
     if (!w) return "Enter a name (up to 60 characters) and a 3-letter currency code such as EUR.";
     if (walletByKey(wkey(w))) return "That wallet is already in the list.";
-    S.config.wallets.push(w); saveConfig();
+    S.config.wallets.push(w); saveConfig(); listsChanged();
     return "";
   }
   function newCategory(name, kind) {
@@ -3206,7 +3237,7 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
     if (!c) return { error: "Enter a category name of up to 40 characters." };
     var existing = categoryFor(kind, c.name);
     if (existing) return { name: existing };
-    S.config.categories.push(c); saveConfig();
+    S.config.categories.push(c); saveConfig(); listsChanged();
     return { name: c.name };
   }
   function bindEvents() {
@@ -3263,19 +3294,15 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
         var p = S.ui.trackerPreview;
         S.config = { wallets: p.wallets, categories: p.categories,
           loaded: { source: p.source, loadedAt: new Date().toISOString(), wallets: p.wallets.length, categories: p.categories.length } };
-        // wallets chosen for statements must stay available
-        S.files.forEach(function (f) { if (f.wallet && !walletByKey(f.wallet)) { f.wallet = null; f.walletSource = null; } });
-        saveConfig();
+        saveConfig(); listsChanged();
         S.ui.trackerPreview = null; S.ui.setupMsg = "Lists replaced."; S.ui.setupTone = "ok";
-        S.files.forEach(assignRememberedWallet);
-        revalidatePairs(); runPairing(); renderAll();
+        renderAll();
       } else if (t.id === "tracker-cancel") { S.ui.trackerPreview = null; S.ui.setupMsg = ""; renderSetup(); }
       else if (t.dataset.act === "del-wallet") {
         var k = t.dataset.key;
         S.config.wallets = S.config.wallets.filter(function (w) { return wkey(w) !== k; });
-        S.files.forEach(function (f) { if (f.wallet === k) { f.wallet = null; f.walletSource = null; } });
         allRows().forEach(function (r) { if (r.other === k && !r.pair) r.other = null; });
-        revalidatePairs(); saveConfig(); renderAll();
+        saveConfig(); listsChanged(); renderAll();
       } else if (t.dataset.act === "del-cat") {
         var kind = t.dataset.kind, name = t.dataset.name;
         S.config.categories = S.config.categories.filter(function (c) { return !(c.kind === kind && c.name === name); });
@@ -3286,7 +3313,7 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
       e.preventDefault();
       var err = addWalletFromSetup($("setup-wallet-name").value, $("setup-wallet-currency").value);
       S.ui.setupMsg = err || "Wallet added."; S.ui.setupTone = err ? "err" : "ok";
-      if (!err) { $("setup-wallet-name").value = ""; $("setup-wallet-currency").value = ""; S.files.forEach(assignRememberedWallet); }
+      if (!err) { $("setup-wallet-name").value = ""; $("setup-wallet-currency").value = ""; }
       renderAll();
       $("setup-wallet-name").focus();
     });
@@ -3319,12 +3346,10 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
         renderAll(); pump();
       } else if (act === "remove") {
         if (f.ctl) f.ctl.abort();
-        var removedSigs = sigIdsOf(f);
         rowsOf(f).forEach(function (r) { if (r.pair) unpair(r, false); S.rows.delete(r.id); });
-        removeChildren(f);
-        f.status = "removed";
+        f.status = "removed";   // this card only: the other currencies of a Revolut PDF have cards of their own
         S.files = S.files.filter(function (x) { return x !== f; });
-        remarkOverlaps(removedSigs);
+        remarkOverlaps([f.sigId]);
         runPairing(); renderAll();
       } else if (act === "add-wallet") {
         var added = Core.readWallet({ name: f.newWalletName, currency: f.currency });

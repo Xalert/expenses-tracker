@@ -91,8 +91,8 @@ edits.
 
 **2. Statements.** Multi-file picker + drag-and-drop, at most 50 files per page visit; a file already added (same
 name, size and date) is skipped. Each file becomes a card with a status chip (waiting → reading → extracting →
-N transactions / needs wallet / failed / stopped), a progress line, and Stop / Try again / Remove. Two files are
-extracted at a time.
+N transactions / needs wallet / failed / stopped), a progress line, and Stop / Try again / Remove (that card only: each
+currency of a Revolut PDF has its own). Two files are extracted at a time.
 
 - `.csv .tsv .txt`: decoded as UTF-8, or Windows-1250 when the bytes are not valid UTF-8. Long text is split into
   pieces of at most 60 000 characters on line boundaries, preferring to cut just before a line that starts with a
@@ -161,7 +161,8 @@ stays unticked pointing at a file that is gone; the other marks stay, and a row 
 user's choice.
 
 **"Only from"** (a date above the drop zone) leaves out every row dated earlier, in every statement, and hides those
-rows from the review table; ticking a row by hand keeps it.
+rows from the review table; ticking a row by hand keeps it. A transfer already paired stays while its money-out row is
+on or after the date; otherwise the pair is split and each of its rows goes by its own date.
 
 **3. Extraction prompt (Haiku, one call per text piece or image batch).** In order: one instruction line ("Extract
 the transactions from this bank or card statement text." / "The attached images are pages of one bank or card
@@ -201,8 +202,9 @@ document keeps a label (bank + "···· " + last four characters) and the walle
 statement?" listing only wallets in the statement's currency, plus "New wallet…" (name; the currency is the
 statement's; the CSV then creates it on import). Remembered → pre-filled with a "remembered" chip, changeable, and a
 change updates the memory. A remembered wallet that is no longer in the list (archived in the tracker, or removed
-here) is not used and the statement asks again; "Use these" clears a statement's wallet the new lists lack, and
-re-checks the transfers paired through it. Other statements in the batch with the same signature follow the choice ("same account").
+here) is not used and the statement asks again. When the lists change ("Use these", a wallet deleted in the panel, or
+either in another tab), a statement loses a wallet that is no longer in them and the transfers paired through it are
+checked again. Other statements in the batch with the same signature follow the choice ("same account").
 A statement without a signature says the choice applies only now. A Wise export that Claude reads (the PDF,
 `statement_<balance id>_<CUR>_<from>_<to>.pdf`) takes its identifier, bank and missing currency from the file name
 (`accountFromFileName`), exactly like the CSV the page reads itself: a jar's PDF prints the same holder and IBAN as its
@@ -226,11 +228,14 @@ jar move"; `tagWiseRow`), so they pair across wallets or are left out inside one
   other wallet and applies only while that wallet is still in the list (a wallet left out of the context file as
   archived is never added back by a rule).
 - Rules apply before Claude is asked. `confirmations ≥ 2` → applied silently ("remembered"); `= 1` → pre-selected
-  and marked "remembered once" with an Accept button.
+  and marked "remembered once" with an Accept button. Rows the user has not decided follow their rule as it is now:
+  every pairing pass (section 6) applies the rules again, so lists or a memory that arrive after the statement, an
+  imported memory file and a corrected wallet all count. A merchant confirmed on this visit is left alone then, because
+  its other rows were offered that choice at the time.
 - Rows without a usable rule are sent to Haiku once all statements have finished (a statement that finishes while
   a categorisation call runs is asked about when that call ends), grouped by (merchant key, direction) so each
-  merchant is asked once, at most 150 groups per call. The categorisation prompt lists the
-  categories as `kind: name`, up to 150 existing rules as `merchant → kind: category` examples (`pickExamples`: the
+  merchant is asked once, at most 150 groups per call; rows whose statement is removed meanwhile are skipped. The
+  categorisation prompt lists the categories as `kind: name`, up to 150 existing rules as `merchant → kind: category` examples (`pickExamples`: the
   most confirmed merchants of every category in turn, so each category is explained by its own examples — a bar
   under Drinks, a café under Eating Out — and not only by the busiest ones), the rows as
   `index | direction | merchant | description (≤120) | amount currency`, four rules (pick one listed category of the
@@ -246,7 +251,7 @@ jar move"; `tagWiseRow`), so they pair across wallets or are left out inside one
   …"), exported like a suggestion but flagged; no category → "needs choice", the only state that holds the download
   back. When Claude names a category the list does not have for that direction (an expense category for money
   coming in), the row gets the list's "Other" of the right kind as a best guess, if there is one. "Suggest
-  categories" asks again for every row still needing a choice.
+  categories" asks again for every row still needing a choice, also one whose category has left the list.
 - **Confirming** writes the rule: choosing a category or transfer wallet, Accept on a suggested, best-guess or
   remembered-once row, "Accept all suggestions" (suggested and remembered-once rows, not best guesses), and
   **exporting**: every included row still "remembered once" counts as accepted, and so does a suggestion Claude
@@ -255,7 +260,8 @@ jar move"; `tagWiseRow`), so they pair across wallets or are left out inside one
   rule replaces it with `confirmations: 1` (the user's change always wins); the same choice adds one confirmation, at
   most once per merchant and direction per page visit.
 - "Apply my choice to other rows from the same merchant" (on by default) sets the other rows with the same key and
-  direction that the user hasn't set themselves, and a toast says how many, with Undo.
+  direction that the user hasn't set themselves, and a toast says how many, with Undo: they get back what they had,
+  except a row the user has set since. Neither touches whether a row is ticked.
 - Direction decides the default kind and the kinds offered: an out row can be expense or transfer, an in row income
   or transfer (the app has no negative expenses).
 
@@ -274,11 +280,12 @@ names the holder itself). Ticking either row again keeps it. These rows are let 
 (unless the user ticked or unticked them) and left out again only if they still qualify, so once the two statements
 are given different wallets the move pairs as a transfer. The out row of a transfer between wallets becomes
 the transfer (from its wallet to the in row's wallet, dated on the out row) and the in row is excluded; both show
-"paired transfer". "Not a transfer" (or any edit to either row, or re-including the mirror) restores both rows as they
-were and stops that pair from forming again — until the user picks the transfer wallet on one of them themselves.
-Pairing re-runs when wallets or rows change. A cross-currency pair is never guessed from the amounts alone. A
-transfer the user sets to a wallet in another currency asks for the amount received (or sent, for an in row) in that
-currency.
+"paired transfer". "Not a transfer" (or any edit to either row except its note and the amount received, or re-including
+the mirror) restores both rows as they were and stops that pair from forming again — until the user picks the transfer
+wallet on one of them themselves. A row given another wallet is then a transfer to that wallet.
+Pairing re-runs when wallets, rows or the lists change, and when the memory arrives or a memory file is imported. A
+cross-currency pair is never guessed from the amounts alone. A transfer the user sets to a wallet in another currency
+asks for the amount received (or sent, for an in row) in that currency.
 
 **7. Review table.** One table, a group per statement (name, wallet, row count), 250 rows of each at first with
 "Show more"; it scrolls inside its own frame below 960 px. The columns have fixed widths (`table-layout: fixed` and a
@@ -354,7 +361,8 @@ ones.
 
 - No automatic import into the tracker (the artifact cannot reach a self-hosted server); the CSV is imported by
   hand at `/data`, where the app's duplicate skipping makes re-importing overlapping statements safe — as long as
-  the category and note of a row come out the same.
+  the category and note of a row come out the same, and a transfer has both its sides again: when the second set of
+  statements holds only one of them, that row is an income or an expense there and is imported on top of the transfer.
 - No exchange rates: a foreign-currency amount on a statement is imported in the account currency
   (`accountAmount`), with the original in the note.
 - Nothing from statements is stored anywhere by the page. Merchant names and a label per bank account (bank name

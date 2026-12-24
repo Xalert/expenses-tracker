@@ -1057,8 +1057,10 @@ for now, so none of this is queued)
   limit; Wise and Revolut PDF amounts without decimals are not read (`WISE_NUM`, `revMoney` need two decimals), and
   the Wise conversion wording for a zero-decimal currency ("Converted 100.00 EUR to 16,000 JPY") is assumed, not
   taken from a real export; the ING Business foreign amount and a Wise PDF page break inside a row are unchecked;
-  `exportItems` / `buildCsv` throw on a row with no category (the page blocks the download first). The fixes of that
-  sweep are in the repository only until the artifact is published again.
+  `exportItems` / `buildCsv` throw on a row with no category (the page blocks the download first).
+- **The published page lags the repository:** what the sweeps of 2026-12-09 and 2026-12-24 fixed is in the repository
+  only until the artifact is published again. Before that, the Wise PDF and Revolut readers should see a few real PDFs
+  (next gap).
 
 - **The readers of the banks' own formats (ING Romania, ING Business, Wise CSV and PDF, Revolut PDF) are tested on
   invented statements only.** On the owner's November 2026 Wise PDFs (80 rows in three statements) the running balance
@@ -1071,8 +1073,9 @@ for now, so none of this is queued)
 - **A local loop on real statements exists only as a one-off script** (2026-12-01): the page in the dev harness, the
   owner's memory seeded into the mock db, the real files set on the file input, and Haiku answered through the
   `claude -p` CLI with answers cached by prompt. It is not in the repository (it was written around real data).
-- **The page's own behaviour is checked by hand**: a scripted browser run of the dev harness (rules per direction,
-  packs, best guesses, export, reload) passed on 2026-12-01, but it is not part of `npm test` or the e2e suite.
+- **The page in a real browser is checked by hand**: `npm test` runs its script with fake elements, database and Claude
+  (`tests/audit/IMPORTER-page.test.ts`, `S24-STMT-*.test.ts`); layout, focus, drag-and-drop, the clipboard and downloads
+  are only seen in the dev harness (last walkthrough 2026-12-01; its self-checks in three engines 2026-12-24).
 - **Why the page once looked stuck on a full history is not known** (2026-12-01, ~24 000 rows without "Only from").
   Pairing across currencies was quadratic and is now linear; the other suspect is the categorisation of thousands of
   merchants (150 per Claude call, one call at a time), which only shows a counter.

@@ -238,8 +238,8 @@ export function pdfPage(lines: [number, string][][]): Any[] {
 
 // --- invented statements --------------------------------------------------------------------------------------------
 
-const RO_MONTHS: Record<string, string> = { "10": "octombrie", "11": "noiembrie", "12": "decembrie" };
-const roDate = (iso: string) => `${iso.slice(8)} ${RO_MONTHS[iso.slice(5, 7)]} ${iso.slice(0, 4)}`;
+const RO_MONTHS = ["ianuarie", "februarie", "martie", "aprilie", "mai", "iunie", "iulie", "august", "septembrie", "octombrie", "noiembrie", "decembrie"];
+const roDate = (iso: string) => `${iso.slice(8)} ${RO_MONTHS[Number(iso.slice(5, 7)) - 1]} ${iso.slice(0, 4)}`;
 /** An ING Romania export (Home'Bank CSV) of `holder`'s account, from `out` / `inn` / `card` rows. */
 export const ing = (holder: string, ...rows: string[][]): string =>
   ["Titular cont: DL " + holder + ",,,,,,,", "Data,,,Detalii tranzactie,Debit,,Credit,Balanta", ...rows.flat()].join("\n");
