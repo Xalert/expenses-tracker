@@ -15,7 +15,7 @@ import {
   type ReactNode,
 } from "react";
 import { DownloadIcon } from "@/components/shell/icons";
-import { buttonClasses, pillClasses } from "@/components/ui";
+import { buttonClasses, fieldText, pillClasses } from "@/components/ui";
 import { MonthGrid } from "@/components/ui/month-grid";
 import { ChevronIcon } from "@/components/ui/picker-icons";
 import { Popover } from "@/components/ui/popover";
@@ -370,8 +370,9 @@ function AmountPanel({
   }, []);
 
   const input = cn(
-    "h-11 w-full min-w-0 rounded-xl border bg-field px-3 text-sm text-foreground tabular-nums",
+    "h-11 w-full min-w-0 rounded-xl border bg-field px-3 text-foreground tabular-nums",
     "placeholder:text-muted-foreground focus:border-accent focus:outline-2 focus:outline-ring/40",
+    fieldText,
   );
   const field = (side: "min" | "max", label: string, ref: React.RefObject<HTMLInputElement | null>) => {
     const error = errors[side];
@@ -726,8 +727,9 @@ export function FilterChips({
               placeholder="Search notes, tags…"
               autoComplete="off"
               className={cn(
-                "h-11 w-full min-w-0 rounded-full border bg-field px-4 text-sm text-foreground sm:h-10",
+                "h-11 w-full min-w-0 rounded-full border bg-field px-4 text-foreground sm:h-10",
                 "placeholder:text-muted-foreground focus:border-accent focus:outline-2 focus:outline-ring/40",
+                fieldText,
                 params.q ? "border-accent" : "border-border",
               )}
             />

@@ -12,7 +12,7 @@ export { ExpandableList, ExpandableRow, toggleOpen, useExpandableRow } from "./e
 export { Field, FieldError } from "./field";
 export { FormError } from "./form-error";
 export { InsightCard, type InsightCardTone } from "./insight-card";
-export { Input, Textarea, controlClasses } from "./input";
+export { Input, Textarea, controlClasses, fieldText } from "./input";
 export { Label } from "./label";
 export { MonthGrid } from "./month-grid";
 export { PageHeader } from "./page-header";

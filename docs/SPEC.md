@@ -3318,7 +3318,9 @@ edited in place. Light and dark follow `prefers-color-scheme`. Fully usable at 3
 use `tabular-nums`. As built: the variable font (one file per subset covers 200–800), subsets `latin` +
 `latin-ext`, `display: swap`, CSS variable `--font-jakarta` on `<html>`, which `--font-sans` in `@theme` puts first
 in its fallback stack; the `.woff2` files land in `.next/static/media` and the CSS has no Google URL. Scale: page title 28px/800; big numbers 40–44px/800 (−0.03em); card numbers 26–28px/800; card
-titles 13px/600 muted; body 14px; small 12–13px.
+titles 13px/600 muted; body 14px; small 12–13px. The text in a field is 14px with a mouse and 16px on a touch screen
+(`fieldText` in `components/ui/input.tsx`): Safari on an iPhone zooms the page in on a focused field with smaller text and
+leaves it zoomed.
 
 **Theme tokens** (`src/app/globals.css`; the existing token names stay, so components keep using `bg-surface`,
 `text-muted-foreground` etc.; new tokens are added with matching `@theme inline` entries):

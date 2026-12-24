@@ -70,6 +70,40 @@ test("no horizontal overflow at 375px on the sign-in and register pages @phone-o
   }
 });
 
+test("A11Y-1: every field has text of 16px or more on a touch screen @phone-only", async ({ signedIn: page, user }) => {
+  // Safari on an iPhone zooms the page in on a focused field with smaller text, and leaves it zoomed.
+  await seedGroup(user.id, "Business");
+  const bank = await seedWallet(user.id, { name: "Bank", currency: "EUR", initialBalanceMinor: 1_000 });
+  const entry = await seedEntry(user.id, { walletId: bank.id, kind: "expense", category: "Food", amountMinor: 100 });
+  const small: string[] = [];
+  const measure = async () => {
+    const found = await page.evaluate(() =>
+      [...document.querySelectorAll<HTMLInputElement>("input, select, textarea")]
+        .filter((e) => !["hidden", "checkbox", "radio", "file"].includes(e.type) && parseFloat(getComputedStyle(e).fontSize) < 16)
+        .map((e) => `${location.pathname}${location.search} ${e.tagName.toLowerCase()} ${e.name || e.id}`),
+    );
+    small.push(...found);
+  };
+  const pages = [...PAGES, "/transactions/new?kind=transfer", `/transactions/${entry.id}/edit`, `/wallets/${bank.id}/edit`];
+  for (const path of pages) {
+    await page.goto(path);
+    await hydrated(page);
+    await measure();
+  }
+  await page.goto("/transactions");
+  await hydrated(page);
+  await page.getByRole("button", { name: /^Amount/ }).click();
+  await expect(page.locator("#list-amount-min")).toBeVisible();
+  await measure();
+  await page.context().clearCookies();
+  for (const path of ["/login", "/register"]) {
+    await page.goto(path);
+    await expect(page.getByLabel("Password")).toBeVisible();
+    await measure();
+  }
+  expect(small).toEqual([]);
+});
+
 test("the main pages render without console errors at 1280px", async ({ signedIn: page, user }) => {
   const bank = await seedWallet(user.id, { name: "Bank", currency: "EUR", initialBalanceMinor: 1_000 });
   await seedEntry(user.id, { walletId: bank.id, kind: "expense", category: "Food", amountMinor: 100 });
