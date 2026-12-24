@@ -1927,8 +1927,11 @@ per-bank presets) is **out of scope** for the app; the separate Statement Import
   gets "The backup is 70.2 MB; a backup can be at most 64 MB." (no advice to split it). Raise the Server Action /
   request body limit accordingly and reject anything larger with a clear message.
 - CSV reading is tolerant of what spreadsheets do to files: optional BOM, `,` / `;` / tab delimiter (auto-detected
-  from the header line, the first non-empty one), CRLF or LF, quoted cells with embedded newlines, header names case-insensitive and in
-  any order, unknown columns ignored, blank lines skipped. Broken quoting (a quote never closed, text after a closing
+  from the header line, the first one that is not blank), CRLF or LF, quoted cells with embedded newlines, header names case-insensitive and in
+  any order, unknown columns ignored, blank rows (nothing but empty cells or spaces, above the header too) skipped, cells
+  missing at the end of a row read as empty. A row with **more** cells than the header is a problem at that line, and the
+  only one reported for it: a separator in a cell without quotes (`12,50` in a comma-separated file) has moved its other
+  cells over. A blank extra cell counts too, since that is how such a row ends when its last column is empty. Broken quoting (a quote never closed, text after a closing
   quote) is a problem at that line; the reader then drops that record and resyncs on the next physical line, so the
   rows after it are still checked and every problem shows in one preview (a broken header stops there). Amounts go through `parseAmount` with the wallet's
   currency (so `12,50` works and too many decimals is an error). Dates: `YYYY-MM-DD` or `DD.MM.YYYY`; anything
@@ -2200,7 +2203,7 @@ Date,Wallet,Type,Category name,Amount,Currency,Note,Labels,Author
 ```ts
 // src/lib/csv.ts (pure)
 parseCsv(text, opts?: { delimiter?; maxRecords? }): { delimiter; records: { line; cells: string[] }[]; errors: { line; message }[] }
-//   (a broken record is left out of `records`; reading resumes on the next physical line)
+//   (a broken record is left out of `records`; reading resumes on the next physical line; blank rows are left out too)
 detectDelimiter(text) / stripBom(text) / toCsv(rows, opts?: { delimiter?; bom? = true; newline? = "\r\n" })
 escapeFormula(v) / unescapeFormula(v)
 // src/lib/backup-format.ts (pure): BACKUP_APP, BACKUP_VERSION = 1, BACKUP_LIMITS, backupSchema (zod), types Backup…,
@@ -2264,7 +2267,7 @@ type BrokenTransferRow = { direction; walletKey | null; currency | null; amountM
 //   ParsedFile.brokenTransferRows; WalletSpec gains archivedAt?, groupLoc?, detailsLoc? (where the file describes it)
 // src/server/import-formats/spendee.ts: parseSpendeeTimestamp(value, zone) → { date /* local date in zone */; instant; converted; shifted /* local date ≠ written date */ } | null,
 //   TRANSFER_PAIR_WINDOW_MS = 10 000, UNPAIRED_TRANSFER_CATEGORY = "Transfer"
-// helpers: readCsvTable (quoting errors, header → column map, missing columns, row limit), cellReader, specBuilder
+// helpers: readCsvTable (quoting errors, header → column map, missing columns, row limit, rows longer than the header), cellReader, specBuilder
 //   (walletFor / categoryFor by key), currencyCell, check, normalizeWalletName / normalizeCategoryName
 // src/server/import.ts: FORMATS = [backupFormat, spendeeFormat, transactionsCsvFormat] — first `detect` wins; the
 //   native CSV accepts anything, so it is last. planImport / summarize / writePlan never look at `format`.

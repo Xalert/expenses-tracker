@@ -348,23 +348,25 @@ export function specBuilder(out: ParsedFile) {
   };
 }
 
+const DELIMITER_NAME = { ",": "comma", ";": "semicolon", "\t": "tab" } as const;
+
 /**
- * Read a CSV file with a header row: quoting errors, an empty file, missing required columns and the row limit
- * become problems on `out` (and `null` is returned, except for quoting errors after the header: the broken records
- * are left out and the rest is returned, so their problems are reported too). Otherwise returns the column positions (by lower-cased
- * header name; the first occurrence wins) and the non-blank data rows.
+ * Read a CSV file with a header row: quoting errors, an empty file, missing required columns, the row limit and rows
+ * with more cells than the header become problems on `out` (and `null` is returned, except for quoting errors after the
+ * header and rows that are too long: those are left out and the rest is returned, so their problems are reported too).
+ * Otherwise returns the column positions (by lower-cased header name; the first occurrence wins) and the data rows.
  */
 export function readCsvTable<C extends string>(
   text: string,
   out: ParsedFile,
   columns: { required: readonly C[]; optional: readonly C[]; describe: (missing: C[]) => string },
 ): { col: Map<C, number>; rows: CsvRecord[] } | null {
-  const { records, errors } = parseCsv(text);
+  const { delimiter, records, errors } = parseCsv(text);
   // Quoting errors are problems, but the reader resyncs after each one, so the other rows are still checked (and
   // their problems reported in the same preview). A broken header, though, leaves nothing to read the rows with.
   out.problems.push(...errors.map((e) => ({ line: e.line, message: e.message })));
   if (errors.length && errors[0].line < (records[0]?.line ?? Infinity)) return null;
-  const [header, ...rest] = records;
+  const [header, ...rows] = records;
   if (!header) {
     out.problems.push({ message: "The file is empty." });
     return null;
@@ -380,7 +382,6 @@ export function readCsvTable<C extends string>(
     out.problems.push({ line: header.line, message: columns.describe(missing) });
     return null;
   }
-  const rows = rest.filter((r) => r.cells.some((c) => c.trim() !== ""));
   out.rowCount = rows.length;
   if (rows.length > IMPORT_MAX_ROWS) {
     out.problems.push({
@@ -388,7 +389,20 @@ export function readCsvTable<C extends string>(
     });
     return null;
   }
-  return { col, rows };
+  // A separator in a cell without quotes (12,50 in a comma-separated file) makes one cell two and moves the rest over:
+  // the amount would read as 12 and the category as 50. A blank last cell does not excuse such a row, it is where the
+  // empty note was. A row with fewer cells is fine: spreadsheets leave out the separators after its last filled one.
+  const fitting = rows.filter((r) => {
+    if (r.cells.length <= header.cells.length) return true;
+    out.problems.push({
+      line: r.line,
+      message:
+        `This row has ${r.cells.length} cells and the header ${header.cells.length}, so its cells may be under the wrong columns. ` +
+        `Put a cell that contains a ${DELIMITER_NAME[delimiter]} in double quotes${delimiter === "," ? ' ("12,50")' : ""}, or remove the extra cells.`,
+    });
+    return false;
+  });
+  return { col, rows: fitting };
 }
 
 /** Cell accessor for one row: an absent column or a short row reads as "". */

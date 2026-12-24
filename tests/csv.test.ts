@@ -17,7 +17,7 @@ describe("parseCsv", () => {
   });
 
   it("keeps empty cells, including a trailing one", () => {
-    expect(cells("a,,c\n,,\nx,")).toEqual([["a", "", "c"], ["", "", ""], ["x", ""]]);
+    expect(cells("a,,c\nx,")).toEqual([["a", "", "c"], ["x", ""]]);
   });
 
   it("handles quoted cells with delimiters, doubled quotes and embedded newlines", () => {
@@ -27,7 +27,7 @@ describe("parseCsv", () => {
       ["Smith, J", 'He said "hi"'],
       ["multi\nline\nnote", "x"],
     ]);
-    expect(cells('"",x\n"",""')).toEqual([["", "x"], ["", ""]]);
+    expect(cells('"",x\n')).toEqual([["", "x"]]);
   });
 
   it("reports the physical line each record starts on, across embedded newlines and blank lines", () => {
@@ -36,8 +36,10 @@ describe("parseCsv", () => {
     expect(cells(text)[1]).toEqual(["a\nb\nc", "1"]);
   });
 
-  it("skips blank lines", () => {
+  it("skips blank rows: empty lines, and rows of empty cells or spaces", () => {
     expect(cells("a\n\n\nb\n\n")).toEqual([["a"], ["b"]]);
+    expect(cells(',,\n"",""\na,b\n , ,\n1,2\n,')).toEqual([["a", "b"], ["1", "2"]]);
+    expect(parseCsv("  \n;;\na;b\n", { maxRecords: 0 }).records).toEqual([{ line: 3, cells: ["a", "b"] }]);
   });
 
   it("keeps a quote in the middle of an unquoted cell literally", () => {
@@ -83,8 +85,9 @@ describe("parseCsv", () => {
     expect(detectDelimiter("date\ttype\twallet")).toBe("\t");
     expect(detectDelimiter('"a;b;c;d",x,y')).toBe(",");
     expect(detectDelimiter("single")).toBe(",");
-    // Empty lines before the header are skipped, as the parser skips them.
+    // Blank lines before the header are skipped, as the parser skips them.
     expect(detectDelimiter("\r\n\ndate;type;wallet\n")).toBe(";");
+    expect(detectDelimiter("  \r\n\t\t\r\ndate;type;wallet\n")).toBe(";");
     expect(cells("a;b\n1,5;2,5")).toEqual([["a", "b"], ["1,5", "2,5"]]);
     expect(cells("a\tb\n\"x\ty\"\tz")).toEqual([["a", "b"], ["x\ty", "z"]]);
   });
