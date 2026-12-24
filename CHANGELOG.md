@@ -65,12 +65,18 @@ the last tag are used instead) and starts a new one. See [`docs/DEVELOPMENT.md`]
   - Adding entries with "Keep open for another": the next one can be typed while the last one is being saved (125.50 could be
     stored as 50), and a saved duplicate's amount and note no longer come back.
   - Entry form: when a save gets no answer (no connection, a restart or an update of the server), what was typed stays and a
-    message says that the save was not confirmed; it used to end on an error page. "Manage categories" and Back no longer
-    end on an empty page, and what was typed before is not shown to the next person who signs in in that tab.
+    message says that the save was not confirmed; it used to end on an error page. The list then shows what was stored as
+    soon as the server answers again. "Manage categories" and Back no longer end on an empty page, and what was typed before
+    is not shown to the next person who signs in in that tab.
+  - Entry form: a save that is refused when you are already typing the next entry, or have opened another row, names the
+    entry it is about and leaves what you are typing alone. An Add form left open overnight no longer stores "Today" under
+    the day before.
   - On the full Add page the Add button and N no longer empty the form, and what is chosen before the page has finished
-    loading counts. Duplicating an entry of an archived wallet no longer offers its amount in another currency.
-  - The calendar in the Transfer dialog has its month arrows again, a click beside it closes only the calendar, and a double
-    click on Cancel no longer leaves the page behind the dialog. Days of the neighbouring months are easier to read.
+    loading counts. Duplicating an entry of an archived wallet no longer offers its amount in another currency. Expense,
+    Income and Transfer on a wallet's page open that form for that wallet, no longer an older draft.
+  - The calendars in the Add dialog have their month arrows again, a click beside one closes only the calendar, and a double
+    click on Cancel no longer leaves the page behind the dialog. Days of the neighbouring months are easier to read. Escape
+    that ends an input method's composition (Japanese, Chinese) no longer closes the dialog.
   - Reconcile balance has a ± button, for keyboards without a minus (iPhone).
   - On a phone: an iPhone no longer zooms the page in when a field is tapped, pages with many currencies or very long
     names no longer scroll sideways, and the days under a chart no longer run into each other around the start and the

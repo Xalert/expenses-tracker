@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useActionState, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createCategoryFromEntryAction, type NewCategoryState } from "@/app/(app)/transactions/actions";
 import {
   Button,
@@ -22,8 +22,8 @@ import {
 } from "@/components/ui";
 import { BigAmount } from "@/components/ui/big-amount";
 import { CalendarIcon } from "@/components/ui/picker-icons";
-import { useActionDone } from "@/components/ui/use-action-done";
 import { useHydrated } from "@/components/ui/use-hydrated";
+import { useToday } from "@/components/ui/use-today";
 import { GroupDot } from "@/components/wallets/group-dot";
 import { OUTDATED_MESSAGE } from "@/lib/action-failure";
 import { cn } from "@/lib/cn";
@@ -31,14 +31,16 @@ import { addDays, formatDate } from "@/lib/dates";
 import { initialFormState, type FormState } from "@/lib/form";
 import { countOccurrencesAfter, isFrequency, unitLabel, type Frequency } from "@/lib/recurrence";
 import {
+  ONE_ENTRY_FIELDS,
   draftValues,
+  draftWasSaved,
   readEntryDraft,
   sanitizeDraft,
   saveEntryDraft,
   takeEntryDraft,
   type EntryDraft,
 } from "./entry-draft";
-import { withLostAnswer } from "./lost-answer";
+import { LOST_MESSAGE, refreshWhenAnswered, refusalOf, withLostAnswer } from "./lost-answer";
 import { NewCategoryInline } from "./new-category-inline";
 import { TagsField, type TagOption } from "./tags-field";
 
@@ -122,7 +124,7 @@ function WalletSelectOptions({ wallets, disabledId }: { wallets: WalletOption[];
  * with "Keep open for another", clears amount and note and stays.
  * `variant="inline"` is the in-place editor of a transactions-list row: no card, a compact amount, the footer outside
  * the form (`footerStart` holds the Delete form and the "Open as page" link), Cancel calls `onCancel`, and a result
- * with `ok` calls `onSaved(message)` (the inline update actions return form state instead of redirecting). Its ids
+ * with `ok` calls `onSaved` (the inline update actions return form state instead of redirecting). Its ids
  * carry `idPrefix` so they cannot clash with the Add dialog opened over the list; the posted names are unchanged.
  * The dialog's ids carry `idPrefix` too, "add-" by default: the floating Add button and N open it over any page,
  * including the full edit pages (entry, transfer, repeating entry), whose forms use the plain ids.
@@ -131,12 +133,16 @@ function WalletSelectOptions({ wallets, disabledId }: { wallets: WalletOption[];
  * selects it, without leaving the form) and "Manage categories" (a link to /categories that first saves what was
  * typed as a draft under `draftKey` in sessionStorage; the next form opened with the same key in this tab restores
  * it once). Switching between Transfer and Expense / Income keeps the typed amount.
+ *
+ * An answer can come late, when the user has begun the next entry, switched the kind, gone to another control or closed
+ * the form. It then takes nothing that was typed since and no focus, and a refusal names the entry it is about.
  */
 export function EntryForm({
   wallets,
   categories,
   initial,
-  today,
+  today: pageToday,
+  timeZone,
   transactionAction,
   transferAction,
   returnTo,
@@ -146,9 +152,11 @@ export function EntryForm({
   idPrefix = variant === "dialog" ? "add-" : "",
   onCancel,
   onSaved,
+  onRefused,
   footerStart,
   categoryAction = createCategoryFromEntryAction,
   draftKey,
+  asked,
   repeat,
   tags = [],
   kindHrefs,
@@ -161,6 +169,8 @@ export function EntryForm({
    * picker; passed in so it is in the account's zone and SSR and the browser agree.
    */
   today: string;
+  /** The user's zone: with it, "Today" goes on to the next day in a form that is left open over midnight. */
+  timeZone?: string | null;
   transactionAction?: Action;
   transferAction?: Action;
   returnTo: string;
@@ -173,8 +183,10 @@ export function EntryForm({
   idPrefix?: string;
   /** Inline: the Cancel button. */
   onCancel?: () => void;
-  /** Inline: called with the action's message after a successful save. */
-  onSaved?: (message?: string) => void;
+  /** Inline: called with the action's message after a successful save; `open` false when the form has been closed since. */
+  onSaved?: (message: string | undefined, open: boolean) => void;
+  /** Inline: called when the form had been closed by the time its save was refused, with what to say about it. */
+  onRefused?: (message: string) => void;
   /** Inline: shown at the start of the footer (outside the form, so it may hold its own <form>). */
   footerStart?: ReactNode;
   /** "+ New category": creates a category (`kind`, `name`). Defaults to `createCategoryFromEntryAction`. */
@@ -184,6 +196,11 @@ export function EntryForm({
    * restores it), with the user's id in it: the storage outlives signing out. None: no draft.
    */
   draftKey?: string;
+  /**
+   * What the form was opened for, when a link asks for a kind ("Income" on a wallet's page), as a key. It then takes only
+   * a draft of a form opened the same way; another one waits for the next form that was opened for nothing in particular.
+   */
+  asked?: string;
   /**
    * The Add form only: offer "Repeat" for an expense / income (posts `frequency`, `interval`, `endDate`; see
    * `createTransactionAction`). `frequency` preselects it (the "New" button of /recurring); default Never.
@@ -210,36 +227,84 @@ export function EntryForm({
     ...(transferAction ? (["transfer"] as const) : []),
   ];
 
+  const [keepOpen, setKeepOpen] = useState(false);
+  /** The names of the fields the user has changed since the last submit. */
+  const changed = useRef(new Set<string>());
+  /** Where the focus was once the save had been sent. */
+  const focusAtSubmit = useRef<Element | null>(null);
+  const onScreen = useRef(false);
+  /** A save got no answer: the entry may be stored, and the page behind the form does not show it. */
+  const unsure = useRef(false);
+  /** The draft was made while a save ran, of the entry that was being saved. */
+  const draftOfSave = useRef(false);
+  useEffect(() => {
+    onScreen.current = true;
+    return () => {
+      onScreen.current = false;
+      if (unsure.current) void refreshWhenAnswered(router.refresh);
+    };
+  }, [router]);
+
+  /** The save has gone through. */
+  function saved() {
+    if (draftKey && draftOfSave.current) draftWasSaved(draftKey, keepOpen ? changed.current : new Set());
+  }
+
   // Once the scripts run, an answer that never comes is a message on the form. The form in the page's HTML keeps the
   // bare Server Action: only that one posts without scripts, or before they have loaded.
   const hydrated = useHydrated();
-  const answered = (action: Action = noop) => (hydrated ? withLostAnswer(action) : action);
-  // Called with the result, not from the effect below: the refreshed list comes with it, and a row that the save moved
-  // to another day or month is gone from its place by then.
-  const inlineSaved = isInline ? ({ message }: FormState) => onSaved?.(message) : undefined;
-  const [txState, txFormAction, txPending] = useActionDone(answered(transactionAction), inlineSaved);
-  const [trState, trFormAction, trPending] = useActionDone(answered(transferAction), inlineSaved);
+  const answered = (action: Action = noop): Action =>
+    hydrated
+      ? async (prev, formData) => {
+          let result: FormState;
+          try {
+            result = await withLostAnswer(action)(prev, formData);
+          } catch (redirected) {
+            // Only `redirect()` gets here: saved, and the page is on its way to where it leads.
+            saved();
+            throw redirected;
+          }
+          // From here and not from the effect below, which does not run when the form is gone: closed since, or in a row
+          // that the save moved to another day or month (the refreshed list comes with the result).
+          if (result.ok) {
+            saved();
+            if (isInline) onSaved?.(result.message, onScreen.current);
+          } else if (!onScreen.current) {
+            if (result.message === LOST_MESSAGE) void refreshWhenAnswered(router.refresh);
+            onRefused?.(refusalOf(result));
+          }
+          return result;
+        }
+      : action;
+  const [txState, txFormAction, txPending] = useActionState(answered(transactionAction), initialFormState);
+  const [trState, trFormAction, trPending] = useActionState(answered(transferAction), initialFormState);
 
   const activeWallets = wallets.filter((w) => !w.archived);
   const firstWallet = (activeWallets[0] ?? wallets[0])?.id;
 
   // The entry being edited, as it was stored when the form opened (the Add form, which takes every kind, has none).
   const [stored] = useState(() => (transactionAction && transferAction ? undefined : JSON.stringify(initial)));
-  const usableDraft = (raw: unknown) =>
-    sanitizeDraft(raw, { kinds, walletIds: wallets.map((w) => w.id), categories, now: Date.now(), stored });
+  const usableDraft = () =>
+    draftKey
+      ? sanitizeDraft(readEntryDraft(draftKey), {
+          kinds,
+          walletIds: wallets.map((w) => w.id),
+          categories,
+          now: Date.now(),
+          stored,
+          asked,
+        })
+      : null;
   // A form that mounts in the browser (the dialog, an open row, a page reached by a link) starts from the draft that
   // "Manage categories" kept. The server cannot read it: a page it rendered applies it after mount, below.
-  const [draft] = useState(() => (hydrated && draftKey ? usableDraft(readEntryDraft(draftKey)) : null));
+  const [draft] = useState(() => (hydrated ? usableDraft() : null));
 
   // The choices below are React state. A first render that already carries a result (a refused save without JavaScript:
   // the server renders the page with it) starts from the values that were sent, never from `initial`, so the page shows
   // what was submitted next to the error about it.
-  const sent = trState.values ?? txState.values ?? draft?.values;
-  const sentKind: EntryKind | undefined = trState.values
-    ? "transfer"
-    : txState.values?.kind === "expense" || txState.values?.kind === "income"
-      ? txState.values.kind
-      : draft?.kind;
+  const posted = trState.values ? trState : txState.values ? txState : null;
+  const sent = posted?.values ?? draft?.values;
+  const sentKind = (posted ? posted.values!.kind : draft?.kind) as EntryKind | undefined;
   const sentWallet = (name: "walletId" | "fromWalletId" | "toWalletId") => {
     const id = sent?.[name];
     return id !== undefined && wallets.some((w) => String(w.id) === id) ? id : undefined;
@@ -263,6 +328,12 @@ export function EntryForm({
   // One wallet cannot be on both sides. While From is on it, To has no choice (and gets it back when From moves on).
   const toWalletId = chosenTo === fromWalletId ? "" : chosenTo;
   const [date, setDate] = useState(() => sent?.date ?? initial.date);
+  const today = useToday(pageToday, timeZone, (before, now) => {
+    // An entry that nobody has begun is one of the new day. One that is half typed, or being edited, keeps its date,
+    // which the form shows as "Yesterday" from now on.
+    const begun = ONE_ENTRY_FIELDS.some((name) => changed.current.has(name));
+    if (stored === undefined && !begun) setDate((d) => (d === before ? now : d));
+  });
   // Repeat (Add form only), likewise.
   const [frequency, setFrequency] = useState<Frequency | "never">(() =>
     sent?.frequency === undefined ? (repeat?.frequency ?? "never") : isFrequency(sent.frequency) ? sent.frequency : "never",
@@ -278,21 +349,20 @@ export function EntryForm({
     tags: initial.tags,
     ...sent,
   }));
-  const [keepOpen, setKeepOpen] = useState(false);
   // Categories made with "+ New category" since the page was rendered; the refreshed props bring them too (deduped).
   const [created, setCreated] = useState<CategoryOption[]>([]);
   const allCategories = [...categories, ...created.filter((c) => !categories.some((p) => p.id === c.id))];
-  // The pill of a category just created, focused once the picker has remounted with it checked. An effect, not a
+  // A category just created: once the picker has remounted with it, the focus that was in the name field (or on a pill)
+  // goes to the pill that is checked, unless the user is in another field by now. An effect, not a
   // requestAnimationFrame: the update runs inside the action's transition, which need not have committed by the next
   // frame (in Firefox and WebKit it often had not), so the callback found no pill and focus was lost.
-  const focusCreated = useRef<number | null>(null);
+  const justCreated = useRef<number | null>(null);
   useEffect(() => {
-    const id = focusCreated.current;
-    if (id === null) return;
-    const pill = formRef.current?.querySelector<HTMLInputElement>(`input[name="categoryId"][value="${id}"]`);
-    if (!pill) return;
-    focusCreated.current = null;
-    pill.focus();
+    if (justCreated.current === null) return;
+    const pill = (which: string) => formRef.current?.querySelector<HTMLInputElement>(`input[name="categoryId"]${which}`);
+    if (!pill(`[value="${justCreated.current}"]`)) return;
+    justCreated.current = null;
+    if (nothingFocused()) pill(":checked")?.focus();
   });
 
   const isTransfer = kind === "transfer";
@@ -300,6 +370,9 @@ export function EntryForm({
   const [dismissed, setDismissed] = useState<FormState | null>(null);
   const result = isTransfer ? trState : txState;
   const state = result === dismissed ? initialFormState : result;
+  // The last answer when it is a refusal of an entry the form does not show as it was sent: the kind has been switched
+  // since, or the next entry begun. Also a first render's, when the kind was switched before the scripts had loaded.
+  const [overtaken, setOvertaken] = useState<FormState | null>(() => (posted && posted !== result ? posted : null));
   // One save at a time, also after a switch of the kind: which fields belong to which save would be lost otherwise.
   const pending = txPending || trPending;
   const err = state.fieldErrors ?? {};
@@ -310,13 +383,13 @@ export function EntryForm({
   useEffect(() => {
     if (started.current) return;
     started.current = true;
-    // A draft comes back once, also when the first render has already used it.
-    const raw = draftKey ? takeEntryDraft(draftKey) : null;
+    const restored = sent ? draft : usableDraft();
+    // A draft comes back once. One that this form was not opened for waits (see `asked`).
+    if (draftKey && (restored || sent || !asked)) takeEntryDraft(draftKey);
     const form = formRef.current;
     if (hydrated || !form) return;
     // A page rendered by the server. Without a draft, what was chosen and typed in it before the scripts ran counts:
     // the browser keeps showing it, and React does not know.
-    const restored = sent ? null : usableDraft(raw);
     const next = restored?.kind ?? ((new FormData(form).get("kind") ?? kind) as EntryKind);
     const d = restored?.values ?? draftValues(form);
     setKind(next);
@@ -338,11 +411,11 @@ export function EntryForm({
   const amountInput = () => formRef.current?.elements.namedItem("amount") as HTMLInputElement | null | undefined;
 
   function saveDraft() {
-    if (draftKey) saveEntryDraft(draftKey, kind, formRef.current, Date.now(), stored);
+    if (!draftKey) return;
+    saveEntryDraft(draftKey, kind, formRef.current, Date.now(), stored, asked);
+    draftOfSave.current = pending;
   }
 
-  /** The names of the fields the person has changed since the last submit. */
-  const changed = useRef(new Set<string>());
   // Each action result is handled once, when it arrives (the other kind may be shown by then). A layout effect: in the
   // commit that brings the result, so that no key press comes in between (an Enter held down would save the same entry
   // again).
@@ -352,9 +425,16 @@ export function EntryForm({
     if (!arrived) return;
     handled.current.add(arrived);
     const form = formRef.current;
+    const focused = document.activeElement;
+    const inAField = Boolean(form?.contains(focused));
     if (!arrived.ok) {
-      // Refused: everything stays as it is, and focus moves to the first invalid control.
       if (arrived.message === OUTDATED_MESSAGE) saveDraft();
+      if (arrived.message === LOST_MESSAGE) unsure.current = true;
+      // Refused: everything stays as it is, and focus moves to the first invalid control, unless the user has gone on
+      // meanwhile.
+      const goneOn = changed.current.size > 0 || arrived !== result || (inAField && focused !== focusAtSubmit.current);
+      setOvertaken(goneOn ? arrived : null);
+      if (goneOn && inAField) return;
       const invalid = form?.querySelector<HTMLElement>('[aria-invalid="true"]');
       const target =
         invalid?.getAttribute("role") === "radiogroup"
@@ -374,29 +454,31 @@ export function EntryForm({
       }
       return;
     }
-    if (isInline) return; // `inlineSaved` has closed the row
+    if (isInline) return; // `onSaved` has closed the row
     // Saved: the next entry starts without the amount and the note (and never from `initial`, the copied entry). The
-    // person may have begun it while the save ran: what was typed since the submit stays.
-    for (const name of ["amount", "receivedAmount", "note"]) {
+    // person may have begun it while the save ran: what was typed since the submit stays. So do the tags (a run of
+    // holiday expenses shares them), also while a transfer is entered in between.
+    for (const name of ONE_ENTRY_FIELDS) {
       const input = form?.elements.namedItem(name);
       if (input instanceof HTMLInputElement && !changed.current.has(name)) input.value = "";
     }
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- reacting to the action's result, once
-    setTexts({});
+    setTexts((t) => ({ tags: t.tags }));
+    setOvertaken(null);
     if (!keepOpen) {
       // Refresh once the page behind is back, so it shows the new entry (back() is asynchronous).
       window.addEventListener("popstate", () => router.refresh(), { once: true });
       closeDialog();
       return;
     }
-    // Without Repeat, so a second save cannot make a second rule by accident. The tags stay (a run of holiday expenses
-    // shares them).
-    if (!changed.current.has("frequency")) setFrequency("never");
+    // Without Repeat, so a second save cannot make a second rule by accident.
+    if (!changed.current.has("frequency")) {
+      setFrequency("never");
+      setEvery("1");
+      setEndDate("");
+    }
     setDismissed(arrived === trState ? txState : trState);
-    // Back to the amount, unless the person has gone on to another text field meanwhile.
-    const active = document.activeElement;
-    const elsewhere = active instanceof HTMLInputElement && active.type === "text" && Boolean(form?.contains(active));
-    if (!elsewhere) amountInput()?.focus();
+    // Back to the amount, unless the user has gone on to another control of the form meanwhile.
+    if (!inAField) amountInput()?.focus();
     // When a result arrives, with the form as it is then.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [txState, trState]);
@@ -451,6 +533,7 @@ export function EntryForm({
           amountInput()?.focus();
           amountInput()?.select();
         }
+        focusAtSubmit.current = document.activeElement;
       }}
       // React resets a form once its action has run. This one keeps what is in it: a refused save is corrected, not
       // typed again, and after a save the effect above clears what belonged to that entry.
@@ -460,7 +543,8 @@ export function EntryForm({
     >
       <input type="hidden" name="returnTo" value={returnTo} />
       {isDialog && <input type="hidden" name="mode" value="dialog" />}
-      {!state.ok && <FormError message={state.message} />}
+      {overtaken && <FormError message={refusalOf(overtaken)} className="wrap-anywhere" />}
+      {!state.ok && state !== overtaken && <FormError message={state.message} />}
 
       {kinds.length > 1 && (
         <Segmented
@@ -627,10 +711,12 @@ export function EntryForm({
                 action={categoryAction}
                 idPrefix={idPrefix}
                 pillClassName={cn(dashedPill, focusRing)}
+                onOutdated={saveDraft}
                 onCreated={(c) => {
-                  focusCreated.current = c.id;
+                  justCreated.current = c.id;
                   setCreated((list) => [...list, c]);
-                  setCategoryId(String(c.id));
+                  // `categoryId` is the choice at the time of "Add": one made since stands.
+                  setCategoryId((now) => (now === categoryId ? String(c.id) : now));
                 }}
               />
               {/* Leaves the form: what was typed is kept as a draft and comes back when this form opens again. It takes
@@ -805,8 +891,9 @@ export function EntryForm({
           inside the padding, not at the edge). On a phone the footer is three stacked rows, too tall to pin over a
           sheet. */}
       <div className="space-y-3 border-t border-border pt-4 sm:sticky sm:-bottom-7 sm:z-10 sm:-mx-7 sm:-mb-7 sm:bg-surface sm:px-7 sm:pb-7">
-        <p role="status" className={cn("text-sm font-medium text-income", !state.ok && "sr-only")}>
-          {state.ok ? state.message : ""}
+        {/* Empty while the next save runs: the same words twice in a row are no news to a screen reader. */}
+        <p role="status" className={cn("text-sm font-medium text-income", state.ok ? "min-h-5" : "sr-only")}>
+          {state.ok && !pending ? state.message : ""}
         </p>
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <label className="inline-flex min-h-11 cursor-pointer items-center gap-2.5 text-sm font-medium text-foreground sm:min-h-0">
@@ -950,4 +1037,9 @@ function RepeatFields({
 
 async function noop(state: FormState): Promise<FormState> {
   return state;
+}
+
+/** No control has the focus, for instance because the one that had it is gone. */
+function nothingFocused(): boolean {
+  return !document.activeElement || document.activeElement === document.body;
 }

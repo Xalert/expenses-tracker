@@ -379,6 +379,7 @@ export default async function TransactionsPage({
           categories={categoryOptions}
           tags={editTagOptions}
           today={today}
+          timeZone={user.timeZone}
           returnTo={currentHref}
         >
           <DayList items={items} totals={totals} today={today} returnTo={currentHref} />

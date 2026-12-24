@@ -3,6 +3,8 @@
 import { useEffect, useRef, useState, useTransition } from "react";
 import type { NewCategoryState } from "@/app/(app)/transactions/actions";
 import { Button, FieldError, Input } from "@/components/ui";
+import { OUTDATED_MESSAGE } from "@/lib/action-failure";
+import { isComposing } from "@/lib/ime";
 import { withLostAnswer } from "./lost-answer";
 
 type Kind = "expense" | "income";
@@ -14,18 +16,22 @@ type Action = (prev: NewCategoryState, formData: FormData) => Promise<NewCategor
  * Cancel, creating a category of `kind` through `action` without leaving the form (it sits inside the entry
  * <form>, so it has no <form> of its own and its field has no `name`: nothing extra is posted). Enter adds, Escape
  * cancels (and does not close the dialog around it). On success `onCreated` gets the new category, which the form
- * selects, unless the person has cancelled or switched the kind meanwhile: the category then only joins the others.
+ * selects, unless the user has cancelled, picked another one or switched the kind meanwhile: the category then only
+ * joins the others.
  */
 export function NewCategoryInline({
   kind,
   action,
   onCreated,
+  onOutdated,
   idPrefix = "",
   pillClassName,
 }: {
   kind: Kind;
   action: Action;
   onCreated: (category: Created) => void;
+  /** The app has been updated since the page was opened, and only a reload helps: the form keeps what was typed. */
+  onOutdated: () => void;
   idPrefix?: string;
   /** The look of the closed "+ New category" pill (the form's dashed pill). */
   pillClassName: string;
@@ -36,6 +42,7 @@ export function NewCategoryInline({
   const [pending, startTransition] = useTransition();
   const inputRef = useRef<HTMLInputElement>(null);
   const toggleRef = useRef<HTMLButtonElement>(null);
+  const boxRef = useRef<HTMLDivElement>(null);
   const inputId = `${idPrefix}newCategoryName`;
   const noun = kind === "expense" ? "expense" : "income";
   // Counts the requests and the cancels: an answer that is not to the latest request has nothing to do here any more.
@@ -55,6 +62,7 @@ export function NewCategoryInline({
     startTransition(async () => {
       const result = await withLostAnswer(action)({}, data);
       if (current !== request.current) return;
+      if (result.message === OUTDATED_MESSAGE) onOutdated();
       if (result.ok && result.category) {
         setOpen(false);
         setName("");
@@ -62,7 +70,9 @@ export function NewCategoryInline({
         onCreated(result.category);
       } else {
         setError(result.fieldErrors?.name ?? result.message ?? "Could not add the category.");
-        inputRef.current?.focus();
+        // Back to the name, unless the user has gone on to another field of the form meanwhile.
+        const at = document.activeElement;
+        if (!at || at === document.body || boxRef.current?.contains(at)) inputRef.current?.focus();
       }
     });
   }
@@ -93,7 +103,7 @@ export function NewCategoryInline({
   }
 
   return (
-    <div className="w-full space-y-1.5">
+    <div ref={boxRef} className="w-full space-y-1.5">
       <label htmlFor={inputId} className="sr-only">
         New {noun} category name
       </label>
@@ -104,6 +114,7 @@ export function NewCategoryInline({
           value={name}
           onChange={(e) => setName(e.target.value)}
           onKeyDown={(e) => {
+            if (isComposing(e.nativeEvent)) return;
             if (e.key === "Enter") {
               // Not the entry form's submit.
               e.preventDefault();

@@ -15,6 +15,8 @@ import {
   type SetStateAction,
 } from "react";
 import { cn } from "@/lib/cn";
+import { isComposing } from "@/lib/ime";
+import { FormError } from "./form-error";
 
 type ListContext = {
   openId: string | null;
@@ -25,8 +27,13 @@ type ListContext = {
 type RowContext = {
   /** Close the row; focus goes back to its button unless `restoreFocus` is false. */
   close(opts?: { restoreFocus?: boolean }): void;
-  /** Close the row after a successful save and announce `message` in the list's status line. */
-  saved(message?: string): void;
+  /**
+   * Close the row after a successful save and announce `message` in the list's status line. `editorOpen` false: the
+   * editor that was saved has been closed since, so whatever is open now, this row or another, stays as it is.
+   */
+  saved(message?: string, editorOpen?: boolean): void;
+  /** The save of an editor that has been closed since was refused: `message` stands under the row until it is opened. */
+  refused(message: string): void;
   /**
    * The row is about to go away (a confirmed Delete): when it leaves the list, `message` is announced with the
    * focus move to the next row.
@@ -202,6 +209,7 @@ export function ExpandableRow({
   const openRef = useRef(open);
   const pageRef = useRef({ pathname: "", search: "" });
   const noticeRef = useRef<string | null>(null);
+  const [refusal, setRefusal] = useState<string | null>(null);
 
   useLayoutEffect(() => {
     openRef.current = open;
@@ -246,7 +254,7 @@ export function ExpandableRow({
     if (!open) return;
     // On window, so handlers on the document (the date picker's popover) see Escape first and can claim it.
     function onKeyDown(e: KeyboardEvent) {
-      if (e.key !== "Escape" || e.defaultPrevented) return;
+      if (e.key !== "Escape" || e.defaultPrevented || isComposing(e)) return;
       if (!(e.target instanceof Node) || !rowRef.current?.contains(e.target)) return;
       e.preventDefault();
       close();
@@ -258,13 +266,18 @@ export function ExpandableRow({
   const row = useMemo<RowContext>(
     () => ({
       close,
-      saved(message) {
-        close();
+      saved(message, editorOpen = true) {
+        if (editorOpen) {
+          // The user may be somewhere else by now (the Add dialog, the search): the focus is taken along only from here.
+          const at = document.activeElement;
+          close({ restoreFocus: !at || at === document.body || Boolean(rowRef.current?.contains(at)) });
+        }
         if (message) {
           announce(message);
           noticeRef.current = `${message}. It is no longer in this list.`;
         }
       },
+      refused: setRefusal,
       removing(message) {
         noticeRef.current = message;
       },
@@ -281,6 +294,7 @@ export function ExpandableRow({
         aria-controls={open ? panelId : undefined}
         {...{ [ROW_ATTR]: id }}
         onClick={() => {
+          setRefusal(null);
           focusOnOpen.current = !open;
           setOpenId((current) => toggleOpen(current, id));
         }}
@@ -294,6 +308,11 @@ export function ExpandableRow({
         {summary}
       </button>
       {after}
+      {refusal && !open && (
+        <div className="px-4 pb-3 sm:px-[18px]">
+          <FormError message={refusal} />
+        </div>
+      )}
       {open && (
         <div ref={panelRef} id={panelId} role="region" aria-label={panelLabel} data-expandable-open="">
           <ExpandableRowContext.Provider value={row}>{panel}</ExpandableRowContext.Provider>

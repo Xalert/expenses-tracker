@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useActionState, useEffect, useState, type KeyboardEvent } from "react";
+import { useActionState, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { DatePicker, Field, FormError, Input, SubmitButton, buttonClasses } from "@/components/ui";
 import { SignToggle } from "@/components/ui/sign-toggle";
 import { useFocusInvalid } from "@/components/ui/use-focus-invalid";
@@ -156,6 +156,12 @@ function ReconcileFields(props: ReconcileFormProps & { state: FormState }) {
   const v = state.ok ? {} : (state.values ?? {});
   const [text, setText] = useState(v.actualBalance ?? "");
   const [date, setDate] = useState(isValidDate(v.date) && v.date <= today ? v.date : today);
+  const inputRef = useRef<HTMLInputElement>(null);
+  // Typed before the scripts ran: the browser shows it, and the next render would write the older `text` over it.
+  useLayoutEffect(() => {
+    const typedEarly = inputRef.current?.value;
+    if (typedEarly) setText(typedEarly);
+  }, []);
 
   const tracked = balanceOnDate(props.initialBalanceMinor, props.closings, date);
   const typed = text.trim() === "" ? null : parseAmount(text, currency, { allowNegative: true });
@@ -168,6 +174,7 @@ function ReconcileFields(props: ReconcileFormProps & { state: FormState }) {
           <div className="flex items-center gap-2">
             <SignToggle inputId={RECONCILE_INPUT_ID} defaultNegative={isNegativeText(text)} />
             <Input
+              ref={inputRef}
               id={RECONCILE_INPUT_ID}
               name="actualBalance"
               inputMode="decimal"

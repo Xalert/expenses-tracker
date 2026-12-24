@@ -13,6 +13,7 @@ import {
   type RefObject,
 } from "react";
 import { cn } from "@/lib/cn";
+import { isComposing } from "@/lib/ime";
 import { XIcon } from "./picker-icons";
 
 export type DialogProps = {
@@ -117,7 +118,7 @@ function DialogPanel({ title, description, onClose, className, children }: Dialo
     // On window, so it runs after document-level handlers: an open popover inside (the date picker) closes on
     // Escape first and marks the event handled, and the dialog stays open.
     function onKeyDown(e: KeyboardEvent) {
-      if (e.key === "Escape" && !e.defaultPrevented) {
+      if (e.key === "Escape" && !e.defaultPrevented && !isComposing(e)) {
         e.preventDefault();
         onCloseRef.current();
       }

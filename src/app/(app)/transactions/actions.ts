@@ -114,6 +114,12 @@ function revalidateAll(walletIds: Iterable<number>) {
 
 type Parsed<T> = { ok: true; input: T } | { ok: false; state: FormState };
 
+/**
+ * The form was sent before its scripts had loaded, after a switch between Transfer and the others: what was posted are
+ * the fields of the kind it was opened with. The form comes back with those of the kind that was chosen.
+ */
+const WRONG_FIELDS = "The page was still loading. Check the entry and save it again.";
+
 async function parseTransaction(
   userId: number,
   formData: FormData,
@@ -230,6 +236,7 @@ function repeatedMessage(created: TransactionView, rule: RecurringView, added: n
 export async function createTransactionAction(_prev: FormState, formData: FormData): Promise<FormState> {
   const user = await requireUser();
   const values = formValues(formData);
+  if (values.kind === "transfer") return { message: WRONG_FIELDS, values };
   const parsed = await parseTransaction(user.id, formData, values);
   if (!parsed.ok) return parsed.state;
   const repeat = parseRepeat(formData, values);
@@ -323,6 +330,7 @@ export async function deleteTransactionAction(formData: FormData): Promise<void>
 export async function createTransferAction(_prev: FormState, formData: FormData): Promise<FormState> {
   const user = await requireUser();
   const values = formValues(formData);
+  if (values.kind === "expense" || values.kind === "income") return { message: WRONG_FIELDS, values };
   const parsed = await parseTransfer(user.id, formData, values);
   if (!parsed.ok) return parsed.state;
   let created: TransferView;

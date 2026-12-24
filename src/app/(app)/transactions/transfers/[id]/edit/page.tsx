@@ -60,8 +60,10 @@ export default async function EditTransferPage({
           note: t.note ?? "",
         }}
         today={todayInZone(user.timeZone)}
+        timeZone={user.timeZone}
         transferAction={updateTransferAction.bind(null, t.id)}
         returnTo={returnTo}
+        draftKey={`${user.id}:transfer-${t.id}`}
         submitLabel="Save changes"
         canTransfer
       />

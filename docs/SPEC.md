@@ -246,11 +246,17 @@ budgets explicitly, before the wallets and categories they point at.
     `todayISO()`, the server's local date); request code calls `todayInZone(user.timeZone)` once and passes the date
     on. Services never pick today themselves on a request path: `getDashboard` requires `month`, `getMonthInsights`
     and `getWalletMonth` require `today`, `monthDayN(month, today)` and the `list-params.ts` helpers require
-    `thisMonth`. Client components never read the clock for it: `EntryForm`, `DatePicker` / `CalendarPanel` take
-    `today`, `MonthGrid` takes `thisMonth` (the `MonthSwitcher` passes its `maxMonth`), each from the page that renders
-    them (a page's props are rendered fresh on every navigation; a layout's are not). Left on the server's clock on
-    purpose: the demo seed (`seedDemoData`, a script). The exchange-rate provider's "is this day final / capped at
-    today" logic (`getDailyRates`, `getProviderCurrencies`) is about the provider's days, not the user's: UTC dates.
+    `thisMonth`. Client components never read the clock for it during a render: `EntryForm`, `DatePicker` /
+    `CalendarPanel` take `today`, `MonthGrid` takes `thisMonth` (the `MonthSwitcher` passes its `maxMonth`), each from
+    the page that renders them (a page's props are rendered fresh on every navigation; a layout's are not).
+    **A form left open past midnight** (a phone brings an app back as it was left) goes on to the new day:
+    `useToday(today, timeZone, onNewDay?)` (`components/ui/use-today.ts`; used by `EntryForm` and, for the rows of a
+    list, by `InlineEditProvider`, which get the account's `timeZone` too) reads the clock every minute and when the page
+    is taken up again, and returns the later day. It does nothing for an account without a zone, or when the device was
+    on another day than the server to begin with. Charts, day headers and the like wait for the next page load.
+    Left on the server's clock on purpose: the demo seed (`seedDemoData`, a script). The exchange-rate provider's "is
+    this day final / capped at today" logic (`getDailyRates`, `getProviderCurrencies`) is about the provider's days, not
+    the user's: UTC dates.
 - **Profile (`/account`).** The user ID, email (add, change, remove) and first name / surname can be changed with
   the registration rules above. Changing the user ID or the email (an email added, changed or removed) needs the
   current password; the names alone do not. A change of letter case only is no change (values are stored
@@ -861,8 +867,11 @@ All primitives are exported from `@/components/ui`. They take normal HTML props 
   no portal: an absolutely positioned panel under `anchor` (the trigger's `relative` wrapper). Renders nothing when
   closed; closes on Escape (unless the panel already handled it with `preventDefault`), on pointer-down outside
   `anchor` and when focus moves outside it; returns focus to `trigger` unless the user clicked or tabbed elsewhere.
-  It shifts itself sideways (by its position, not by a transform) to stay 8px inside the viewport, so it never causes horizontal scroll at 375px. It
-  opens **above** the anchor instead (`bottom-full mb-2`, `data-placement="above"`) when the panel does not fit
+  An Escape that ends an input method's composition (Japanese, Chinese, …) closes nothing: neither this, nor the
+  `Dialog`, an `ExpandableRow` or "+ New category" (`isComposing(event)`, `lib/ime.ts`; there Enter is left alone too).
+  It shifts itself sideways (by its position, not by a transform) to stay 8px inside the viewport, so it never causes
+  horizontal scroll at 375px, and 8px inside every ancestor that clips overflow (the dialog would cut the arrow to the
+  next month off its calendar). It opens **above** the anchor instead (`bottom-full mb-2`, `data-placement="above"`) when the panel does not fit
   below and there is more room above (`choosePlacement`, a pure function exported from `popover.tsx`; room is
   measured against the viewport narrowed by every ancestor that clips overflow, e.g. the dialog's scrolling body,
   with the 8px gap and 8px gutter). Above, a panel higher than that room is **cut to it and scrolls itself**
@@ -970,7 +979,11 @@ All primitives are exported from `@/components/ui`. They take normal HTML props 
     closed row costs nothing. Escape closes the open row and focuses its button when the event's target is inside
     the row and nothing handled it first (listened on `window`, like `Dialog`, so an open date picker inside closes
     first). `useExpandableRow()` (inside a panel) gives `close({ restoreFocus? })` (Cancel; focus back to the row
-    button by default) and `saved(message?)` (close + announce). `toggleOpen(current, id)` is the pure click rule.
+    button by default), `saved(message?, editorOpen = true)` (close + announce; the focus is taken back to the button
+    only from the row itself, and with `editorOpen` false, when the editor that was saved has been closed since, nothing
+    is closed: the row that is open now is another one, or was opened again) and `refused(message)` (the save of an
+    editor that has been closed since was refused: a `FormError` under the closed row until the row is opened again).
+    `toggleOpen(current, id)` is the pure click rule.
   - `CurrencySwitch` `{ currencies; value; hrefFor(code) }`.
     As built (step 3): a `<nav aria-label="Currency">` (overridable with `aria-label`) holding a `Segmented`-styled
     track of `next/link`s (`scroll={false}`, `title` = the currency name, `aria-current="true"` on `value`); a `value`
@@ -1416,10 +1429,14 @@ at a time it has a currency switch (`?currency=XXX`, see `pickDefaultCurrency`).
       (`ConfirmDeleteForm`, danger text, `confirm()`, the delete action redirects back to the list URL) and "Open as
       page" (the edit page with `returnTo`) and **"Duplicate"** (`/transactions/new?from=<the row's id>` with `returnTo`;
       a transfer row passes its own leg) on the left, Cancel and Save (`form=`) on the right. Wallets, categories,
-      today, the list URL and the user's id (for the draft keys) reach every panel once through `InlineEditProvider`.
+      today, the zone, the list URL and the user's id (for the draft keys) reach every panel once through
+      `InlineEditProvider`.
       On `ok` the row closes, focus returns to its button, the message is announced and `router.refresh()` runs, also
-      when the save moves the entry to another day or out of the list (the form hears of it through `useActionDone`,
-      before the refreshed list takes the row away); errors show inline and focus the first invalid control.
+      when the save moves the entry to another day or out of the list (the form hears of it from the action itself,
+      before the refreshed list takes the row away); errors show inline and focus the first invalid control. An answer
+      that comes once the row has been closed (Cancel, another row opened) leaves what is open and the focus alone; a
+      refusal is then said under the row it is about ("The expense of 20.005 was not saved. Enter a valid amount in EUR
+      (up to 2 decimals).").
       **Focus** (`ExpandableRow`): opening a row by its button moves focus to the panel's first control (a radio
       group's checked option: the Expense / Income switch; a transfer's From). Each row button carries
       `data-expandable-row=<id>`. When a row that is open or holds the focus leaves the DOM (Delete; a Save that
@@ -1639,24 +1656,32 @@ at a time it has a currency switch (`?currency=XXX`, see `pickDefaultCurrency`).
   `date`, `note` (and the transfer fields), so the pills are radio inputs with those names.
   - As built (step 6): one `EntryForm` (`components/transactions/entry-form.tsx`) with `variant: 'page' | 'dialog'`
     serves the dialog (`NewEntry variant="dialog"` from the intercepted route), the full page and both edit pages;
-    it also takes `today` (the user's, `todayInZone(user.timeZone)` on the server, so the pills are in the account's zone and render the same on server and client).
+    it also takes `today` (the user's, `todayInZone(user.timeZone)` on the server, so the pills are in the account's zone
+    and render the same on server and client) and `timeZone`.
     **Dialog variant:** no `Card`; its element ids are prefixed `add-` (the `idPrefix` default for the dialog; names
     unchanged), since the Add button and N open it over any page, the full edit pages (entry, transfer, repeating
     entry) included, whose forms use the plain ids; posts a hidden `mode=dialog`. With it `createTransactionAction` /
     `createTransferAction` call `revalidatePath("/", "layout")` and return `{ ok: true, message }` instead of
     redirecting — `message` is "Added €12.40 to Food" or "Moved €20.00 from Cash to Revolut USD", formatted on the
     server. On `ok`: with "Keep open for another" checked, amount, Received and note are emptied (also the ones a
-    copy came with), Repeat goes back to Never, the rest stays, focus goes to the amount and the message shows in a
-    `role="status"` line in the footer; unchecked, it closes the dialog (`useCloseDialog`) and, on the `popstate` that
+    copy came with), Repeat goes back to Never (every 1, no end), the rest stays (the tags also over a transfer entered
+    in between), focus goes to the amount unless another control of the form has it, and the message shows in a
+    `role="status"` line in the footer (empty while a save runs, so that the same words twice in a row are said twice);
+    unchecked, it closes the dialog (`useCloseDialog`) and, on the `popstate` that
     follows, calls `router.refresh()`. **The next entry may be typed while the save runs:** with "Keep open" on, the
     amount is focused and selected as the form is sent, so typing replaces it, and what the person changed since
     (`onInput`) is neither emptied nor loses the focus; it can be sent once the first is saved, whichever kind. An older
-    refusal of the other kind (expense / income against transfer) is dropped with the save. The footer (status line,
+    refusal of the other kind (expense / income against transfer) is dropped with the save. **A refusal that comes when
+    the user has gone on** (a field changed since the form was sent, the kind switched, the focus moved to another
+    control) takes no focus and names the entry it is about, as it was sent, at the top of the form until the next
+    answer: "The expense of 12.34 was not saved. Choose a category." (`refusalOf` in
+    `components/transactions/lost-answer.ts`). The footer (status line,
     checkbox, Cancel, submit) sits outside the `<form>`; the submit joins it with `form=<id>` (Enter in a field still
     submits) and shows the pending state from `useActionState`. **Page variant** (full page, edit pages): a `Card`,
     Cancel links to `returnTo`, the actions redirect as before; the edit pages keep Delete in their header.
     **After a failed action nothing in the form changes**: React's reset of the form is cancelled (`onReset`), and
-    focus moves to the first `aria-invalid` control (the checked or first radio of a pill group); with a message only,
+    focus moves to the first `aria-invalid` control (the checked or first radio of a pill group; not when the user has
+    gone on, above); with a message only,
     that is scrolled into view, and focused when nothing else is. The result is handled in a layout effect, once, in the
     commit that brings it, so an Enter that is held down cannot save an entry twice. The choices kept in React state
     (kind, wallet, category, the transfer's From / To, date, Repeat) and the text fields' defaults start from the
@@ -1666,11 +1691,22 @@ at a time it has a currency switch (`?currency=XXX`, see `pickDefaultCurrency`).
     scripts run, an action that throws (no connection, a proxy's error page, a server error) is a message on the form
     instead of the app's error page, which would take everything typed with it: "No confirmation from the server: this
     may or may not have been saved. Check before you try again.", since the connection may also break after the save.
+    Once that form is closed (or had been before) the page behind it is refreshed, so that whoever checks sees what was
+    saved: as soon as the server answers again (`refreshWhenAnswered` asks `/api/health` every 5 s for 5 minutes),
+    since a refresh without a connection ends on the browser's own error page.
     When the server does not know the action (the app was updated since the page was opened) it asks for a reload, and
-    the form keeps a draft for that. Next.js's redirects pass through (`unstable_rethrow`). The form in the page's HTML
-    has the bare Server Action, the only one that can be posted without scripts.
+    the form keeps a draft for that (also when "+ New category" got that answer). Next.js's redirects pass through
+    (`unstable_rethrow`). The form in the page's HTML has the bare Server Action, the only one that can be posted
+    without scripts.
     **Before the scripts run** the full pages can be used already: what was chosen and typed by then counts (the form
-    reads its own fields once on mount), also what the browser restores after Back.
+    reads its own fields once on mount), also what the browser restores after Back. The type switch then changes no
+    fields, so an entry sent as another kind than the fields it was typed into is refused by both create actions (a
+    `kind` of the other sort: "The page was still loading. Check the entry and save it again.") and comes back as the
+    kind that was chosen.
+    **An open form belongs to the link that opened it** (`key` in `new-entry.tsx`: "from-<id>" or "new"): it is not made
+    anew when the entry it copies is deleted meanwhile. **Over midnight** (`timeZone`, `useToday`; see Auth → "Today")
+    the date of an Add form that nobody has begun moves on to the new day; an entry that is half typed, or edited, keeps
+    its date, which the pills then call "Yesterday".
     **Layout:** type switch = `Segmented` `name="kind"` (the transaction edit page offers Expense / Income, the
     transfer edit page no switch). Without JavaScript a radio cannot swap the fields, so on the full pages (`kindHrefs`, built by
     `kindSwitchHrefs` in `transactions/form-options.ts`) the `Segmented` is hidden (`noscript:hidden!`; its checked
@@ -1707,23 +1743,33 @@ at a time it has a currency switch (`?currency=XXX`, see `pickDefaultCurrency`).
     `transactions/actions.ts`; fields `kind`, `name`; `requireUser`, `createCategory`, errors through
     `serviceErrorState` so they land on `name`; on success `revalidatePath("/", "layout")` and `{ ok, message,
     category: { id, name, kind } }`) inside a transition (Add shows "Adding…"). An error shows under the field
-    (`FieldError`, `aria-invalid`) and focus returns to it. On success the field closes, the new category is added
-    to the form's list (kept in state, deduped by id against the refreshed props), selected (the picker remounts
-    with it checked) and focused. Cancelled, or with the kind switched, while it is being added, it only joins the list.
+    (`FieldError`, `aria-invalid`) and focus returns to it, unless another field of the form has it by then. On success
+    the field closes, the new category is added to the form's list (kept in state, deduped by id against the refreshed
+    props), selected unless another pill has been chosen since (the picker remounts with it checked), and the checked
+    pill takes the focus if nothing else has it. Cancelled, or with the kind switched, while it is being added, it only
+    joins the list.
     The action is an `EntryForm` prop (`categoryAction`, default the real action).
     **Manage categories keeps a draft:** when the link navigates in this tab (`onNavigate`, so not when it is opened in
-    a new one), `saveEntryDraft(draftKey, kind, form)` (`components/transactions/entry-draft.ts`) writes `{ kind,
-    values, savedAt, stored }` to sessionStorage under `entry-draft:<draftKey>` — `values` are the posted `amount`,
-    `receivedAmount`, `walletId`, `categoryId`, `fromWalletId`, `toWalletId`, `date`, `note`, `tags`, `frequency`,
-    `interval`, `endDate`, emptied ones included; `stored` is the entry as it was when an edit form opened. The next
+    a new one), `saveEntryDraft(draftKey, kind, form, now, stored, asked)` (`components/transactions/entry-draft.ts`)
+    writes `{ kind, values, savedAt, stored, asked }` to sessionStorage under `entry-draft:<draftKey>` — `values` are the
+    posted `amount`, `receivedAmount`, `walletId`, `categoryId`, `fromWalletId`, `toWalletId`, `date`, `note`, `tags`,
+    `frequency`, `interval`, `endDate`, emptied ones included; `stored` is the entry as it was when an edit form opened;
+    `asked` is what the Add form was opened for, below. The next
     form with that `draftKey` takes it (reads and removes) through `sanitizeDraft` — a kind the form offers, wallets
     that are in its list, a category of the draft's kind that still exists, `YYYY-MM-DD` dates, a frequency other than
-    Never, strings of at most 500 characters, at most an hour old, and made on the same `stored` values the entry has
-    now; anything else is dropped (field by field, or the whole draft). A form that mounts in the browser (the dialog,
-    an open row, a page reached by a link) starts from it, so focus lands as in any other opening; a page the server
-    rendered applies it once the scripts run. Keys, each starting with the user's id, since the storage outlives
+    Never, strings of at most 500 characters (the tags 1000), at most an hour old, and made on the same `stored` values
+    the entry has now; anything else is dropped (field by field, or the whole draft). An amount goes with its wallet: with
+    that archived meanwhile, the form would show it in another wallet's currency. A form that mounts in the browser (the
+    dialog, an open row, a page reached by a link) starts from it, so focus lands as in any other opening; a page the
+    server rendered applies it once the scripts run. **A form opened for one kind** (`?kind=`: the Expense, Income and
+    Transfer links of a wallet page) takes only a draft made in a form that was opened the same way (`asked` =
+    "<kind>:<wallet>"); any other one stays where it is for the next form opened without a kind (N, Add). **A draft made
+    while a save was running** goes when that save has gone through (`draftWasSaved`), or the saved entry would be
+    offered once more; what was typed for the next entry since stays. Keys, each starting with the user's id, since the
+    storage outlives
     signing out: the Add form, dialog and full page alike, `<user id>:new` (none for a copy); the expense / income edit
-    page `<user id>:edit-<id>`; the inline editor `<user id>:edit-<row id>-`; no key, no draft. Every storage access is
+    page `<user id>:edit-<id>`, the transfer's `<user id>:transfer-<id>`; the inline editor `<user id>:edit-<row id>-`;
+    no key, no draft. Every storage access is
     in `try/catch`: without storage the link simply navigates. The "Create one" link of the old empty state is gone
     (the inline creator replaces it).
     **Switching the kind keeps what was typed:** Transfer and Expense / Income render different amount inputs, so

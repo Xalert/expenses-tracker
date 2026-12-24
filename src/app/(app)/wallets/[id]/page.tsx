@@ -272,6 +272,7 @@ export default async function WalletPage({ params, searchParams }: Props) {
               categories={categoryOptions}
               tags={await tagOptions(user.id)}
               today={today}
+              timeZone={user.timeZone}
               returnTo={pageHref}
             >
               <DayList

@@ -67,6 +67,7 @@ export default async function EditTransactionPage({
         }}
         tags={await tagOptions(user.id)}
         today={todayInZone(user.timeZone)}
+        timeZone={user.timeZone}
         transactionAction={updateTransactionAction.bind(null, t.id)}
         returnTo={returnTo}
         submitLabel="Save changes"

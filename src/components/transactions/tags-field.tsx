@@ -74,10 +74,11 @@ export function TagsField({
   // focus a clicked button, so the blur would arrive with no related target).
   const [open, setOpen] = useState(defaultValue.trim() !== "");
   const inputRef = useRef<HTMLInputElement>(null);
-  // Typed before the scripts ran: the browser shows it, and the next render would write the older `value` over it.
+  // Typed (or emptied) before the scripts ran: the browser shows it, and the next render would write the older `value`
+  // over it.
   useLayoutEffect(() => {
     const typed = inputRef.current?.value;
-    if (!typed || typed === defaultValue) return;
+    if (typed === undefined || typed === defaultValue) return;
     setValue(typed);
     setOpen(true);
     // Once, on mount: a later `defaultValue` does not apply to a mounted field.

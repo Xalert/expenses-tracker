@@ -1,55 +1,12 @@
 import type { Locator, Page } from "@playwright/test";
 import { createCategory } from "@/server/categories";
-import { listTransactions, updateTransaction } from "@/server/transactions";
+import { updateTransaction } from "@/server/transactions";
+import { amount, holdPosts, note, openAddDialog, openDuplicate, pick, stored, wallets } from "./support/entry-form";
 import { expect, holdScripts, hydrated, outdatePage, signInContext, test } from "./support/fixtures";
-import { categoryByName, seedEntry, seedTransfer, seedUser, seedWallet, todayISO } from "./support/seed";
+import { categoryByName, seedEntry, seedTransfer, seedUser, todayISO } from "./support/seed";
 
-// The entry form while something else happens: a save still running, a draft waiting, a lost connection, the scripts
-// not loaded yet. The plain flows are in entries.spec.ts.
-
-/** Two EUR wallets and a USD one for `userId`. */
-async function wallets(userId: number) {
-  const bank = await seedWallet(userId, { name: "Bank", currency: "EUR", initialBalanceMinor: 100_000 });
-  const cash = await seedWallet(userId, { name: "Cash", currency: "EUR", initialBalanceMinor: 5_000 });
-  const usd = await seedWallet(userId, { name: "Dollars", currency: "USD", initialBalanceMinor: 20_000 });
-  return { bank, cash, usd };
-}
-
-const addDialog = (page: Page) => page.getByRole("dialog", { name: "Add transaction" });
-
-async function openAddDialog(page: Page) {
-  await hydrated(page);
-  // N works outside text fields only.
-  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
-  await page.keyboard.press("n");
-  await expect(addDialog(page)).toBeVisible();
-  return addDialog(page);
-}
-
-/** "Duplicate" in the row of the entry with `note`. */
-async function openDuplicate(page: Page, note: string) {
-  await hydrated(page);
-  await page.getByRole("button", { name: new RegExp(note) }).click();
-  await page.getByRole("link", { name: "Duplicate" }).click();
-  await expect(addDialog(page)).toBeVisible();
-  return addDialog(page);
-}
-
-const amount = (form: Locator) => form.locator('input[name="amount"]');
-const note = (form: Locator) => form.getByRole("textbox", { name: "Note" });
-/** A pill or a segment by its text. */
-const pick = (form: Locator, text: string) => form.locator("label").filter({ hasText: new RegExp(`^${text}$`) }).click();
-
-/** Holds every form post back until the returned function is called. */
-async function holdPosts(page: Page): Promise<() => void> {
-  let release = () => {};
-  const gate = new Promise<void>((resolve) => (release = resolve));
-  await page.route("**/*", async (route) => {
-    if (route.request().method() === "POST") await gate;
-    await route.continue();
-  });
-  return () => release();
-}
+// The entry form while something else happens: a draft waiting, a lost connection, the scripts not loaded yet. The
+// plain flows are in entries.spec.ts, answers that come late in entry-form-late.spec.ts.
 
 /** Counts the calls of `history.back()`: one too many also leaves the page behind the dialog. */
 async function countBacks(page: Page): Promise<() => Promise<number>> {
@@ -63,10 +20,6 @@ async function countBacks(page: Page): Promise<() => Promise<number>> {
   });
   return () => page.evaluate(() => (window as unknown as { backs: number }).backs);
 }
-
-/** The user's stored entries, newest first: [amount in minor units, note]. */
-const stored = async (userId: number) =>
-  (await listTransactions(userId)).items.sort((a, b) => b.id - a.id).map((t) => [t.amountMinor, t.note]);
 
 test.describe("Keep open for another", () => {
   test("FORM-1: after a copy is saved, its amount and note are gone, and Add does not save it again", async ({ signedIn: page, user }) => {
@@ -145,7 +98,8 @@ test.describe("Keep open for another", () => {
     await expect(dialog.getByRole("status")).toHaveText("Moved €20.00 from Bank to Cash");
     await pick(dialog, "Expense");
     await expect(amount(dialog)).toHaveValue("");
-    await expect(dialog.getByRole("textbox", { name: "Tags" })).toHaveValue("");
+    // The tags stay for the next entry, as after any other save.
+    await expect(dialog.getByRole("textbox", { name: "Tags" })).toHaveValue("holiday");
     await expect(dialog.locator('[aria-invalid="true"]')).toHaveCount(0);
   });
 

@@ -128,7 +128,7 @@ describe("UILIVE: amounts that must not break or overflow", () => {
       { date: "2026-11-01", currency: "KWD", netMinor: -12_345 },
     ];
     const html = renderToStaticMarkup(
-      <InlineEditProvider userId={1} wallets={[]} categories={[]} today="2026-11-09" returnTo="/transactions">
+      <InlineEditProvider userId={1} wallets={[]} categories={[]} today="2026-11-09" timeZone={null} returnTo="/transactions">
         <DayList items={[row({})]} totals={totals} today="2026-11-09" returnTo="/transactions" />
       </InlineEditProvider>,
     );
