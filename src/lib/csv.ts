@@ -88,7 +88,7 @@ export function parseCsv(
       }
       const ch = text[i];
       if (ch === '"' && cell.trim() === "") {
-        // Quoted cell: runs to the next lone quote; `""` is an escaped quote. Spaces before it (`, "12,50"`) do not count,
+        // Quoted cell: runs to the next lone quote; `""` is an escaped quote. Spaces around it (`, "12,50" ,`) do not count,
         // unless the quotes do not hold the whole cell (`, "Lunch" with Bob`): then they are characters like any other.
         const spaces = cell;
         const asText = () => {
@@ -136,7 +136,9 @@ export function parseCsv(
           broken = true;
           break;
         }
-        // After the closing quote only a delimiter, a line break or the end of the file may follow.
+        // After the closing quote only spaces and then a delimiter, a line break or the end of the file may follow.
+        const afterQuote = i;
+        while (i < n && text[i] !== delimiter && /[^\S\r\n]/.test(text[i])) i++;
         const next = text[i];
         if (i < n && next !== delimiter && next !== "\n" && next !== "\r") {
           if (spaces) {
@@ -144,7 +146,7 @@ export function parseCsv(
             continue;
           }
           errors.push({ line, message: "Unexpected text after a closing quote. Quotes inside a cell must be doubled (\"\")." });
-          i = nextLineStart(text, i);
+          i = nextLineStart(text, afterQuote);
           line++;
           broken = true;
           break;
