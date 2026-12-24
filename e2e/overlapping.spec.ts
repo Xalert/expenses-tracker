@@ -1,6 +1,6 @@
 import { sql } from "drizzle-orm";
 import { getDb, type DB } from "@/db";
-import { changeCategoryKind, deleteCategory, listCategories } from "@/server/categories";
+import { changeCategoryKind, createCategory, deleteCategory, listCategories, renameCategory } from "@/server/categories";
 import { runImport } from "@/server/import";
 import { reconcileWallet } from "@/server/reconcile";
 import { createRecurringEntry, materializeDueRecurring } from "@/server/recurring";
@@ -226,6 +226,25 @@ test.describe("a category turns from expense into income while expenses are put 
     expect(run).toMatchObject({ status: "fulfilled", value: { imported: true } });
     expect(await kinds(user.id)).toEqual([["expense", "expense"]]);
   });
+});
+
+test("RACE-7: one name in two spellings is given to two categories at once: the second is refused", async () => {
+  const user = await seedUser();
+  const pets = await createCategory(user.id, { name: "Pets", kind: "expense" });
+  // The unique index tells the spellings apart; the check that does not reads the categories there are.
+  const add = (name: string) => createCategory(user.id, { name, kind: "expense" });
+  for (const second of [await overlap(() => add("Garden"), () => add("garden")), await overlap(() => add("House"), () => renameCategory(user.id, pets.id, { name: "house" }))]) {
+    expect(String(second.status === "rejected" && second.reason)).toMatch(/You already have an expense category called/);
+  }
+  const names = (await listCategories(user.id)).map((c) => c.name);
+  expect(names.filter((n) => /^(garden|house|pets)$/i.test(n)).sort()).toEqual(["Garden", "House", "Pets"]);
+});
+
+test("RACE-8: a category is added while an import that names it runs: the import uses it", async () => {
+  const user = await seedUser();
+  const csv = "date,type,wallet,currency,amount,category\n2026-01-01,expense,Cash,EUR,1.00,Garden\n";
+  const second = await overlap(() => createCategory(user.id, { name: "Garden", kind: "expense" }), () => runImport(user.id, csv));
+  expect(second).toMatchObject({ status: "fulfilled", value: { imported: true, categoriesToCreate: [] } });
 });
 
 test("R2-SRV-7: an entry is saved with two tags while one is merged into the other: both finish", async () => {
