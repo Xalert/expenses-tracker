@@ -1,4 +1,4 @@
-import { shiftMonth } from "@/lib/dates";
+import { formatMonth, shiftMonth } from "@/lib/dates";
 import { expect, hydrated, test } from "./support/fixtures";
 import { currentMonth, seedEntry, seedWallet, todayISO } from "./support/seed";
 
@@ -134,6 +134,26 @@ test.describe("/transactions rows", () => {
     answer();
     await expect(page).toHaveURL(/[?&]category=\d+,\d+,\d+$/);
     await expect(page.getByText("5 match your filters")).toBeVisible();
+  });
+
+  test("PAGE-19: the month keys pressed before the list has answered add up", async ({ signedIn: page, user }) => {
+    await threeEntries(user.id);
+    await page.goto("/transactions");
+    await hydrated(page);
+    let answer = () => {};
+    const pressed = new Promise<void>((resolve) => (answer = resolve));
+    await page.route(/[?&]month=/, async (route) => {
+      await pressed;
+      await route.continue();
+    });
+    for (let i = 0; i < 3; i++) await page.keyboard.press("[");
+    await page.keyboard.press("]");
+    const month = shiftMonth(currentMonth(), -2);
+    // The filter row shows it at once.
+    await expect(page.getByRole("button", { name: /^Month:/ })).toContainText(formatMonth(month));
+    answer();
+    await expect(page).toHaveURL(new RegExp(`[?&]month=${month}$`));
+    await expect(page.getByText(`Nothing in ${formatMonth(month)}.`)).toBeVisible();
   });
 
   test("PAGE-6: after a search the box keeps the focus and what is typed on; Clear and Back rewrite it", async ({ signedIn: page, user }) => {

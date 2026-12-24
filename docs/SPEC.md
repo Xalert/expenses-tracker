@@ -1336,10 +1336,11 @@ at a time it has a currency switch (`?currency=XXX`, see `pickDefaultCurrency`).
       narrow phone. An empty month's empty state offers "‹ previous", "All time" and "next ›". The neighbours come from
       `neighbourMonths(params, month, thisMonth)` (`list-params.ts`), whose `prev` is null at `FIRST_PERIOD_MONTH`
       (1901-01): no "‹" link, `[` key or previous button there.
-    - **Keyboard** (`MonthStepShortcut`, client, renders nothing): `[` = previous, `]` = next month, `T` = back to
-      this month, through `monthStepShortcut(event)` (`lib/shortcuts.ts`; same guards as `isNewEntryShortcut`) and
-      `router.push(href, { scroll: false })`. `[` / `]` are off when the view is not a single month, `T` when it is
-      already the current month; all are off while a modal dialog is open or a row is open for editing.
+    - **Keyboard** (`MonthStepShortcut`, client, part of `FilterChips`, renders nothing): `[` = previous, `]` = next
+      month, `T` = back to this month, through `monthStepShortcut(event)` (`lib/shortcuts.ts`; same guards as
+      `isNewEntryShortcut`). They step from the month the filter row shows, so quick presses add up like quick picks.
+      `[` / `]` are off when the view is not a single month, `T` when it is already the current month; all are off while
+      a modal dialog is open or a row is open for editing.
     - **Day strip** (`DayStrip`, server): shown when `stripMonth(view)` is a month — the month in view, or the month
       of a single selected day (`from = to`) — and the list is not empty or a day is selected (no strip for all
       time, other ranges or a month with no entries). Currency: the filtered wallet's (no switch then), else

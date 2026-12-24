@@ -8,7 +8,6 @@ import { DayList } from "@/components/transactions/day-list";
 import { DayStrip } from "@/components/transactions/day-strip";
 import { FilterChips } from "@/components/transactions/filter-chips";
 import { MonthLinks } from "@/components/transactions/month-links";
-import { MonthStepShortcut } from "@/components/transactions/month-step-shortcut";
 import { InlineEditProvider } from "@/components/transactions/inline-edit";
 import { NoScriptFilters } from "@/components/transactions/no-script-filters";
 import {
@@ -346,12 +345,6 @@ export default async function TransactionsPage({
           />
         </noscript>
       )}
-
-      <MonthStepShortcut
-        prevHref={months?.prev?.href ?? null}
-        nextHref={months?.next.href ?? null}
-        currentHref={currentMonthHref}
-      />
 
       {stripNode}
 

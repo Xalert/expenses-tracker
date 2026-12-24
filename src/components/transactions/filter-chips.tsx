@@ -23,7 +23,17 @@ import { cn } from "@/lib/cn";
 import { amountRangeLabel, type AmountRangeErrors } from "@/lib/amount-filter";
 import { FIRST_PERIOD_MONTH, formatMonth, shiftMonth } from "@/lib/dates";
 import { GroupDot } from "@/components/wallets/group-dot";
-import { listHref, monthHref, parseListParams, resolveView, toggleIdHref, viewLabel, type ListParams } from "./list-params";
+import {
+  listHref,
+  monthHref,
+  neighbourMonths,
+  parseListParams,
+  resolveView,
+  toggleIdHref,
+  viewLabel,
+  type ListParams,
+} from "./list-params";
+import { MonthStepShortcut } from "./month-step-shortcut";
 import { NO_SCRIPT_AMOUNT_ID, NO_SCRIPT_MONTH_ID } from "./no-script-filters";
 
 type Option = { href: string; label: string; selected: boolean; key?: string; color?: string | null };
@@ -573,16 +583,21 @@ export function FilterChips({
   const amountProblem = amountErrors.min ?? amountErrors.max;
   const amountValue = amountRangeLabel(params.min, params.max);
 
-  // A single month: ‹ › step through the months (the key hints match MonthStepShortcut). Not capped at this month;
-  // no ‹ at the first period month.
-  const prevMonth =
-    view.type === "month" && shiftMonth(view.month, -1) >= FIRST_PERIOD_MONTH ? shiftMonth(view.month, -1) : null;
-  const nextMonth = view.type === "month" ? shiftMonth(view.month, 1) : null;
+  // A single month: ‹ › step through the months, and so do the keys (MonthStepShortcut). Not capped at this month; no
+  // ‹ at the first period month.
+  const months = view.type === "month" ? neighbourMonths(params, view.month, thisMonth) : null;
+  const currentHref = view.type === "month" && view.month === thisMonth ? null : monthHref(params, thisMonth, thisMonth);
   const listPanel = "w-64 max-w-[calc(100vw-16px)] max-h-80 overflow-y-auto p-1.5";
   const multiPanel = "w-64 max-w-[calc(100vw-16px)] max-h-96 overflow-y-auto p-1.5";
 
   const row = (
     <div className="mb-4">
+      <MonthStepShortcut
+        prevHref={months?.prev?.href ?? null}
+        nextHref={months?.next.href ?? null}
+        currentHref={currentHref}
+        go={go}
+      />
       <div className="flex flex-wrap items-center gap-2">
         <Chip
           name="Month"
@@ -592,29 +607,17 @@ export function FilterChips({
           panelClassName="w-72 max-w-[calc(100vw-16px)]"
           noScriptHref={`#${NO_SCRIPT_MONTH_ID}`}
           before={
-            prevMonth && (
-              <StepLink
-                href={monthHref(params, prevMonth, thisMonth)}
-                dir="left"
-                label={`Previous month, ${formatMonth(prevMonth)} ([)`}
-              />
+            months?.prev && (
+              <StepLink href={months.prev.href} dir="left" label={`Previous month, ${months.prev.label} ([)`} />
             )
           }
-          after={
-            nextMonth && (
-              <StepLink
-                href={monthHref(params, nextMonth, thisMonth)}
-                dir="right"
-                label={`Next month, ${formatMonth(nextMonth)} (])`}
-              />
-            )
-          }
+          after={months && <StepLink href={months.next.href} dir="right" label={`Next month, ${months.next.label} (])`} />}
         >
           {(close) => <MonthPanel params={params} thisMonth={thisMonth} onDone={close} />}
         </Chip>
-        {!(view.type === "month" && view.month === thisMonth) && (
+        {currentHref && (
           <ListLink
-            href={monthHref(params, thisMonth, thisMonth)}
+            href={currentHref}
             title="This month (T)"
             className={cn(
               "inline-flex min-h-11 items-center rounded-full px-2 text-sm font-semibold text-accent-hover hover:underline sm:min-h-10",
