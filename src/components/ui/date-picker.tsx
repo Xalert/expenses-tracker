@@ -143,9 +143,11 @@ export function DatePicker({
         </button>
       )}
       {hydrated ? (
-        (value || !allowEmpty) && <input type="hidden" name={name} value={value} />
+        // Keys: two inputs, not one that turns from uncontrolled into controlled.
+        (value || !allowEmpty) && <input key="picked" type="hidden" name={name} value={value} />
       ) : (
         <input
+          key="native"
           type="date"
           id={id}
           name={name}
