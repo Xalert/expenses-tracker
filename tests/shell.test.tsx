@@ -184,6 +184,11 @@ describe("monthStepShortcut", () => {
     expect(monthStepShortcut(key("]", { target: el("A") }))).toBe("next");
   });
 
+  it("PAGE-22: takes the brackets of a keyboard that writes them with AltGr or Option", () => {
+    expect(monthStepShortcut(key("[", { ctrlKey: true, altKey: true }))).toBe("prev"); // Windows: AltGr+8 in German
+    expect(monthStepShortcut(key("]", { altKey: true }))).toBe("next"); // a Mac: Option+6
+  });
+
   it("maps t and T to this month, with the same guards", () => {
     expect(monthStepShortcut(key("t"))).toBe("current");
     expect(monthStepShortcut(key("T"))).toBe("current");
@@ -196,7 +201,8 @@ describe("monthStepShortcut", () => {
     expect(monthStepShortcut(key("ArrowLeft"))).toBeNull();
     expect(monthStepShortcut(key("[", { metaKey: true }))).toBeNull();
     expect(monthStepShortcut(key("[", { ctrlKey: true }))).toBeNull();
-    expect(monthStepShortcut(key("]", { altKey: true }))).toBeNull();
+    expect(monthStepShortcut(key("[", { altKey: true, metaKey: true }))).toBeNull();
+    expect(monthStepShortcut(key("t", { altKey: true }))).toBeNull();
     expect(monthStepShortcut(key("]", { repeat: true }))).toBeNull();
     expect(monthStepShortcut(key("[", { target: el("INPUT") }))).toBeNull();
     expect(monthStepShortcut(key("[", { target: el("DIV", { isContentEditable: true }) }))).toBeNull();

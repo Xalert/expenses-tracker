@@ -1364,7 +1364,7 @@ at a time it has a currency switch (`?currency=XXX`, see `pickDefaultCurrency`).
       (1901-01): no "‹" link, `[` key or previous button there.
     - **Keyboard** (`MonthStepShortcut`, client, part of `FilterChips`, renders nothing): `[` = previous, `]` = next
       month, `T` = back to this month, through `monthStepShortcut(event)` (`lib/shortcuts.ts`; same guards as
-      `isNewEntryShortcut`). They step from the month the filter row shows, so quick presses add up like quick picks.
+      `isNewEntryShortcut`, but AltGr and a Mac's Option, with which many layouts write the brackets, are no modifiers). They step from the month the filter row shows, so quick presses add up like quick picks.
       `[` / `]` are off when the view is not a single month, `T` when it is already the current month; all are off while
       a modal dialog is open or a row is open for editing.
     - **Day strip** (`DayStrip`, server): shown when `stripMonth(view)` is a month — the month in view, or the month

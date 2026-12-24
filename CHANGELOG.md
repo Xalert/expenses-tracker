@@ -52,8 +52,9 @@ the last tag are used instead) and starts a new one. See [`docs/DEVELOPMENT.md`]
   - Bulk edit: "Select all matching" changes exactly the entries of the list on screen, also when another tab has switched
     to another wallet group since. Another filter, month or group starts the selection over.
   - Choosing a wallet group in one tab changes the other open tabs too; they used to go on naming the old group.
-  - Transactions: filters picked, or months stepped with `[` and `]`, quickly on a slow connection all count; after a search
-    the box keeps the focus, so that typing on no longer opens the Add dialog.
+  - Transactions: filters picked, or months stepped with `[` and `]`, quickly on a slow connection all count, and the two
+    keys work on keyboards that write them with AltGr or Option (German, French, Spanish, Italian); after a search the box
+    keeps the focus, so that typing on no longer opens the Add dialog.
   - Saving an entry in the list under another day or month closes its row and says that it was saved. Archiving,
     unarchiving or deleting a wallet group and removing an exchange rate say so as well.
   - Empty pages with a wallet group selected say what is true, the wallet filter marks the wallets of archived groups, and
