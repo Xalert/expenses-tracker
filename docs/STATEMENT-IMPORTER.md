@@ -43,8 +43,11 @@ How each namespace is used (the type definitions shipped with the `artifact-capa
   two and sends the halves, which is a different request). `sample.limits()` gives `maxPromptBytes` (checked before
   sending) and `images` (count, size, types).
 - `db` + `user`: the viewer's id from `await user.id()`; documents under `data/users/<id>/` (see "Memory").
-  One `onSnapshot` each for the config document and the two collections, subscribed once; a 10 s timer says when
-  memory can't be reached; writes go one at a time through a queue and only on a user action.
+  One `onSnapshot` each for the config document and the three collections, subscribed once; a 10 s timer says when
+  memory can't be reached; writes go one at a time through a queue and only on a user action. A snapshot shows the
+  store without the writes still waiting in that queue, so the page keeps its own version of every document it has
+  changed until the store has taken the newest write of it (`unsaved`, `keepUnsaved`); the packs, which are written
+  together, are taken from a snapshot only when none of them waits.
 - `downloads`: `await downloads.save({ filename, data })` for the CSV and the memory export. "Copy CSV" is always
   offered (clipboard, falling back to a selectable text box).
 - Every namespace may resolve `null`. Without `window.claude` (opened outside claude.ai) the page explains that it
@@ -329,6 +332,11 @@ so accounts and rules are subcollections of the never-written `data/users/<id>/m
 back from the db is validated like an import. Errors: `quota_exceeded` / `resource_exhausted` / `unavailable` keep
 the change on the page and say so (`unavailable` is retried once after a short random delay); any other write
 error (a viewer who may not write) switches to session-only memory with a note.
+
+What is done before the memory has loaded is written once it has: wallets and categories typed by then join the stored
+ones, lists taken over with "Use these" replace them, and a choice for an account or a merchant wins over the stored
+one. Importing a memory file has to wait (the page says so), because its rules go into the same documents as the stored
+ones.
 
 ## Error handling (Claude calls)
 
