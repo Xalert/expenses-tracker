@@ -7,7 +7,20 @@ import { listWallets } from "@/server/wallets";
 import { expect, expectNoHorizontalOverflow, hydrated, test } from "./support/fixtures";
 import { categoryByName, seedEntry, seedGroup, seedUser, seedWallet } from "./support/seed";
 
-const fileInput = (page: import("@playwright/test").Page) => page.locator("#import-file");
+type Page = import("@playwright/test").Page;
+const fileInput = (page: Page) => page.locator("#import-file");
+
+/**
+ * Clicks a button that sends the import form and waits for all of the answer. The result already shows while the page's
+ * new content is still arriving, and WebKit and Firefox log an error when the next page load cuts that off.
+ */
+async function clickAndFinish(page: Page, name: string) {
+  const button = page.getByRole("button", { name });
+  await expect(button).toBeEnabled(); // "Import …" shows when the preview has been answered: that is not the answer to wait for
+  const answered = page.waitForResponse((r) => r.request().method() === "POST" && r.url().endsWith("/data"));
+  await button.click();
+  await (await answered).finished();
+}
 
 /** A Spendee per-wallet export: `;`-separated, every cell quoted, CRLF, signed amounts, UTC times. */
 function spendeeCsv(wallet: string, currency: string, rows: { date: string; category: string; amount: string; note?: string }[]) {
@@ -33,7 +46,7 @@ test("a transactions CSV with wallet and category rows: preview first, then the 
   await page.goto("/data");
   await hydrated(page);
   await fileInput(page).setInputFiles({ name: "transactions.csv", mimeType: "text/csv", buffer: Buffer.from(csv) });
-  await page.getByRole("button", { name: "Preview import" }).click();
+  await clickAndFinish(page, "Preview import");
   const preview = page.getByRole("heading", { name: /^Ready to import/ });
   await expect(preview).toBeVisible();
   await expect(page.getByText(/New wallets:\s*Savings · CHF/)).toBeVisible();
@@ -45,7 +58,7 @@ test("a transactions CSV with wallet and category rows: preview first, then the 
   await hydrated(page);
   await fileInput(page).setInputFiles({ name: "transactions.csv", mimeType: "text/csv", buffer: Buffer.from(csv) });
   await page.getByRole("button", { name: "Preview import" }).click();
-  await page.getByRole("button", { name: "Import 2 entries" }).click();
+  await clickAndFinish(page, "Import 2 entries");
   await expect(page.getByRole("heading", { name: "Import complete" })).toBeVisible();
 
   await page.goto("/wallets");
@@ -78,7 +91,7 @@ test("a Spendee .zip of per-wallet CSVs imports as one", async ({ signedIn: page
   await page.getByRole("button", { name: "Preview import" }).click();
   await expect(page.getByRole("heading", { name: /^Ready to import · Spendee/ })).toBeVisible();
   await expect(page.getByText(/A Spendee export carries no starting balances/)).toBeVisible();
-  await page.getByRole("button", { name: "Import 3 entries" }).click();
+  await clickAndFinish(page, "Import 3 entries");
   await expect(page.getByRole("heading", { name: "Import complete" })).toBeVisible();
   await page.goto("/transactions?month=2026-02");
   await expect(page.getByRole("button", { name: /^Food & Drinks lunch · Cash/ })).toBeVisible();
@@ -92,10 +105,13 @@ test("RACE-4: a selection or option changed while its preview is being prepared 
   // Hold the first preview's answer until the selection has changed.
   let release = () => {};
   const held = new Promise<void>((resolve) => (release = resolve));
+  let sent = () => {};
+  const onItsWay = new Promise<void>((resolve) => (sent = resolve));
   let first = true;
   await page.route("**/data", async (route) => {
     if (route.request().method() !== "POST" || !first) return route.fallback();
     first = false;
+    sent();
     await held;
     await route.fallback();
   });
@@ -104,6 +120,8 @@ test("RACE-4: a selection or option changed while its preview is being prepared 
   await fileInput(page).setInputFiles({ name: "one.csv", mimeType: "text/csv", buffer: csv("one") });
   await page.getByRole("button", { name: "Preview import" }).click();
   await expect(page.getByRole("button", { name: "Checking file…" })).toBeVisible();
+  // The panel reads the file first, and does not send it at all when the selection changes before that is done.
+  await onItsWay;
   await fileInput(page).setInputFiles({ name: "three.csv", mimeType: "text/csv", buffer: csv("a", "b", "c") });
   const answered = page.waitForResponse((r) => r.request().method() === "POST" && r.url().endsWith("/data"));
   release();
@@ -154,7 +172,7 @@ test.describe(() => {
     await expect(ready).toBeVisible();
 
     save("99", "saved after the preview");
-    await page.getByRole("button", { name: "Import 1 entry" }).click();
+    await clickAndFinish(page, "Import 1 entry");
     await expect(page.getByRole("heading", { name: "Import complete" })).toBeVisible();
     await page.goto("/transactions?month=2026-02");
     await expect(page.getByRole("button", { name: /^Food corrected · Cash/ })).toBeVisible();

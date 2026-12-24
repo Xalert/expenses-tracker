@@ -11,7 +11,8 @@ import { createWallet, listWallets } from "@/server/wallets";
 import { makeUser, useFreshDb } from "../helpers";
 
 // Bug sweep of 2026-12-24, import and export (docs/audits/2026-12-24-bug-sweep.md). One test per finding, by its ID.
-// IMP-3 (RACE-4), IMP-4 (RACE-1), IMP-6 and PAGE-15 need a browser or a real Postgres: their tests are in e2e/.
+// IMP-12, IMP-15 and PAGE-14 are in S24-IMP-panel.test.tsx. IMP-3 (RACE-4), IMP-4 (RACE-1), IMP-6 and PAGE-15 need a
+// browser or a real Postgres: their tests are in e2e/.
 
 let db: DB;
 let user: Awaited<ReturnType<typeof makeUser>>;

@@ -1,5 +1,5 @@
 // Bug sweep of 2026-12-24, area IMP: the /data import panel and its two Server Actions. Next's request APIs and the
-// group cookie are mocked; the services run for real. What needs a browser (IMP-6, PAGE-15) is in e2e/import.spec.ts.
+// group cookie are mocked; the services run for real. What needs a browser (IMP-6, PAGE-15) is in e2e/.
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ImportPanel } from "@/components/data/import-panel";
