@@ -1,7 +1,7 @@
 import type { Locator, Page } from "@playwright/test";
 import { createCategory } from "@/server/categories";
 import { listTransactions, updateTransaction } from "@/server/transactions";
-import { expect, hydrated, signInContext, test } from "./support/fixtures";
+import { expect, holdScripts, hydrated, signInContext, test } from "./support/fixtures";
 import { categoryByName, seedEntry, seedTransfer, seedUser, seedWallet, todayISO } from "./support/seed";
 
 // The entry form while something else happens: a save still running, a draft waiting, a lost connection, the scripts
@@ -411,12 +411,7 @@ test("FORM-8: the full Add page has no Add button, and N does not empty its form
 test("FORM-17: what is chosen and typed before the scripts have loaded counts", async ({ signedIn: page, user }) => {
   await wallets(user.id);
   await createCategory(user.id, { kind: "income", name: "Gifts" });
-  let release = () => {};
-  const gate = new Promise<void>((resolve) => (release = resolve));
-  await page.route("**/_next/static/**", async (route) => {
-    if (route.request().resourceType() === "script") await gate;
-    await route.continue();
-  });
+  const release = await holdScripts(page);
   await page.goto("/transactions/new", { waitUntil: "commit" });
   const main = page.locator("main");
   await pick(main, "Income");

@@ -85,6 +85,15 @@ export function RecurringForm({
   const wallet = wallets.find((w) => String(w.id) === walletId);
   const formRef = useRef<HTMLFormElement>(null);
 
+  // What was chosen before the scripts ran is shown and will be sent: the currency line and the unit follow it.
+  useEffect(() => {
+    const chosen = new FormData(formRef.current!);
+    const text = (name: string) => String(chosen.get(name) ?? "");
+    setWalletId(text("walletId"));
+    setFrequency(text("frequency") as Frequency);
+    setEvery(text("interval").trim());
+  }, []);
+
   // After a refused save, focus the first invalid control (the form remounted).
   useEffect(() => {
     if (state === initialFormState) return;

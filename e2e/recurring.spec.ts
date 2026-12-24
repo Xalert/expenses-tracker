@@ -1,5 +1,5 @@
-import { expect, hydrated, test } from "./support/fixtures";
-import { seedWallet } from "./support/seed";
+import { expect, holdScripts, hydrated, test } from "./support/fixtures";
+import { seedRecurring, seedWallet } from "./support/seed";
 
 const rentRow = { name: /^Housing \(repeats\) rent · Bank -€950\.00$/ };
 
@@ -74,5 +74,20 @@ test.describe("repeating entries", () => {
     const dialog = page.getByRole("dialog", { name: "Add transaction" });
     await expect(dialog).toBeVisible();
     await expect(dialog.getByLabel("Repeat")).toHaveValue("monthly");
+  });
+
+  test("FORM-26: the edit form names the currency and the unit chosen before the scripts have loaded", async ({ signedIn: page, user }) => {
+    const bank = await seedWallet(user.id, { name: "Bank", currency: "EUR", initialBalanceMinor: 0 });
+    await seedWallet(user.id, { name: "Dollars", currency: "USD", initialBalanceMinor: 0 });
+    const rent = { walletId: bank.id, kind: "expense" as const, category: "Housing", amountMinor: 95_000 };
+    const { rule } = await seedRecurring(user.id, rent, { frequency: "monthly" });
+    const release = await holdScripts(page);
+    await page.goto(`/recurring/${rule.id}/edit`, { waitUntil: "commit" });
+    await page.getByText("Dollars", { exact: true }).click();
+    await page.getByLabel("Repeat").selectOption("weekly");
+    await expect(page.getByText("EUR · from Bank")).toBeVisible();
+    release();
+    await expect(page.getByText("USD · from Dollars")).toBeVisible();
+    await expect(page.locator("#interval-unit")).toHaveText("week");
   });
 });

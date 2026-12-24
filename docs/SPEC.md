@@ -2699,7 +2699,8 @@ transaction with the caller's today (a Server Action's redirect renders in the s
 - **/recurring/<id>/edit** (full page only; null page at `@modal/recurring/[id]/edit/page.tsx`): `RecurringForm`
   (`components/recurring/recurring-form.tsx`) — amount (`BigAmount`, the chosen wallet's currency), category pills
   (the rule's kind, plus its own archived one), wallet pills, Repeat (no Never) + Every N, "Next entry" (required),
-  "Until (optional)", note, a line on what editing changes, Cancel / Save changes. Keyed per result; errors on their
+  "Until (optional)", note, a line on what editing changes, Cancel / Save changes. Keyed per result; what was chosen
+  before the scripts ran counts for the currency and the unit too (read from the fields once, on mount); errors on their
   fields; `updateRecurringAction(ruleId, prev, formData)` parses the amount with the chosen wallet's currency and
   redirects to `/recurring#rule-<id>`. `pauseRecurringAction`, `resumeRecurringAction`, `deleteRecurringAction` take
   `id` and redirect back (a refused resume or a missing rule just reloads). All revalidate the layout.

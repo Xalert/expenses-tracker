@@ -70,3 +70,14 @@ export async function hydrated(page: Page) {
   await page.waitForFunction(() => document.readyState === "complete");
   await page.waitForLoadState("networkidle");
 }
+
+/** Hold the page's scripts back, as a slow connection does, until the returned function is called. Before `goto`. */
+export async function holdScripts(page: Page): Promise<() => void> {
+  let release = () => {};
+  const gate = new Promise<void>((resolve) => (release = resolve));
+  await page.route("**/_next/static/**", async (route) => {
+    if (route.request().resourceType() === "script") await gate;
+    await route.continue();
+  });
+  return release;
+}
