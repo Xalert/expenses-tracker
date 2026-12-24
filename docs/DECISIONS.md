@@ -837,7 +837,7 @@ Postgres holds that history plus November 2026 from the 10th, imported through t
   payments (105.78 lei) are counted twice, and 3.74 lei of Revolut savings interest is missing.
 - [ ] Read the ING statement PDF ("Extras de cont") in the page: it is the last of the owner's statements that goes
   to Claude, and Claude gives booking dates where the CSV reader gives the day the card was used.
-- [ ] Offer Revolut's savings ("Deposit") interest rows, and give the Revolut reader a test.
+- [ ] Offer Revolut's savings ("Deposit") interest rows.
 - [ ] Four of the 92 converted company payments are not pay and may want another category than "Rocket Jump": a
   travel advance (25 Aug 2021), a card top-up into Revolut (4 Aug 2023) and two loan repayments (21 Nov 2022, 5 Nov
   2026). The importer's rule for `S.C. Rocket Jump S.R.L.` will file the next loan repayment under "Rocket Jump" too.
@@ -1060,9 +1060,14 @@ for now, so none of this is queued)
   `exportItems` / `buildCsv` throw on a row with no category (the page blocks the download first). The fixes of that
   sweep are in the repository only until the artifact is published again.
 
-- **The Revolut PDF reader has no test**; the ING Romania, ING Business and Wise (CSV and PDF) readers are tested on
-  invented statements only. On the owner's November 2026 Wise PDFs (80 rows in three statements) the running balance
-  added up at every step.
+- **The readers of the banks' own formats (ING Romania, ING Business, Wise CSV and PDF, Revolut PDF) are tested on
+  invented statements only.** On the owner's November 2026 Wise PDFs (80 rows in three statements) the running balance
+  added up at every step. What the sweep of 2026-12-24 changed in the Wise PDF and Revolut readers (which line dates a
+  payment, which Revolut statement is a copy, what a move into a pocket is) has not been tried on a real PDF.
+- **An ING Business file that holds several accounts is booked to the first one**, in one wallet.
+- **A Revolut transaction cut by a page break loses its other-currency amount**, so such an exchange does not pair.
+- **"Not a transfer" on a row that a remembered rule made a transfer only splits the pair**: the row stays a transfer
+  to the rule's wallet until its type is changed.
 - **A local loop on real statements exists only as a one-off script** (2026-12-01): the page in the dev harness, the
   owner's memory seeded into the mock db, the real files set on the file input, and Haiku answered through the
   `claude -p` CLI with answers cached by prompt. It is not in the repository (it was written around real data).

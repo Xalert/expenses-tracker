@@ -93,7 +93,7 @@ extracted at a time.
   date (within the last 30 lines) so a wrapped transaction stays in one piece (when the lines kept after that cut
   still leave no room for the next line, they become a piece of their own); a single line longer than the limit is
   cut into pieces of exactly the limit, in order. Pieces after the first carry the file's first three lines "for
-  column names only".
+  column names only", and so do the later halves of a first piece that had to be split again.
 - `.pdf`: pdf.js 3.11.174 from cdnjs, loaded as two plain `<script>` tags (`pdf.min.js` and `pdf.worker.min.js`,
   which defines `pdfjsWorker` so pdf.js runs its "fake worker" on the main thread: no Worker is created). Text
   items are rebuilt into lines (grouped by baseline, ordered left to right, gaps kept as spaces). A page with fewer
@@ -109,32 +109,38 @@ anything is sent to Claude, so years of history cost no model call (a Revolut PD
 60-page limit is for PDFs Claude reads). Each gives the same rows as an extraction plus `booked` (the bank's booking
 date when `date` is the day the card was used), `balance` (the printed running balance), `fx` (the other side of a
 currency exchange), `leftOut` (a reason the row starts unticked) and `card` (a card payment, never paired as a
-transfer by itself).
+transfer by itself). In the CSV formats a quote opens a quoted cell only at the start of the cell, as in the app's own
+reader (`src/lib/csv.ts`): a lone quote in a payment's text is text.
 
 - **ING Romania** (Home'Bank `Tranzactii_….csv`): a record per transaction with `Key:Value` detail lines; the date is
   "Data autorizarii" when printed, the merchant "Tranzactie la" (up to the country/city padding), else the
   beneficiary or payer; a foreign "Suma" becomes the original amount. No account number is printed, so the account
   signature is bank + holder.
-- **ING Business** (`ING.Accounts.history(CSV)_…`): `;`-separated, signed amounts; a card row's `Date: dd-mm-yyyy`
-  is its date; the counterparty's name is the merchant.
+- **ING Business** (`ING.Accounts.history(CSV)_…`): `;`-separated, signed amounts; the counterparty's name is the
+  merchant. A card row is one with the word "POS" or "Card No:" in its type or details; its `Date: dd-mm-yyyy` is its
+  date (in any other row that is part of the payment's text, and the booking date counts).
 - **Wise** (`statement_<balance id>_<CUR>_….csv`): one balance or jar per file, identified by the id in the file
   name; "Converted A X to B Y" rows are "Wise conversion" with `fx`; "Moved … to/from <jar>" rows are "Wise jar
   move".
 - **Wise PDF** (the same export as a PDF; `isWisePdf` / `parseWisePdf`): "EUR statement", or "'Jar name' EUR
   statement" for a jar, with one "Description | Incoming | Outgoing | Amount" table, newest first. A transaction is a
   line with the description, the signed amount and the running balance, optional lines continuing the description (a
-  wrapped card line, a reference), then a line with the date and "Transaction: <id>" (plus the card and its holder,
-  or "Reference: …"). The merchant comes from the description ("Card transaction of A CUR issued by X", "Sent money to
-  X", "Received money from X", "Paid to X"; "Wise Charges for: …" and "Cashback" are "Wise"); a card payment in
-  another currency keeps the original amount; a card fee is its own row; conversions and jar moves are tagged as in
-  the CSV. The account is the balance id from the file name (else the IBAN and the jar's name), its name the jar's or
-  "<CUR> balance", and the holder is kept (`holder`) for the same-wallet moves below. Because every line prints the
-  balance after it, the reader checks that each step adds up and puts a note on the card when one does not. A month
-  without transactions is a statement with no rows, not an error.
+  wrapped card line, a reference, which may start with a date of its own), then a line with the date and
+  "Transaction: <id>" (plus the card and its holder, or "Reference: …"). The merchant comes from the description
+  ("Card transaction of A CUR issued by X", "Sent money to X", "Received money from X", "Paid to X"; "Wise Charges
+  for: …" and "Cashback" are "Wise"); a card payment in another currency keeps the original amount; a card fee is its
+  own row; conversions and jar moves are tagged as in the CSV. The account is the balance id from the file name (else
+  the IBAN and the jar's name), its name the jar's or "<CUR> balance", and the holder is kept (`holder`) for the
+  same-wallet moves below. Because every line prints the balance after it, the reader checks that each step adds up
+  and puts a note on the card when one does not. A month without transactions is a statement with no rows, not an
+  error.
 - **Revolut** (the account statement PDF): one statement per currency (each becomes its own card, `<file> · EUR`),
   only "Account transactions" are offered (pending, reverted and pocket / savings / investment sections are listed
-  under "rows not offered"); moves into pockets start unticked; an e-money pass-through statement that repeats the
-  bank account's rows is left out with a note; "Exchanged to …" rows are "Revolut exchange" with `fx`.
+  under "rows not offered"); moves into pockets start unticked ("To RON Holiday", where the three capitals are a
+  currency; "To DHL Express" is a payment); an e-money pass-through statement that repeats the bank account's rows is
+  left out with a note: one that opens and closes at 0 with as much in as out, and whose every payment out is in another
+  statement of that currency with the same date and amount (an old account emptied into a new one is no such copy).
+  "Exchanged to …" rows are "Revolut exchange" with `fx`.
 
 The same row in two exports of one account (overlapping periods, same dates, amount, balance and text) is offered
 once: the later file's copy starts unticked ("also in <file>"). When a file of that account is removed or read again
@@ -165,10 +171,10 @@ with "Try again". Each row needs a real `YYYY-MM-DD` date (1900–2100), a descr
 characters removed, whitespace collapsed, description ≤ 300, merchant ≤ 80, counterparty ≤ 64 characters), an
 amount matching `^\d+(\.\d+)?$` (at most 13 integer and 6 decimal digits, not zero), direction `in`/`out`, a known
 ISO currency or none, and a valid `accountAmount` when present; at most 2000 rows per answer. The statement's
-currency is `account.currency`, else the most common row currency. A row in another currency uses `accountAmount`
-(the note gets the original, e.g. "(25.00 USD)"), and is dropped without it; an amount with more decimals than the
-currency has is dropped. Dropped rows are counted on the card and listed under "N rows dropped as unreadable" with
-the reason.
+currency is `account.currency`, else the most common row currency. A row with an `accountAmount` is booked with it,
+whatever currency Claude names for the row. A row in another currency gets the original amount in its note (e.g.
+"(25.00 USD)"), and is dropped without an `accountAmount`; an amount with more decimals than the currency has is
+dropped. Dropped rows are counted on the card and listed under "N rows dropped as unreadable" with the reason.
 
 **4. Wallet for each statement.** Account signature = `id:` + the identifier (IBAN, account number or card last
 digits), lower-case alphanumerics, when it has at least 4 characters; else `bn:` + bank + name; else none. The
@@ -215,8 +221,9 @@ jar move"; `tagWiseRow`), so they pair across wallets or are left out inside one
   accounts — and null only when the list has no category of that kind that could fit; earlier choices are strong
   hints and row texts are data; reason ≤ 8 words), and the reply shape
   `{"suggestions":[{"index":0,"category":"Groceries","kind":"expense","confidence":0.9,"reason":"supermarket chain"}]}`.
-  Answers are validated (index in range, first one wins; kind matching the row's direction; the category must
-  exist, matched ignoring case; confidence clamped to 0–1). A category with confidence ≥ 0.5 → pre-selected and
+  Answers are validated (index in range, first one wins; the category must exist for the kind the row's direction needs,
+  matched ignoring case: an answer without a `kind`, or with "Expense", still counts, one that says the other kind
+  names no category for the row; confidence clamped to 0–1). A category with confidence ≥ 0.5 → pre-selected and
   "suggested" with the reason shown; a category below 0.5 → pre-selected and **"best guess"** ("Claude wasn't sure:
   …"), exported like a suggestion but flagged; no category → "needs choice", the only state that holds the download
   back. When Claude names a category the list does not have for that direction (an expense category for money
@@ -379,7 +386,11 @@ Run it: start the `statement-importer-harness` entry of `.claude/launch.json` (o
 (sizes, round trip, what is not stored), a memory file with one merchant in both directions, the examples picked for
 the categorisation prompt and its wording, pairing across currencies (and that 40 000 candidates pair in well under
 five seconds), same-wallet moves, and the ING Romania, ING Business, Wise CSV and Wise PDF readers on invented
-statements (the Wise PDF as the line objects `pdfLines` gives). The Revolut PDF reader has no test.
+statements (the Wise PDF as the line objects `pdfLines` gives).
+
+`tests/audit/IMPORTER-page.test.ts` and `tests/audit/S24-STMT-*.test.ts` boot the page's own script in a Node VM (fake
+elements, Claude, database, downloads and pdf.js; helper `S24-STMT-page.ts`) and check what two bug sweeps found, one
+test per finding, the Revolut reader included.
 
 `tests/statement-importer-csv.test.ts` evaluates the `importer-core` block from `index.html` in a Node VM and checks
 the merchant keys, that its CSV writer matches `src/lib/csv.ts` byte for byte, the pairing and dropped rows on the

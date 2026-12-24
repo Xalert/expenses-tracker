@@ -656,8 +656,8 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
     return into;
   }
   /**
-   * Settle a statement's currency and each row's amount in it. Foreign rows use accountAmount; a foreign row
-   * without one, or an amount with too many decimals, is dropped.
+   * Settle a statement's currency and each row's amount in it: accountAmount when the row has one, whatever currency it
+   * names for the other amount. A foreign row without one, or an amount with too many decimals, is dropped.
    */
   function settleStatement(account, rows) {
     var currency = account.currency;
@@ -671,10 +671,9 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
     if (!currency) return { error: "The statement's currency could not be found." };
     var out = [], dropped = [];
     rows.forEach(function (r) {
-      var amountStr = r.amount, foreign = null;
+      var amountStr = r.accountAmount || r.amount, foreign = null;
       if (r.currency && r.currency !== currency) {
         if (!r.accountAmount) { dropped.push({ summary: r.date + " · " + r.description + " · " + r.amount + " " + r.currency, reason: "an amount in " + r.currency + " with no amount in " + currency }); return; }
-        amountStr = r.accountAmount;
         foreign = { amount: r.amount, currency: r.currency };
       }
       var minor = decimalToMinor(amountStr, currency);
@@ -839,16 +838,21 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
     }
     return out;
   }
-  /** Validate a categorisation answer → Map(index → { category, kind, confidence, reason }). */
-  function readSuggestions(data, count, categories) {
+  /**
+   * Validate a categorisation answer → Map(index → { category, named, confidence, reason }). kinds: for every asked row
+   * the kind its direction needs. The page knows that kind, so an answer that leaves it out or writes "Expense" still
+   * counts; one that says the other kind names no category for the row.
+   */
+  function readSuggestions(data, kinds, categories) {
     var list = Array.isArray(data) ? data : isPlainObject(data) && Array.isArray(data.suggestions) ? data.suggestions : [];
-    var out = new Map();
+    var out = new Map(), count = kinds.length;
     list.slice(0, count * 2 + 10).forEach(function (s) {
       if (!isPlainObject(s)) return;
       var i = s.index;
       if (typeof i === "string" && /^\d+$/.test(i)) i = Number(i);
       if (!Number.isInteger(i) || i < 0 || i >= count || out.has(i)) return;
-      var kind = s.kind === "expense" || s.kind === "income" ? s.kind : null;
+      var said = cleanText(s.kind, 20).toLowerCase();
+      var kind = (said === "expense" || said === "income") && said !== kinds[i] ? null : kinds[i];
       var conf = typeof s.confidence === "number" && isFinite(s.confidence) ? Math.max(0, Math.min(1, s.confidence)) : 0;
       var category = null;
       if (kind && typeof s.category === "string") {
@@ -857,7 +861,7 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
         category = hit ? hit.name : null;
       }
       // `named`: Claude did name a category, whether or not the list has it for this kind
-      out.set(i, { kind: kind, category: category, named: typeof s.category === "string" && cleanText(s.category, 60) !== "",
+      out.set(i, { category: category, named: typeof s.category === "string" && cleanText(s.category, 60) !== "",
         confidence: category ? conf : Math.min(conf, 0.3), reason: cleanText(s.reason, LIMITS.reason) });
     });
     return out;
@@ -1165,7 +1169,11 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
   //              Wise paid by card are not marked)
   // and skipped rows ({ summary, reason }) are never offered (reverted, pending, a duplicate statement).
 
-  /** RFC 4180 CSV with a chosen separator: quoted cells may hold separators, quotes ("") and newlines. */
+  /**
+   * RFC 4180 CSV with a chosen separator: quoted cells may hold separators, quotes ("") and newlines. As in the
+   * tracker's reader (src/lib/csv.ts) only a quote at the start of a cell opens one: a lone quote in a payment's text
+   * would otherwise swallow the rows up to the next one.
+   */
   function parseCsv(text, sep) {
     var rows = [], row = [], cell = "", q = false, s = String(text).replace(/^﻿/, "");
     for (var i = 0; i < s.length; i++) {
@@ -1173,7 +1181,7 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
       if (q) {
         if (c === '"') { if (s[i + 1] === '"') { cell += '"'; i++; } else q = false; }
         else cell += c;
-      } else if (c === '"') q = true;
+      } else if (c === '"' && cell === "") q = true;
       else if (c === sep) { row.push(cell); cell = ""; }
       else if (c === "\n" || c === "\r") {
         if (c === "\r" && s[i + 1] === "\n") i++;
@@ -1276,13 +1284,14 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
       if (!booked || !amount) { skipped.push({ summary: rowSummary(r[col("book date")], details, amt), reason: "unreadable date or amount" }); return; }
       ident = ident || (r[col("account number")] || "").trim() || null;
       currency = currency || normCurrency(r[col("currency")]);
-      var card = /Date: (\d{2}-\d{2}-\d{4})/.exec(details || "");
       var fx = /Amount: ([\d.,]+) ([A-Z]{3})/.exec(details || "");
       var party = cleanText(r[col("counterparty's name")], 80);
       var type = cleanText(r[col("transaction type")], 60);
-      var row = { date: (card && dmyToIso(card[1])) || booked, booked: booked, merchant: party || type, description: [type, party, details].filter(Boolean).join(" · "),
+      var card = /\bPOS\b|Card No:/i.test(type + " " + (details || ""));
+      var paid = card ? /Date: (\d{2}-\d{2}-\d{4})/.exec(details || "") : null;   // in another row a "Date:" is part of the message
+      var row = { date: (paid && dmyToIso(paid[1])) || booked, booked: booked, merchant: party || type, description: [type, party, details].filter(Boolean).join(" · "),
         amount: amount, direction: /^-/.test(amt) ? "out" : "in", counterparty: (r[col("counterparty's account")] || "").trim() || null,
-        balance: plainAmount(r[col("balance after transaction")], true), card: /POS|Card No:/i.test(type + " " + (details || "")) };
+        balance: plainAmount(r[col("balance after transaction")], true), card: card };
       if (fx && fx[2] !== currency) { var fa = plainAmount(fx[1], true); if (fa) { row.currency = fx[2]; row.accountAmount = amount; row.amount = fa; } }
       out.push(bankRow(row));
     });
@@ -1433,8 +1442,8 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
           return;
         }
         if (!tx || tx.date) return;
-        if (date) { tx.date = date; cells.slice(1).forEach(function (c) { tx.details.push(c.s); }); }
-        else tx.desc += " " + text;                                 // the description (or its reference) runs on
+        if (date && /\bTransaction:/.test(text)) { tx.date = date; cells.slice(1).forEach(function (c) { tx.details.push(c.s); }); }
+        else tx.desc += " " + text;                                 // the description (or its reference) runs on, perhaps with a date
       });
     });
     flush();
@@ -1496,7 +1505,9 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
     return { amount: plainAmount(num, false), value: Number(num), currency: c };   // amount is null for 0.00
   }
   var REV_SECTION = /^(Account transactions|Reverted|Pending|Personal and Group Pockets transactions|Deposit transactions|Investment transactions|Savings transactions|Crypto transactions|Commodities transactions)\b.*\bfrom\b/;
-  var REV_POCKET = /^(To pocket|From pocket|Pocket Withdrawal|To [A-Z]{3} \S|From [A-Z]{3} Savings|To Metal Cashback|To USD Investment|Moved to|Moved from)/;
+  var REV_POCKET = /^(To pocket|From pocket|Pocket Withdrawal|From [A-Z]{3} Savings|To Metal Cashback|To USD Investment|Moved to|Moved from)/;
+  /** A move into or out of a pocket, savings vault or investment account: "To RON Holiday", but not a payment "To DHL Express". */
+  function isRevPocket(desc) { var m = /^To ([A-Z]{3}) \S/.exec(desc); return REV_POCKET.test(desc) || !!(m && normCurrency(m[1])); }
   var REV_NAMELESS = /^(Revolut Bank UAB|Revolut Payments UAB|Revolut Ltd|Revolut Technologies Inc|Revolut Payments Australia Pty Ltd)$/;
   /**
    * pages: [lines from pdfLines] for every page, in order. → { format, label, statements (one per currency),
@@ -1557,17 +1568,23 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
       });
     });
     flushTx();
-    // A statement that only passes money through (opening and closing 0, in = out) next to another statement of the
-    // same currency covering the same days is Revolut's e-money mirror of the bank account: the same payments twice.
+    // A statement that only passes money through (opening and closing 0, in = out) and whose payments are all in another
+    // statement of the same currency is Revolut's e-money mirror of the bank account: the same payments twice. An account
+    // that was emptied into a new one (Revolut moved its customers between its companies) passes nothing through: its
+    // payments are printed nowhere else.
     var notes = [], mirrors = new Set();
+    function payments(s) { return s.tx.filter(function (t) { return t.section === "Account" && t.out; }).map(function (t) { return t.date + "|" + t.out.amount; }); }
+    function repeats(s, o) {
+      var left = new Map(), own = payments(s);
+      payments(o).forEach(function (k) { left.set(k, (left.get(k) || 0) + 1); });
+      return own.length > 0 && own.every(function (k) { var n = left.get(k) || 0; left.set(k, n - 1); return n > 0; });
+    }
     stmts.forEach(function (s, i) {
       var acc = s.products.find(function (p) { return /^Account/.test(p.name); });
       var rows = s.tx.filter(function (t) { return t.section === "Account"; });
       if (!acc || !rows.length || acc.opening !== 0 || acc.closing !== 0 || acc.out !== acc.in) return;
       var from = rows[0].date, to = rows[rows.length - 1].date;
-      var twin = stmts.some(function (o, j) {
-        return j !== i && o.currency === s.currency && o.tx.some(function (t) { return t.section === "Account" && t.date >= from && t.date <= to; });
-      });
+      var twin = stmts.some(function (o, j) { return j !== i && !mirrors.has(j) && o.currency === s.currency && repeats(s, o); });
       if (twin) { mirrors.add(i); notes.push(s.currency + ": a pass-through statement (" + from + " → " + to + ", " + rows.length + " lines) repeats the bank account's payments and was left out."); }
     });
     var byCur = new Map(), seenIds = new Set();
@@ -1599,7 +1616,7 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
           row.merchant = "Revolut exchange";
           if (other) row.fx = other;
         } else if (other) { row.currency = other.currency; row.accountAmount = amountObj.amount; row.amount = other.amount; }
-        if (REV_POCKET.test(t.desc)) row.leftOut = "a move between this account and one of its pockets or savings vaults";
+        if (isRevPocket(t.desc)) row.leftOut = "a move between this account and one of its pockets or savings vaults";
         bucket.rows.push(bankRow(row));
       });
     });
@@ -2170,7 +2187,8 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
         if (e && e.code === "prompt_too_large" && u.type === "text" && u.text.length > 4000) {
           var halves = Core.chunkText(u.text, Math.ceil(u.text.length / 2) + 1);
           if (halves.length > 1) {
-            units.splice.apply(units, [k, 1].concat(halves.map(function (t) { return { type: "text", text: t, header: u.header }; })));
+            var header = u.header || Core.headLines(u.text, 3);   // the first piece has none: it starts with those lines
+            units.splice.apply(units, [k, 1].concat(halves.map(function (t, i) { return { type: "text", text: t, header: i > 0 ? header : u.header }; })));
             k--; continue;
           }
         }
@@ -2568,13 +2586,13 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
         renderAll();
         return;
       }
-      var answers = Core.readSuggestions(data, batch.length, S.config.categories);
+      var answers = Core.readSuggestions(data, batch.map(function (rs) { return defaultKind(rs[0]); }), S.config.categories);
       batch.forEach(function (rs, i) {
         var sg = answers.get(i);
         rs.forEach(function (r) {
           r.asked = true;
           if (r.userSet || r.pair || r.status !== "needs-choice") return;
-          var want = defaultKind(r), cat = sg && sg.kind === want ? sg.category : null, conf = sg ? sg.confidence : 0;
+          var want = defaultKind(r), cat = sg ? sg.category : null, conf = sg ? sg.confidence : 0;
           // Claude named a category the list doesn't have for this direction (an expense category for money in, say):
           // the list's catch-all, when it has one, as a best guess rather than a row that blocks the download.
           if (!cat && sg && sg.named) { cat = categoryFor(want, "Other"); conf = Math.min(conf, 0.3); }
