@@ -780,6 +780,10 @@ a real Postgres or a browser, tests in `e2e/`. The rows below are the decisions 
 | **What a one-click form did is reported from the action's answer, not from an effect** (`useActionDone`) | An action that revalidates brings the refreshed page with its answer, and a row that is gone from it (an archived group, a removed rate, an entry moved to another day) never ran the effect, so nothing was said (PAGE-9, 13, 18) | planner |
 | **The filter row shows and builds on the list last asked for** (`useOptimistic`), and the month keys are part of it | Each pick was worked out from the list on screen, so of three quick picks only the last one counted (PAGE-10, 19) | planner |
 | **The search box keeps the focus after a search, except on a touch screen** | Outside a field the next letters are page shortcuts, N among them (PAGE-6); on a phone the keyboard would cover the results | planner |
+| **The entry form stays as it is when an answer comes, and a save empties only what nobody has changed since**; one save at a time, whichever kind | It was made anew with every answer, which dropped what had been typed meanwhile ("125.50" was stored as 50) and brought a duplicated entry's amount back (FORM-1, 6). With two saves on their way it would be unclear which fields belong to which | planner |
+| **A save without an answer is a message on the entry form, not the error page** (`withLostAnswer`), and it does not claim that nothing was saved | Everything typed was gone with the page (FORM-7), and a connection can also break after the server has saved | planner |
+| **Links in the Add dialog take its place in the history** | Next.js brings a dialog back without the page behind it, and the next save ended on an empty Add page (FORM-5). The price: Back no longer opens the dialog again; Add (N) does, with what was typed | planner |
+| **What "Manage categories" keeps belongs to one account and to the entry as it was**; a duplicate keeps nothing | A tab's storage outlives signing out (FORM-9), and an old draft put older values back (FORM-10). The price: changes typed into a duplicate are lost on the way to the categories | planner |
 | **Text in a field is 16px on touch screens** (`fieldText`), 14px with a mouse | Safari on an iPhone zooms the page in on a focused field with smaller text and leaves it zoomed (A11Y-1). Forbidding zoom in the viewport tag would take it from people who need it | planner |
 | **The session cookie has two names**: `et_session` when it is `Secure`, `et_session_http` when it is not; the group's cookie is never `Secure` | A browser that holds a `Secure` cookie refuses a plain one of the same name from the same host, so whoever used `https://nas` could not stay signed in on `http://nas:3000` (WEB-14, WEB-16). Renaming the `Secure` one instead would have left old ones blocking plain HTTP for up to 30 days | planner |
 | **A sign-in adds its session only if the password is still the one it checked** (read `FOR SHARE` in that transaction) | A password change signs every other device out, and a sign-in checked just before it survived (WEB-9). The price: signing in waits while an import of the same account is being written, 1.5 s for 20,000 rows | planner |
@@ -1018,6 +1022,9 @@ for now, so none of this is queued)
   is not sticky: after ticking rows far down the list one scrolls back up to Apply. The amount range cannot say "in
   EUR only" (combine it with the Wallet filter).
 
+- *(2026-12-24)* **Only the entry form keeps what was typed when a save gets no answer.** The wallet, reconcile, repeating
+  entry, budget, category, tag and account forms still end on the error page; they hold a line or two. A session that ends
+  while an entry is being typed leads to the sign-in page, and the entry is gone.
 - *(2026-12-24)* **An unquoted thousands comma in a currency without decimals**, in a CSV row as long as the header:
   `…,JPY,1,600,…` is read as ¥1 in a category "600", as it has to be for the app's own export of such an entry. The
   preview lists "600" under the new categories. With decimals to write, or in a shorter row, it is refused (R2-IMP-1).

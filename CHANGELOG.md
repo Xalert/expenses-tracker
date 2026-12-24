@@ -58,6 +58,16 @@ the last tag are used instead) and starts a new one. See [`docs/DEVELOPMENT.md`]
     unarchiving or deleting a wallet group and removing an exchange rate say so as well.
   - Empty pages with a wallet group selected say what is true, the wallet filter marks the wallets of archived groups, and
     the list of another group's wallet keeps its filters in a month without entries.
+  - Adding entries with "Keep open for another": the next one can be typed while the last one is being saved (125.50 could be
+    stored as 50), and a saved duplicate's amount and note no longer come back.
+  - Entry form: when a save gets no answer (no connection, a restart or an update of the server), what was typed stays and a
+    message says that the save was not confirmed; it used to end on an error page. "Manage categories" and Back no longer
+    end on an empty page, and what was typed before is not shown to the next person who signs in in that tab.
+  - On the full Add page the Add button and N no longer empty the form, and what is chosen before the page has finished
+    loading counts. Duplicating an entry of an archived wallet no longer offers its amount in another currency.
+  - The calendar in the Transfer dialog has its month arrows again, a click beside it closes only the calendar, and a double
+    click on Cancel no longer leaves the page behind the dialog. Days of the neighbouring months are easier to read.
+  - Reconcile balance has a ± button, for keyboards without a minus (iPhone).
   - On a phone: an iPhone no longer zooms the page in when a field is tapped, pages with many currencies or very long
     names no longer scroll sideways, and the days under a chart no longer run into each other around the start and the
     end of a month. A long note on a very large day no longer sticks out of the chart.
