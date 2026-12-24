@@ -987,10 +987,9 @@ for now, so none of this is queued)
   - *Duplicates are compared with the account, not between the files of one selection*: two overlapping CSVs selected
     together bring the shared rows in twice; imported one after the other they do not. IMPORTING.md says so.
   - *`lastFailureAt` in `src/server/exchange-rates.ts` is one value per process*: a range the provider cannot answer
-    marks every converted view "incomplete" and stops every fetch for 10 minutes, each time that page is opened (a
-    range before the provider's first day, 1999-01-04, is no longer asked for).
-    `getDailyRates` also takes "today" from the server's clock while the stored days are judged in UTC (at most one
-    day's request at the edge).
+    stops every fetch for 10 minutes, each time that page is opened. No page asks for a range before the provider's
+    first day (1999-01-04) or, since 2026-12-24, after the current UTC day (CALC-15); and a period whose rates are all
+    stored no longer shows the outage note (CALC-4).
   - *Without JavaScript, the Categories filter still drops an id it cannot name* when another filter is applied; the
     Tags and Wallet selects keep one as "Unknown …".
   - *Without JavaScript, "+ New category" in the entry form is shown and does nothing*; a category is created on
