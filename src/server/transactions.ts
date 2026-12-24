@@ -348,7 +348,7 @@ export async function validateTransactionInput(
 
 export async function createTransaction(userId: number, input: TransactionInput): Promise<TransactionView> {
   const db = await getDb();
-  const id = await db.transaction(async (tx) => {
+  return await db.transaction(async (tx) => {
     const v = await validateTransactionInput(userId, input, tx);
     const tagNames = input.tags === undefined ? [] : normalizeTagList(input.tags);
     const [row] = await tx
@@ -356,9 +356,8 @@ export async function createTransaction(userId: number, input: TransactionInput)
       .values({ userId, ...v, transferId: null })
       .returning({ id: transactions.id });
     if (tagNames.length > 0) await setEntryTags(userId, row.id, tagNames, tx);
-    return row.id;
+    return (await getTransaction(userId, row.id, tx))!; // in here: once committed, another request can delete it
   });
-  return (await getTransaction(userId, id))!;
 }
 
 async function getEditableRow(userId: number, id: number, tx: DBOrTx) {
@@ -383,7 +382,7 @@ async function getEditableRow(userId: number, id: number, tx: DBOrTx) {
 /** Update an expense/income. Rejects transfer legs. */
 export async function updateTransaction(userId: number, id: number, input: TransactionInput): Promise<TransactionView> {
   const db = await getDb();
-  await db.transaction(async (tx) => {
+  return await db.transaction(async (tx) => {
     const existing = await getEditableRow(userId, id, tx);
     const v = await validateTransactionInput(userId, input, tx, existing);
     const tagNames = input.tags === undefined ? undefined : normalizeTagList(input.tags);
@@ -395,8 +394,8 @@ export async function updateTransaction(userId: number, id: number, input: Trans
     // Deleted by another request since `getEditableRow` read it.
     if (updated.length === 0) throw new ServiceError("NOT_FOUND", "Transaction not found.");
     if (tagNames !== undefined) await setEntryTags(userId, id, tagNames, tx);
+    return (await getTransaction(userId, id, tx))!; // in here: once committed, another request can delete it
   });
-  return (await getTransaction(userId, id))!;
 }
 
 /** Delete an expense/income. Rejects transfer legs. */

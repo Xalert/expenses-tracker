@@ -306,7 +306,7 @@ export async function deleteTransactionAction(formData: FormData): Promise<void>
   const user = await requireUser();
   const transactionId = Number(formData.get("id"));
   const existing = Number.isSafeInteger(transactionId) && transactionId > 0 ? await getTransaction(user.id, transactionId) : null;
-  if (existing) {
+  if (existing && existing.transferId === null) {
     try {
       await deleteTransaction(user.id, transactionId);
     } catch (err) {

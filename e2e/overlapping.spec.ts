@@ -1,11 +1,12 @@
 import { sql } from "drizzle-orm";
-import { getDb } from "@/db";
+import { getDb, type DB } from "@/db";
 import { deleteCategory, listCategories } from "@/server/categories";
 import { runImport } from "@/server/import";
 import { createRecurringEntry, materializeDueRecurring } from "@/server/recurring";
 import { listTags, renameTag } from "@/server/tags";
 import { createTransaction, deleteTransaction, listTransactions, updateTransaction } from "@/server/transactions";
 import { createTransfer, deleteTransfer, updateTransfer } from "@/server/transfers";
+import { deleteAccount } from "@/server/users";
 import { createWalletGroup, deleteWalletGroup, listWalletGroups } from "@/server/wallet-groups";
 import { createWallet, deleteWallet, listWallets } from "@/server/wallets";
 import { expect, test } from "./support/fixtures";
@@ -135,4 +136,36 @@ test("RACE-3: something is saved while its wallet, its group or itself is delete
     expectOnlyMessages(edits, /Transfer not found/);
     expect((await listTransactions(user.id, { kind: "transfer" })).total).toBe(0);
   }
+});
+
+test("WEB-12: the account is deleted while other tabs save entries: at once, not after a chain of deadlocks", async () => {
+  // Postgres lets a deadlock stand for a second, then `db.transaction` runs the loser again: count those runs.
+  const db = await getDb();
+  const { transaction } = db;
+  let calls = 0;
+  let runs = 0;
+  db.transaction = ((run, config) => {
+    calls++;
+    return transaction((tx) => {
+      runs++;
+      return run(tx);
+    }, config);
+  }) as DB["transaction"];
+  try {
+    for (let i = 0; i < TIMES; i++) {
+      const user = await seedUser();
+      const cash = await seedWallet(user.id, { name: "Cash", currency: "EUR" });
+      const food = (await categoryByName(user.id, "Food")).id;
+      const entry = { walletId: cash.id, kind: "expense" as const, categoryId: food, amountMinor: 100, date: "2026-01-01", tags: ["trip", "fun"] };
+      const tabs = [1, 2, 3, 4].map(async () => {
+        for (let n = 0; n < 10; n++) await createTransaction(user.id, entry);
+      });
+      const saves = Promise.allSettled(tabs);
+      await deleteAccount(user.id, { currentPassword: user.password, confirmUsername: user.username });
+      expectOnlyMessages(await saves, /Category not found|Wallet not found/);
+    }
+  } finally {
+    db.transaction = transaction;
+  }
+  expect(runs).toBe(calls);
 });

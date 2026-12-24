@@ -41,9 +41,9 @@ async function legs(userId: number, transferId: number, tx: DBOrTx) {
     .where(and(eq(transactions.transferId, transferId), eq(transactions.userId, userId)));
 }
 
-export async function getTransfer(userId: number, transferId: number): Promise<TransferView | null> {
+export async function getTransfer(userId: number, transferId: number, tx?: DBOrTx): Promise<TransferView | null> {
   if (!isPgId(transferId)) return null;
-  const db = await getDb();
+  const db = tx ?? (await getDb());
   const [t] = await db
     .select()
     .from(transfers)
@@ -111,7 +111,7 @@ async function validate(
 /** Create a transfer row and its two legs atomically. */
 export async function createTransfer(userId: number, input: TransferInput): Promise<TransferView> {
   const db = await getDb();
-  const id = await db.transaction(async (tx) => {
+  return await db.transaction(async (tx) => {
     const v = await validate(userId, input, tx);
     const [t] = await tx
       .insert(transfers)
@@ -141,9 +141,8 @@ export async function createTransfer(userId: number, input: TransferInput): Prom
           transferId: t.id,
         },
       ]);
-    return t.id;
+    return (await getTransfer(userId, t.id, tx))!; // in here: once committed, another request can delete it
   });
-  return (await getTransfer(userId, id))!;
 }
 
 /** Replace a transfer's wallets, amounts, date and note (both legs updated atomically). */
@@ -155,7 +154,7 @@ export async function updateTransfer(
   const existing = await getTransfer(userId, transferId);
   if (!existing) throw new ServiceError("NOT_FOUND", "Transfer not found.");
   const db = await getDb();
-  await db.transaction(async (tx) => {
+  return await db.transaction(async (tx) => {
     const v = await validate(userId, input, tx, {
       fromWalletId: existing.from.walletId,
       toWalletId: existing.to.walletId,
@@ -181,8 +180,8 @@ export async function updateTransfer(
       .update(transactions)
       .set({ walletId: v.toWalletId, amountMinor: v.receivedAmountMinor, date: v.date, note: v.note })
       .where(legWhere("transfer_in"));
+    return (await getTransfer(userId, transferId, tx))!; // in here: once committed, another request can delete it
   });
-  return (await getTransfer(userId, transferId))!;
 }
 
 /** Delete a transfer and both legs. */

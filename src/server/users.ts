@@ -20,6 +20,7 @@ import { MAX_PASSWORD_LENGTH } from "@/lib/constants";
 import { MIN_PASSWORD_LENGTH, getDummyPasswordHash, hashPassword, verifyPassword } from "@/lib/password";
 import { canonicalTimeZone } from "@/lib/time-zone";
 import { EMAIL_MAX, NAME_MAX, displayName, normalizeUserId, userIdProblem } from "@/lib/user-id";
+import { lockAccount } from "./_lock";
 import { isPgId, pgError } from "./_validate";
 import { seedDefaultCategories } from "./categories";
 import { seedDefaultGroup } from "./wallet-groups";
@@ -456,6 +457,17 @@ export async function deleteAccount(
     throw new ServiceError("VALIDATION", `Type your user ID, ${row.username}, to confirm.`, "confirmUsername");
   }
   await (await getDb()).transaction(async (tx) => {
+    // What is being saved for the account finishes first and nothing new starts, so no row turns up behind a delete:
+    // an import (it holds the account's row), entries (each locks its category), then all that refers to the account.
+    // This is the order they take these locks in; any other would deadlock with them, a second lost each time.
+    await lockAccount(tx, userId);
+    await tx
+      .select({ id: categories.id })
+      .from(categories)
+      .where(eq(categories.userId, userId))
+      .orderBy(categories.id)
+      .for("update");
+    await tx.select({ id: users.id }).from(users).where(eq(users.id, userId)).for("update");
     // Entries take their tag links with them (cascade); rules and budgets go before the wallets and categories
     // they point at.
     await tx.delete(transactions).where(eq(transactions.userId, userId));

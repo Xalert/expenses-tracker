@@ -294,8 +294,11 @@ budgets explicitly, before the wallets and categories they point at.
 - **Deleting the account (`/account`, "Delete account").** Needs the current password and the user ID typed out
   (any letter case). Suggests downloading a backup first (link to `/api/export/backup`). Deletes the user and all
   their data in one DB transaction, children first (entries, transfers, wallets, wallet groups, categories,
-  sessions, then the user row), so the `restrict` foreign keys never see a half-deleted account. Then the cookie is
-  cleared and the browser goes to `/login?deleted=1`, which shows "Your account and all its data were deleted."
+  sessions, then the user row), so the `restrict` foreign keys never see a half-deleted account. Before that it locks the
+  account's row as an import does (`lockAccount`), then the categories, then the account's row `FOR UPDATE`: the order in
+  which imports and saves lock them, so what is being saved finishes first, nothing new starts, and deleting does not
+  deadlock with either (each deadlock costs a second). Then the session cookies are cleared and the browser goes to
+  `/login?deleted=1`, which shows "Your account and all its data were deleted."
   - Service: `deleteAccount(userId, { currentPassword, confirmUsername }): Promise<void>` — the password is checked
     first (VALIDATION on `currentPassword`; unknown user looks the same), then the confirmation (VALIDATION on
     `confirmUsername`, "Type your user ID, <id>, to confirm.").
@@ -626,6 +629,8 @@ listTransactions(userId, filters?): { items: TransactionView[]; total: number } 
 getTransaction(userId, id): TransactionView | null                                 // includes transfer legs (use transferId to route to the transfer editor)
 createTransaction(userId, TransactionInput): TransactionView
 updateTransaction(userId, id, TransactionInput): TransactionView   // rejects transfer legs (VALIDATION)
+//   the view both return (and those of createTransfer / updateTransfer) is read in the DB transaction that wrote it, so
+//   it is what was saved also when another request deletes the row right after
 deleteTransaction(userId, id): void                                // rejects transfer legs (VALIDATION)
 // Rules: wallet owned (NOT_FOUND) and not archived, nor in an archived group (VALIDATION: "This wallet is archived." /
 // "This wallet is in the archived group “X”. Unarchive the group first.") — except that an existing transaction may stay
