@@ -1,4 +1,4 @@
-import { expect, hydrated, test } from "./support/fixtures";
+import { expect, holdScripts, hydrated, test } from "./support/fixtures";
 import { PASSWORD, seedUser, uniqueUsername } from "./support/seed";
 
 test("register, sign out, sign in again and land on the Overview @phone", async ({ page }) => {
@@ -67,4 +67,24 @@ test("the sixth sign-in attempt after five wrong passwords is refused with a wai
   await page.getByRole("button", { name: "Sign in" }).click();
   await expect(page.getByText(/Too many sign-in attempts\. Try again in \d+ minutes?\./)).toBeVisible();
   await expect(page).toHaveURL(/\/login$/);
+});
+
+test("R3-5: a refusal that came before the scripts does not take the focus from the field being typed in", async ({ page, user }) => {
+  const release = await holdScripts(page);
+  await page.goto("/register", { waitUntil: "commit" });
+  const [id, password] = [page.getByLabel("User ID"), page.getByLabel("Password")];
+  await id.fill(user.username); // taken
+  await password.fill("a-password-1");
+  await page.getByRole("button", { name: "Create account" }).click();
+  await expect(id).toHaveAccessibleDescription(/taken/);
+  // Another user ID, then the password again (it is never sent back): the scripts arrive in the middle of it, and the
+  // rest of the password was typed, readable, into the user ID.
+  await id.fill(`${user.username}-2`);
+  await password.click();
+  await page.keyboard.type("secret-");
+  release();
+  await hydrated(page);
+  await page.keyboard.type("words-99");
+  await expect(password).toHaveValue("secret-words-99");
+  await expect(id).toHaveValue(`${user.username}-2`);
 });

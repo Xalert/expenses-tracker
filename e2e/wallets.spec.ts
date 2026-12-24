@@ -312,3 +312,15 @@ test.describe("after an update of the app", () => {
     await expect(page.getByRole("heading", { name: "New wallet" })).toBeVisible();
   });
 });
+
+test("R3-6: “Move here” with nothing ticked puts the focus on the wallets, which read the error out", async ({ signedIn: page, user }) => {
+  await seedWallet(user.id, { name: "Cash", currency: "EUR" });
+  await seedGroup(user.id, "Side");
+  await page.goto("/wallets");
+  await hydrated(page);
+  await page.getByRole("button", { name: /^Side\b/ }).click();
+  await page.getByRole("button", { name: "Move here" }).press("Enter");
+  const cash = page.getByRole("list", { name: "Wallets to move to Side" }).getByRole("checkbox", { name: /^Cash/ });
+  await expect(cash).toBeFocused();
+  await expect(cash).toHaveAccessibleDescription("Choose at least one wallet.");
+});

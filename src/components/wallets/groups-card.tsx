@@ -12,6 +12,7 @@ import {
 import { Button, FieldError, FormError, Input, Label, SubmitButton } from "@/components/ui";
 import { ColorChoice } from "@/components/ui/color-choice";
 import { ExpandableList, ExpandableRow, useExpandableRow } from "@/components/ui/expandable-row";
+import { useFocusInvalid } from "@/components/ui/use-focus-invalid";
 import { cn } from "@/lib/cn";
 import { initialFormState, type FormState } from "@/lib/form";
 import { ActionButton } from "./action-button";
@@ -397,6 +398,8 @@ export function WalletChecklist({
                 name="walletIds"
                 value={w.id}
                 defaultChecked={checked.has(w.id)}
+                aria-invalid={error ? true : undefined}
+                aria-describedby={error ? `${idPrefix}-error` : undefined}
                 className="size-5 shrink-0 cursor-pointer accent-[var(--accent)]"
               />
               <span className="min-w-0 truncate font-medium text-foreground">{w.name}</span>
@@ -434,9 +437,10 @@ function MoveWalletsForm({
     return next;
   }, initialFormState);
   const id = `move-wallets-${group.id}`;
+  const formRef = useFocusInvalid(state);
 
   return (
-    <form action={formAction} noValidate className="mt-4 space-y-3 border-t border-border pt-3">
+    <form ref={formRef} action={formAction} noValidate className="mt-4 space-y-3 border-t border-border pt-3">
       <h3 id={`${id}-heading`} className="text-sm font-bold text-foreground">
         Move wallets here
       </h3>

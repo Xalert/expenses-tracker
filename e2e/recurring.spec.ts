@@ -1,5 +1,6 @@
+import { archiveCategory } from "@/server/categories";
 import { expect, holdScripts, hydrated, test } from "./support/fixtures";
-import { seedRecurring, seedWallet } from "./support/seed";
+import { categoryByName, seedRecurring, seedWallet } from "./support/seed";
 
 const rentRow = { name: /^Housing \(repeats\) rent · Bank -€950\.00$/ };
 
@@ -90,4 +91,17 @@ test.describe("repeating entries", () => {
     await expect(page.getByText("USD · from Dollars")).toBeVisible();
     await expect(page.locator("#interval-unit")).toHaveText("week");
   });
+});
+
+test("R3-6: a repeating entry refused for its category puts the focus on the category", async ({ signedIn: page, user }) => {
+  const cash = await seedWallet(user.id, { name: "Cash", currency: "EUR" });
+  const { rule } = await seedRecurring(user.id, { walletId: cash.id, kind: "expense", category: "Food", amountMinor: 100 }, { frequency: "monthly" });
+  await page.goto(`/recurring/${rule.id}/edit`);
+  await hydrated(page);
+  await page.getByText("Bills", { exact: true }).click();
+  await archiveCategory(user.id, (await categoryByName(user.id, "Bills")).id); // in another tab
+  await page.getByRole("button", { name: "Save changes" }).press("Enter");
+  const category = page.getByRole("radiogroup", { name: "Category" });
+  await expect(category).toHaveAttribute("aria-invalid", "true");
+  await expect(category.locator(":focus")).toHaveCount(1);
 });

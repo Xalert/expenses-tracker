@@ -58,3 +58,25 @@ test("PAGE-13: removing a rate is confirmed, in place of the save before it", as
   await expect(page.getByText("Rate removed.", { exact: true })).toBeVisible();
   await expect(page.getByText(/^Saved: from /)).toHaveCount(0);
 });
+
+test("R3-5: a rate refused after a while does not take the focus from another currency's field", async ({ signedIn: page, user }) => {
+  for (const [name, currency] of [["K", "KWD"], ["B", "BHD"], ["E", "EUR"]]) await seedWallet(user.id, { name, currency });
+  let answer = () => {};
+  const answered = new Promise<void>((resolve) => (answer = resolve));
+  await page.route("**/rates", async (route) => {
+    if (route.request().method() === "POST") await answered; // a slow connection
+    await route.continue();
+  });
+  await page.goto("/rates");
+  await hydrated(page);
+  const [kwd, bhd] = [page.getByLabel("1 KWD ="), page.getByLabel("1 BHD =")];
+  await kwd.fill("0"); // refused
+  await kwd.press("Enter");
+  await bhd.click();
+  await page.keyboard.type("2.4");
+  answer();
+  await expect(kwd).toHaveAttribute("aria-invalid", "true");
+  await page.keyboard.type("537");
+  await expect(bhd).toHaveValue("2.4537");
+  await expect(kwd).toHaveValue("0");
+});

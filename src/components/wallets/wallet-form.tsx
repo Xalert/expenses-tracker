@@ -1,8 +1,9 @@
 "use client";
 
 import Link from "next/link";
-import { useActionState, useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useActionState, useId, useState, type ReactNode } from "react";
 import { BigAmount, Button, Field, FieldError, FormError, Input, PillPicker, Select, buttonClasses } from "@/components/ui";
+import { useFocusInvalid } from "@/components/ui/use-focus-invalid";
 import { cn } from "@/lib/cn";
 import type { CurrencyOption } from "@/lib/currencies";
 import { initialFormState, type FormState } from "@/lib/form";
@@ -67,23 +68,8 @@ function stateId(state: object): number {
  */
 export function WalletForm(props: WalletFormProps) {
   const formId = useId();
-  const formRef = useRef<HTMLFormElement>(null);
   const [state, formAction, pending] = useActionState(props.action, initialFormState);
-
-  // After each failed result move focus to the first invalid control (the fields remounted, so focus would
-  // otherwise drop to <body>).
-  const handled = useRef(new WeakSet<FormState>([initialFormState]));
-  useEffect(() => {
-    if (handled.current.has(state)) return;
-    handled.current.add(state);
-    if (state.ok) return;
-    const invalid = formRef.current?.querySelector<HTMLElement>('[aria-invalid="true"]');
-    const target =
-      invalid?.getAttribute("role") === "radiogroup"
-        ? (invalid.querySelector<HTMLElement>("input:checked") ?? invalid.querySelector<HTMLElement>("input"))
-        : invalid;
-    target?.focus();
-  }, [state]);
+  const formRef = useFocusInvalid(state);
 
   return (
     <div className="space-y-5">
