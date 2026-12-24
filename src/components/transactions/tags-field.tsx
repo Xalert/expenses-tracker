@@ -1,7 +1,8 @@
 "use client";
 
-import { useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { FieldError, Input } from "@/components/ui";
+import { useHydrated } from "@/components/ui/use-hydrated";
 import { cn } from "@/lib/cn";
 import { MAX_TAGS_PER_ENTRY, TAG_SEPARATOR, cleanTagName, joinTags, splitTagInput, tagKey } from "@/lib/tags";
 
@@ -10,16 +11,6 @@ export type TagOption = { name: string; count: number };
 
 /** How many of the user's tags are offered at once (the ones matching what is being typed, most used first). */
 export const TAG_SUGGESTIONS = 8;
-
-const noopSubscribe = () => () => {};
-/** False during SSR and hydration, true afterwards (and at once in what mounts later, e.g. a dialog). */
-export function useHydrated(): boolean {
-  return useSyncExternalStore(
-    noopSubscribe,
-    () => true,
-    () => false,
-  );
-}
 
 /** The piece after the last comma, as typed (the tag being written), cleaned. */
 function trailingPiece(value: string): string {

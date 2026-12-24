@@ -14,6 +14,7 @@ import {
 } from "react";
 import type { BulkState } from "@/app/(app)/transactions/bulk-actions";
 import { Button, Field, FormError, Input, Select, SubmitButton, buttonClasses } from "@/components/ui";
+import { useHydrated } from "@/components/ui/use-hydrated";
 import { deleteConfirmText, selectionText } from "@/lib/bulk-result";
 import { cn } from "@/lib/cn";
 
@@ -97,16 +98,6 @@ export function RowCheckbox({ id }: { id: number }) {
 /** Every row checkbox of the bar's form. */
 function tickedRows(): HTMLInputElement[] {
   return [...document.querySelectorAll<HTMLInputElement>(`input[name="ids"][form="${BULK_FORM_ID}"]`)];
-}
-
-const noopSubscribe = () => () => {};
-/** False during SSR and hydration, true afterwards (as in tags-field.tsx). */
-function useHydrated(): boolean {
-  return useSyncExternalStore(
-    noopSubscribe,
-    () => true,
-    () => false,
-  );
 }
 
 function subscribeToRowChanges(onChange: () => void): () => void {

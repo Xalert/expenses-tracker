@@ -1,9 +1,10 @@
 "use client";
 
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { useEffect, useRef, useSyncExternalStore } from "react";
+import { useEffect, useRef } from "react";
 import { selectGroupAction } from "@/app/(app)/actions";
 import { Select } from "@/components/ui";
+import { useHydrated } from "@/components/ui/use-hydrated";
 import { GroupDot } from "@/components/wallets/group-dot";
 import { GROUP_COOKIE } from "@/lib/group-cookie";
 
@@ -13,8 +14,6 @@ export type GroupSwitcherProps = {
   /** The selected group's id, or null for "All groups". */
   selectedId: number | null;
 };
-
-const noop = () => () => {};
 
 /**
  * The group a change in the switcher asked for (`""` = All), until the page shows it. Module state, not component
@@ -89,11 +88,7 @@ export function GroupSwitcher({ groups, selectedId }: GroupSwitcherProps) {
     heard.current = null;
     return () => channel.close();
   }, [selectedValue, router]);
-  const hydrated = useSyncExternalStore(
-    noop,
-    () => true,
-    () => false,
-  );
+  const hydrated = useHydrated();
   if (groups.length < 2) return null;
   const selected = selectedId === null ? null : groups.find((g) => g.id === selectedId);
 

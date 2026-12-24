@@ -1,9 +1,8 @@
 "use client";
 
-import { useActionState, useSyncExternalStore } from "react";
+import { useActionState } from "react";
 import { initialFormState, type FormState } from "@/lib/form";
-
-const noop = () => () => {};
+import { useHydrated } from "./use-hydrated";
 
 /**
  * `useActionState` for a one-click form, plus `onDone`, called once with each `ok` result. It is called from the action
@@ -15,11 +14,7 @@ export function useActionDone(
   action: (prev: FormState, formData: FormData) => Promise<FormState>,
   onDone?: (result: FormState) => void,
 ) {
-  const hydrated = useSyncExternalStore(
-    noop,
-    () => true,
-    () => false,
-  );
+  const hydrated = useHydrated();
   async function actionThenDone(prev: FormState, formData: FormData): Promise<FormState> {
     const next = await action(prev, formData);
     if (next.ok) onDone?.(next);

@@ -23,6 +23,7 @@ import {
 import { BigAmount } from "@/components/ui/big-amount";
 import { CalendarIcon } from "@/components/ui/picker-icons";
 import { useActionDone } from "@/components/ui/use-action-done";
+import { useHydrated } from "@/components/ui/use-hydrated";
 import { GroupDot } from "@/components/wallets/group-dot";
 import { cn } from "@/lib/cn";
 import { addDays, formatDate } from "@/lib/dates";
@@ -38,7 +39,7 @@ import {
 } from "./entry-draft";
 import { OUTDATED_MESSAGE, withLostAnswer } from "./lost-answer";
 import { NewCategoryInline } from "./new-category-inline";
-import { TagsField, useHydrated, type TagOption } from "./tags-field";
+import { TagsField, type TagOption } from "./tags-field";
 
 export type EntryKind = "expense" | "income" | "transfer";
 
