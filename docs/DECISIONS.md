@@ -1012,6 +1012,10 @@ for now, so none of this is queued)
   is not sticky: after ticking rows far down the list one scrolls back up to Apply. The amount range cannot say "in
   EUR only" (combine it with the Wallet filter).
 
+- *(2026-12-24)* **An unquoted decimal comma in a CSV row that is still shorter than the header.** Under the guide's full
+  header, `2026-03-01,expense,Main,EUR,12,50,Food` is read as 12.00 in a category "50" with the note "Food": nothing in
+  the row tells it from a real one. The preview lists "50" under the new categories. With a cell more than the header, or
+  one that reaches a receiving wallet, the row is refused (IMP-2).
 - *(2026-12-24)* **Tags with letters that JavaScript and Postgres lower-case differently** (İ; a Greek Σ at the end of a
   word). The database's `lower()` says which names are one tag, and an import follows it. The pure rules in
   `src/lib/tags.ts` use `toLowerCase`: an entry given both "ΦΟΡΟΣ" and "φορος", two tags to the database, keeps only the
