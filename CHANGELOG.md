@@ -99,8 +99,10 @@ the last tag are used instead) and starts a new one. See [`docs/DEVELOPMENT.md`]
     of the same account; a Revolut account that was moved to another Revolut company keeps its payments, payees such as
     "DHL Express" or "ALL Sports" are no longer taken for pockets, and a quotation mark in a payment's text no longer
     swallows the payments after it. Changing the wallet or the received amount of a paired transfer, "Only from" and
-    Undo no longer leave half of one, an amount you typed for a transfer in another currency is no longer given to
-    another wallet by "Apply my choice", and remembered choices no longer come back after you delete them.
+    Undo no longer leave half of one, and an amount you typed for a transfer in another currency is no longer given to
+    another wallet by "Apply my choice". Remembered choices no longer come back after you delete them, and one that
+    could not be deleted is listed again; the download no longer replaces a choice you made by hand with a suggestion,
+    and a merchant deleted in another tab no longer switches the memory off.
   - A `returnTo` link can no longer lead to another site; a NUL character in a search, a name or the sign-in field no longer
     ends in an error page.
 - Fixes from a review of the whole project ([report](docs/audits/2026-12-09-project-sweep.md)):

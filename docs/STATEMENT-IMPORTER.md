@@ -44,10 +44,9 @@ How each namespace is used (the type definitions shipped with the `artifact-capa
   sending) and `images` (count, size, types).
 - `db` + `user`: the viewer's id from `await user.id()`; documents under `data/users/<id>/` (see "Memory").
   One `onSnapshot` each for the config document and the three collections, subscribed once; a 10 s timer says when
-  memory can't be reached; writes go one at a time through a queue and only on a user action. A snapshot shows the
-  store without the writes still waiting in that queue, so the page keeps its own version of every document it has
-  changed until the store has taken the newest write of it (`unsaved`, `keepUnsaved`); the packs, which are written
-  together, are taken from a snapshot only when none of them waits.
+  memory can't be reached; writes go one at a time through a queue and only on a user action. A snapshot shows the store
+  without the writes still waiting in that queue, so the page keeps its own version of every document it has changed
+  until the store has taken the newest write of it (`unsaved`, `keepUnsaved`).
 - `downloads`: `await downloads.save({ filename, data })` for the CSV and the memory export. "Copy CSV" is always
   offered (clipboard, falling back to a selectable text box).
 - Every namespace may resolve `null`. Without `window.claude` (opened outside claude.ai) the page explains that it
@@ -281,11 +280,12 @@ jar move"; `tagWiseRow`), so they pair across wallets or are left out inside one
   hand: that one waits for the user.
 - **Confirming** writes the rule: choosing a category or transfer wallet, Accept on a suggested, best-guess or
   remembered-once row, "Accept all suggestions" (suggested and remembered-once rows, not best guesses), and
-  **exporting**: every included row still "remembered once" counts as accepted, and so does a suggestion Claude
-  gave at least 0.8 confidence (it is stored with one confirmation, so the next statement shows it as "remembered
-  once"). Less confident suggestions and best guesses never become memory by themselves. A different choice than the
-  rule replaces it with `confirmations: 1` (the user's change always wins); the same choice adds one confirmation, at
-  most once per merchant and direction per page visit.
+  **exporting**: every included row still "remembered once" counts as accepted, and so does a suggestion Claude gave at
+  least 0.8 confidence (it is stored with one confirmation, so the next statement shows it as "remembered once"), unless
+  its merchant was already confirmed on this visit (the rule may be another choice of the user's). Less confident
+  suggestions and best guesses never become memory by themselves. A different choice than the rule replaces it with
+  `confirmations: 1` (the user's change always wins); the same choice adds one confirmation, at most once per merchant
+  and direction per page visit.
 - "Apply my choice to other rows from the same merchant" (on by default) sets the other rows with the same key and
   direction that the user hasn't set themselves (typing the other side's amount of a transfer is setting it), and a toast
   says how many, with Undo: they get back what they had, except a row the user has set since. Neither touches whether a
@@ -344,12 +344,12 @@ categories, accounts: [{ id, label, wallet, lastUsedAt }], rules: [...] }`, vali
 may appear once per direction.
 
 **Imported rules are stored in packs**: 300 rules to a document (`memory/packs/p-000`, `p-001`, …; `buildPacks` /
-`readPack`), so a memory file with thousands of rules is a handful of writes and the `rules` collection stays small
-(the page listens to the whole collection). The rules in force are the packs overlaid by the rules chosen on the
-page (one document each): a choice on the page wins over an imported rule, and an import wins over the page's rule
-for the same merchant and direction (that document is deleted). Deleting an imported rule rewrites the packs. A rule
-is only given its own document when it is confirmed or changed on the page, so an imported rule's "last used" stays
-as imported until then.
+`readPack`), so a memory file with thousands of rules is a handful of writes and the `rules` collection stays small (the
+page listens to the whole collection). The rules in force are the packs overlaid by the rules chosen on the page (one
+document each): a choice on the page wins over an imported rule, and an import wins over the page's rule for the same
+merchant and direction (that document is deleted). Deleting an imported rule writes its own pack only: were they all
+filled up again, a refused write could lose the rule that moves from one to the next. A rule is only given its own
+document when it is confirmed or changed on the page, so an imported rule's "last used" stays as imported until then.
 
 ## Memory (db paths)
 
@@ -364,10 +364,12 @@ A rule document written before rules had a direction (`m-<key>`, no suffix) is s
 kind implies, unless the suffixed document exists; the next confirmation writes the suffixed document and deletes it.
 
 The spec's `data/users/<id>/accounts/<signature>` has an odd number of segments (a collection path, not a document),
-so accounts and rules are subcollections of the never-written `data/users/<id>/memory` document. Everything read
-back from the db is validated like an import. Errors: `quota_exceeded` / `resource_exhausted` / `unavailable` keep
-the change on the page and say so (`unavailable` is retried once after a short random delay); any other write
-error (a viewer who may not write) switches to session-only memory with a note.
+so accounts and rules are subcollections of the never-written `data/users/<id>/memory` document. Everything read back
+from the db is validated like an import. Errors: `quota_exceeded` / `resource_exhausted` / `unavailable` keep the change
+on the page and say so (`unavailable` is retried once after a short random delay); any other write error (a viewer who
+may not write) switches to session-only memory with a note. A deletion that was refused is taken back: the Memory panel
+lists again what is stored, and says that not everything could be deleted. An update of the date of last use that was
+refused (another tab may have deleted that rule) is no error: the page then shows what is stored.
 
 What is done before the memory has loaded is written once it has: wallets and categories typed by then join the stored
 ones, lists taken over with "Use these" replace them, and a choice for an account or a merchant wins over the stored

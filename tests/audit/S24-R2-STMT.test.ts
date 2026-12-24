@@ -12,6 +12,7 @@ type Line = [number, string][];
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 /** Wait for `done`, at most a second. */
 const until = async (done: () => boolean) => { for (let i = 0; i < 100 && !done(); i++) await wait(10); };
+const click = (dataset: Record<string, string>, id = "") => ({ target: { closest: () => ({ id, dataset }) } });
 
 /** A row and an account as Claude copies them from a statement. */
 const read = (date: string, merchant: string, amount: string, direction = "out", currency = "RON") => ({ date, description: merchant, merchant, amount, direction, currency, accountAmount: null, counterparty: null });
@@ -358,5 +359,85 @@ describe("the readers", () => {
     P.config(["A · RON"], ["Food"]);
     await P.drop(file("a.csv", ingBusiness(...names.map((who, i) => [`0${i + 1}.11.2026`, `-${i + 1}0,00`, "Outgoing payment", who, "x", `${900 - 10 * i},00`] as [string, string, string, string, string, string]))));
     expect(P.allRows().map((r: Any) => [r.minor, r.merchant])).toEqual([[1000, '"MAMA SI COPILUL'], [2000, "Casa SRL"], [3000, 'Casa "Ion"'], [4000, "Lidl"], [5000, "Penny Oradea"], [6000, '"Bolt']]);
+  });
+});
+
+describe("the memory", () => {
+  const U = "data/users/u1";
+  const stored = (store: Any) => [...store.store.keys()].filter((k: string) => k.includes("/memory/rules/")).map((k: string) => k.split("/").pop()).sort();
+  const memory = (o: Any, ...merchants: string[]) => {
+    const store = mockDb(o);
+    store.store.set(`${U}/config`, { version: 1, wallets: [{ name: "A", currency: "RON" }], categories: [{ name: "Food", kind: "expense" }, { name: "Fun", kind: "expense" }] });
+    merchants.forEach((m) => store.store.set(`${U}/memory/rules/m-${m}_out`, { key: m, merchant: m, kind: "expense", category: "Food", toWallet: null, direction: null, confirmations: 3, lastUsedAt: "2026-11-01" }));
+    return store;
+  };
+
+  it("R2-STMT-8: the download does not replace a rule the user set by hand with Claude's suggestion", async () => {
+    const store = memory({});
+    const P = loadPage({ db: store, claude: claude({}, "Food") });
+    await P.settle();
+    await P.drop(file("a.csv", ing("Ion Popescu", card("2026-10-03", "50,00", "MEGA"), card("2026-10-04", "60,00", "MEGA"))));
+    P.pickWallet("a.csv", "A · RON");
+    P.applySame(false);
+    P.change(P.allRows()[0], "category", "Fun"); await P.settle(); await wait(20);
+    const rule = () => store.store.get(`${U}/memory/rules/m-mega_out`).category;
+    expect(rule()).toBe("Fun");
+    await P.saveCsv(); await P.settle(); await wait(20);
+    expect(rule(), "after the download").toBe("Fun");
+  });
+
+  it("R2-STMT-9: a rule another tab has just deleted does not end the memory for the visit", async () => {
+    const store = memory({ latency: 8 }, "mega", "lidl", "bolt");
+    const P = loadPage({ db: store }), T = loadPage({ db: store });
+    await P.settle(); await T.settle();
+    await P.drop(file("a.csv", ing("Ion Popescu", ...["MEGA", "LIDL", "BOLT", "NOU"].map((m, i) => card("2026-10-03", `5${i},00`, m)))));
+    P.pickWallet("a.csv", "A · RON"); await P.settle(); await wait(60);
+    P.change(P.row("NOU"), "category", "Food"); await wait(60);
+    T.fire("open-memory", "click", {});
+    const saved = P.saveCsv();
+    T.fire("memory", "click", click({ act: "del-rule", id: "m-bolt_out" }));
+    await saved; await wait(200);
+    expect(plain([...P.S.rules.keys()].sort()), "the rule is gone in this tab too").toEqual(stored(store));
+    P.change(P.row("NOU"), "category", "Fun"); await wait(100);
+    expect(plain([P.S.memory, P.S.memoryNote, store.store.get(`${U}/memory/rules/m-nou_out`)?.category])).toEqual(["saved", "", "Fun"]);
+  });
+
+  it("R2-STMT-10: a rule the store refused to delete is still listed, and the page says so", async () => {
+    let deletions = 0, busy = true;
+    const store = memory({ fail: (_: string, op: string) => (busy && op === "delete" && ++deletions > 2 ? "resource_exhausted" : undefined) }, "lidl", "mega", "bolt", "omv", "penny");
+    const P = loadPage({ db: store });
+    const forget = async () => { P.fire("memory", "click", click({}, "mem-forget")); P.fire("memory", "click", click({}, "forget-yes")); await wait(40); await P.settle(); };
+    await P.settle();
+    P.fire("open-memory", "click", {});
+    await forget();
+    expect(stored(store)).toHaveLength(3);
+    expect.soft(plain([...P.S.rules.keys()].sort()), `rules on the page after "${P.S.ui.memMsg}"`).toEqual(stored(store));
+    expect.soft([P.S.ui.memMsg, P.S.ui.memTone]).toEqual([expect.stringContaining("Not everything could be deleted"), "err"]);
+    busy = false;
+    await forget();
+    expect([stored(store), P.S.rules.size, P.S.ui.memTone]).toEqual([[], 0, "ok"]);
+  });
+
+  it("R2-STMT-10: an account or a rule the store refused to delete comes back, and no other rule goes instead", async () => {
+    let refused = "";
+    const store = memory({ fail: (path: string) => (refused && path.endsWith(refused) ? "resource_exhausted" : undefined) }, "lidl");
+    // 301 imported rules, "aashop", "bashop", …: two documents
+    const imports = Array.from({ length: 301 }, (_, i) => ({ ...store.store.get(`${U}/memory/rules/m-lidl_out`), key: String.fromCharCode(97 + (i % 26), 97 + Math.floor(i / 26)) + "shop" }));
+    [imports.slice(0, 300), imports.slice(300)].forEach((rules, i) => store.store.set(`${U}/memory/packs/p-00${i}`, { version: 1, importedAt: "2026-11-01T00:00:00Z", rules }));
+    store.store.set(`${U}/memory/accounts/a-1`, { label: "Bank", wallet: { name: "A", currency: "RON" }, lastUsedAt: "2026-11-01" });
+    const P = loadPage({ db: store });
+    await P.settle();
+    P.fire("open-memory", "click", {});
+    for (const [act, id, doc] of [["del-acc", "a-1", "a-1"], ["del-rule", "m-lidl_out", "m-lidl_out"], ["del-rule", "m-aashop_out", "p-000"]]) {
+      const held = () => [P.S.accounts.size, P.S.rules.size, [...store.store].flatMap(([k, v]: [string, Any]) => (k.includes("/packs/") ? v.rules : k.includes("/memory/") ? [v] : [])).length];
+      const before = held(), all = before[2];
+      const del = async () => { P.fire("memory", "click", click({ act, id })); await wait(20); await P.settle(); };
+      refused = doc;
+      await del();
+      expect.soft([...held(), P.S.ui.memTone], `${id}: accounts and rules on the page, documents and rules stored, after a refusal`).toEqual([...before, "err"]);
+      refused = "";
+      await del();
+      expect.soft([held()[2], P.S.ui.memMsg], `${id}, deleted again`).toEqual([all - 1, ""]);
+    }
   });
 });

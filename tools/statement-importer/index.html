@@ -1848,21 +1848,45 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
     old.forEach(function (id) { if (ids.indexOf(id) < 0) memWrite("packs/" + id, function () { return packsCol().doc(id).delete(); }); });
     S.packRules = m; S.packIds = ids; mergeRules();
   }
+  /**
+   * Delete one imported rule. Only its own pack is written: were they all filled up again, one refused write would leave
+   * the rule that moved out of the next pack in neither.
+   */
+  function deletePacked(rid) {
+    var id = S.packRules.get(rid).pack;
+    S.packRules.delete(rid);
+    var left = Array.from(S.packRules.values()).filter(function (r) { return r.pack === id; });
+    if (!left.length) S.packIds = S.packIds.filter(function (x) { return x !== id; });
+    memWrite("packs/" + id, function () { return left.length ? packsCol().doc(id).set(Core.buildPacks(left, new Date().toISOString())[0]) : packsCol().doc(id).delete(); }, "delete");
+  }
 
   var writeChain = Promise.resolve();
   // Writes go one at a time, and each brings a snapshot of its whole collection, without the changes still waiting in
   // the queue. Taken as it is, it would undo them on the page, and the next write would store that. So the page keeps
   // its own version of a document until the store has taken the newest write of it, and for good when the store refused
-  // that one: document ("config", "accounts/…", "rules/…", "packs/…") → number of its newest write.
+  // that one (not a deletion: see memWrite): document ("config", "accounts/…", "rules/…", "packs/…") → number of its
+  // newest write.
   var unsaved = new Map(), writeNo = 0;
-  /** Queue one db write of `doc` (one at a time). Session-only memory skips it; before memory loads it waits. */
-  function memWrite(doc, fn) {
+  var showStored = {};   // collection → shows its last snapshot again
+  /**
+   * Queue one db write of `doc` (one at a time). Session-only memory skips it; before memory loads it waits. `kind`:
+   * "delete" (the user deletes something) or "date" (only the date of last use). When such a write is refused, what is
+   * stored counts and not the page's version: a rule that could not be deleted is listed again, and one that another tab
+   * deleted is gone here too.
+   */
+  function memWrite(doc, fn, kind) {
     var no = ++writeNo;
     unsaved.set(doc, no);
     if (S.memory === "session") return;
-    if (S.memory === "pending") { pendingWrites.push([doc, fn]); return; }
+    if (S.memory === "pending") { pendingWrites.push([doc, fn, kind]); return; }
     writeChain = writeChain.then(function () { return attempt(fn, true); })
-      .then(function () { if (unsaved.get(doc) === no) unsaved.delete(doc); }).catch(onMemError);
+      .then(function () { if (unsaved.get(doc) === no) unsaved.delete(doc); }).catch(function (e) {
+        if (kind !== "date") onMemError(e);
+        if (!kind || S.memory !== "saved" || unsaved.get(doc) !== no) return;
+        unsaved.delete(doc);
+        if (kind === "delete") { S.ui.memMsg = "Not everything could be deleted. What is listed here is still stored: try again in a moment."; S.ui.memTone = "err"; }
+        showStored[doc.split("/")[0]](); renderMemory();
+      });
   }
   /** A collection's snapshot (document id → value) with the page's own version of every document in `unsaved`. */
   function keepUnsaved(kind, stored, mine) {
@@ -1911,7 +1935,7 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
         if (S.memory === "pending") {
           S.memory = "saved"; S.memoryNote = "";
           var queued = pendingWrites; pendingWrites = [];
-          queued.forEach(function (w) { memWrite(w[0], w[1]); });
+          queued.forEach(function (w) { memWrite(w[0], w[1], w[2]); });
         }
         resolveMemory(); listsChanged(); renderAll();
       }
@@ -1921,6 +1945,9 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
       S.memory = "session";
       S.memoryNote = e && e.code === "revoked" ? "Memory is no longer available on this page; choices apply until you close it." : "Your saved choices couldn't be loaded. Choices apply until you close this page.";
       resolveMemory(); renderAll();
+    }
+    function listen(kind, col, show) {
+      col.onSnapshot(function (snap) { showStored[kind] = function () { show(snap); }; show(snap); }, failed);
     }
     try {
       configRef().onSnapshot(function (snap) {
@@ -1940,14 +1967,14 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
         if (waiting.config) arrived("config"); else listsChanged();   // later: changed in another tab
         if (!waiting.accounts && !waiting.rules && !waiting.packs) renderAll();
       }, failed);
-      accountsCol().onSnapshot(function (snap) {
+      listen("accounts", accountsCol(), function (snap) {
         var m = new Map();
         snap.docs.forEach(function (d) { var v = Core.readAccount(d.data()); if (v) m.set(d.id, v); });
         S.accounts = keepUnsaved("accounts", m, S.accounts);
         arrived("accounts");
         renderMemory();
-      }, failed);
-      rulesCol().onSnapshot(function (snap) {
+      });
+      listen("rules", rulesCol(), function (snap) {
         var m = new Map(), legacy = [], docs = new Map(), mine = new Map();
         snap.docs.forEach(function (d) { docs.set(d.id, Core.readRule(d.data())); });   // null: unreadable, but "Forget everything" deletes it too
         S.docRules.forEach(function (r) { mine.set(r.docId, r); });
@@ -1962,19 +1989,18 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
         S.docRules = m; S.ruleDocIds = new Set(docs.keys()); mergeRules();
         arrived("rules");
         renderMemory();
-      }, failed);
-      packsCol().onSnapshot(function (snap) {
-        // the packs are rewritten together: a snapshot from halfway through is none of their versions
-        if (!waiting.packs && Array.from(unsaved.keys()).some(function (doc) { return doc.indexOf("packs/") === 0; })) return;
-        var m = new Map(), ids = [];
-        snap.docs.forEach(function (d) {
-          ids.push(d.id);
-          Core.readPack(d.data()).forEach(function (v) { v.pack = d.id; m.set(ruleSlot(v), v); });
+      });
+      listen("packs", packsCol(), function (snap) {
+        var m = new Map(), docs = new Map(), mine = new Map();
+        snap.docs.forEach(function (d) { docs.set(d.id, Core.readPack(d.data())); });
+        S.packRules.forEach(function (r) { if (!mine.has(r.pack)) mine.set(r.pack, []); mine.get(r.pack).push(r); });
+        keepUnsaved("packs", docs, mine).forEach(function (rules, id) {
+          rules.forEach(function (v) { v.pack = id; m.set(ruleSlot(v), v); });
         });
-        S.packRules = m; S.packIds = ids; mergeRules();
+        S.packRules = m; S.packIds = Array.from(docs.keys()); mergeRules();
         arrived("packs");
         renderMemory();
-      }, failed);
+      });
     } catch (e) { failed(e); }
   }
 
@@ -2805,14 +2831,15 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
     allRows().forEach(function (r) {
       if (!r.include) return;
       var s = displayStatus(r);
-      if (s === "remembered-once") { r.status = "confirmed"; confirmRule(r); }
-      else if (s === "suggested" && r.confidence >= SURE) { r.status = "confirmed"; confirmRule(r); }   // exporting a confident suggestion accepts it
-      else if (s === "remembered" && r.ruleId) {
+      if (s === "remembered-once" || (s === "suggested" && r.confidence >= SURE)) {   // exporting a confident suggestion accepts it
+        r.status = "confirmed";
+        if (!S.confirmedKeys.has(Core.ruleDocId(r.key, r.direction))) confirmRule(r);   // the merchant's rule may be a choice the user made on this visit
+      } else if (s === "remembered" && r.ruleId) {
         var rule = S.rules.get(r.ruleId);
         if (rule && rule.docId && rule.lastUsedAt !== t) {   // imported rules keep the date in their pack
           rule.lastUsedAt = t;
           var doc = rule.docId;
-          memWrite("rules/" + doc, function () { return rulesCol().doc(doc).update({ lastUsedAt: t }); });
+          memWrite("rules/" + doc, function () { return rulesCol().doc(doc).update({ lastUsedAt: t }); }, "date");
         }
       }
     });
@@ -2821,7 +2848,7 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
       if (acc && f.wallet && acc.lastUsedAt !== t && wkey(acc.wallet) === f.wallet) {
         acc.lastUsedAt = t;
         var sid = f.sigId;
-        memWrite("accounts/" + sid, function () { return accountsCol().doc(sid).update({ lastUsedAt: t }); });
+        memWrite("accounts/" + sid, function () { return accountsCol().doc(sid).update({ lastUsedAt: t }); }, "date");
       }
     });
     renderAll();
@@ -2860,9 +2887,9 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
     var accIds = Array.from(S.accounts.keys()), ruleIds = Array.from(S.ruleDocIds), packIds = S.packIds.slice(), count = S.rules.size;
     S.accounts = new Map(); S.docRules = new Map(); S.packRules = new Map(); S.ruleDocIds = new Set(); S.packIds = []; S.confirmedKeys = new Set();
     mergeRules();
-    accIds.forEach(function (id) { memWrite("accounts/" + id, function () { return accountsCol().doc(id).delete(); }); });
-    ruleIds.forEach(function (id) { memWrite("rules/" + id, function () { return rulesCol().doc(id).delete(); }); });
-    packIds.forEach(function (id) { memWrite("packs/" + id, function () { return packsCol().doc(id).delete(); }); });
+    accIds.forEach(function (id) { memWrite("accounts/" + id, function () { return accountsCol().doc(id).delete(); }, "delete"); });
+    ruleIds.forEach(function (id) { memWrite("rules/" + id, function () { return rulesCol().doc(id).delete(); }, "delete"); });
+    packIds.forEach(function (id) { memWrite("packs/" + id, function () { return packsCol().doc(id).delete(); }, "delete"); });
     S.ui.confirmForget = false;
     S.ui.memMsg = "Forgot " + plural(accIds.length, "account") + " and " + plural(count, "merchant rule") + ". Your wallets and categories are kept.";
     S.ui.memTone = "ok";
@@ -3542,17 +3569,18 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
     $("memory").addEventListener("click", function (e) {
       var t = e.target.closest("button");
       if (!t) return;
+      if (t.dataset.act) S.ui.memMsg = "";   // it was about the deletion before
       if (t.dataset.act === "del-acc") {
         var id = t.dataset.id; S.accounts.delete(id);
-        memWrite("accounts/" + id, function () { return accountsCol().doc(id).delete(); }); renderMemory();
+        memWrite("accounts/" + id, function () { return accountsCol().doc(id).delete(); }, "delete"); renderMemory();
       } else if (t.dataset.act === "del-rule") {
         var rid = t.dataset.id, own = S.docRules.get(rid);
         S.confirmedKeys.delete(rid);
         if (own) {
           S.docRules.delete(rid);
-          if (own.docId) { var od = own.docId; S.ruleDocIds.delete(od); memWrite("rules/" + od, function () { return rulesCol().doc(od).delete(); }); }
+          if (own.docId) { var od = own.docId; S.ruleDocIds.delete(od); memWrite("rules/" + od, function () { return rulesCol().doc(od).delete(); }, "delete"); }
         }
-        if (S.packRules.has(rid)) { S.packRules.delete(rid); savePacks(Array.from(S.packRules.values())); }
+        if (S.packRules.has(rid)) deletePacked(rid);
         mergeRules(); renderMemory();
       } else if (t.id === "mem-forget") { S.ui.confirmForget = true; renderMemory(); $("forget-yes").focus(); }
       else if (t.id === "forget-yes") forgetAll();
