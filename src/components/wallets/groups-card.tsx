@@ -1,6 +1,6 @@
 "use client";
 
-import { useActionState, useEffect, useRef, useState } from "react";
+import { createContext, useActionState, useContext, useEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import {
   archiveGroupAction,
   createGroupAction,
@@ -33,6 +33,9 @@ export type MovableWallet = {
 
 const walletsLabel = (n: number) => (n === 1 ? "1 wallet" : `${n} wallets`);
 
+/** Shows a message in the Groups card's status line. */
+const GroupStatus = createContext<((message: string) => void) | null>(null);
+
 /**
  * The "Groups" card of the Wallets page: the unarchived groups in their order, each with its colour dot, wallet count
  * and Move up / Move down buttons (plain forms, so they work without JavaScript). A row opens in place to rename it,
@@ -40,20 +43,24 @@ const walletsLabel = (n: number) => (n === 1 ? "1 wallet" : `${n} wallets`);
  * here: the page lists them under "Archived groups". A group can only be archived or deleted while another unarchived
  * one exists, and deleted only while it is empty. `wallets` (every wallet of the account, by group order then name)
  * feed the "Move wallets here" list of an opened row and the "Move wallets into it" list of the new-group form.
+ * `children` (the "Archived groups" section) follow the card and share its status line: an unarchived or deleted
+ * group's own row is gone when there is something to say.
  */
 export function GroupsCard({
   groups,
   wallets = [],
   openGroupId,
+  children,
 }: {
   groups: GroupRowData[];
   wallets?: MovableWallet[];
   /** The row to render opened (tests). */
   openGroupId?: number;
+  children?: ReactNode;
 }) {
   const [status, setStatus] = useState("");
   const last = groups.length - 1;
-  return (
+  const card = (
     <section aria-labelledby="groups-heading" className="min-w-0 rounded-[20px] border border-border bg-surface">
       <div className="px-4 pt-4 pb-3 sm:px-[18px]">
         <h2 id="groups-heading" className="text-base font-bold text-foreground">
@@ -103,6 +110,18 @@ export function GroupsCard({
       <AddGroupForm wallets={wallets} onAdded={setStatus} />
     </section>
   );
+  return (
+    <GroupStatus.Provider value={setStatus}>
+      {card}
+      {children}
+    </GroupStatus.Provider>
+  );
+}
+
+/** An `ActionButton` of the "Archived groups" section whose outcome is said in the Groups card's status line. */
+export function ArchivedGroupButton(props: Omit<ComponentProps<typeof ActionButton>, "onDone">) {
+  const say = useContext(GroupStatus);
+  return <ActionButton {...props} onDone={({ message }) => say?.(message ?? "")} />;
 }
 
 function ArrowIcon({ dir }: { dir: "up" | "down" }) {
@@ -182,9 +201,10 @@ function GroupPanel({
               pendingLabel="Archiving…"
               buttonClassName="max-w-full"
               confirmMessage={`Archive the group “${group.name}”? Its wallets will be hidden until you unarchive it.`}
-              onDone={() => {
-                row.close({ restoreFocus: false });
-                onDone(`Archived the group “${group.name}”.`);
+              onDone={({ message }) => {
+                // The focus goes to the row's button, and from there to the next row when this one leaves the list.
+                row.close();
+                onDone(message ?? "");
               }}
             />
           </div>

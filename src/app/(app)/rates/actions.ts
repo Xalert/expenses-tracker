@@ -38,11 +38,13 @@ export async function deleteManualRateAction(_prev: FormState, formData: FormDat
   const user = await requireUser();
   const parsed = deleteSchema.safeParse(Object.fromEntries(formData));
   if (!parsed.success) return { message: "Rate not found." };
+  let currency: string;
   try {
-    await deleteManualRate(user.id, parsed.data.id);
+    ({ currency } = await deleteManualRate(user.id, parsed.data.id));
   } catch (err) {
     return serviceErrorState(err);
   }
   revalidatePath("/", "layout");
-  return { ok: true, message: "Rate removed." };
+  // The currency tells the page whose card says it.
+  return { ok: true, message: "Rate removed.", values: { currency } };
 }

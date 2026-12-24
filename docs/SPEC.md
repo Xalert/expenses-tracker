@@ -746,7 +746,7 @@ setManualRate(userId, { currency, base, effectiveDate, rate }): ManualRateView
 //   currency: a held currency (archived wallets included), not EUR (field currency); base: EUR or another held
 //   currency, ≠ currency (field base); effectiveDate valid (field effectiveDate); rate a positive decimal, up to 12
 //   digits each side, decimal comma allowed (`parseRateInput`, field rate). Upsert on (user, currency, date)
-deleteManualRate(userId, id): void                    // NOT_FOUND for a missing or another user's rate
+deleteManualRate(userId, id): ManualRateView          // the rate removed; NOT_FOUND for a missing or another user's
 // transactions.ts additions
 listDayTotals(userId, filters: TransactionFilters, dates: string[]): { date; currency; netMinor }[]
 //   net per (date, currency) over ALL matches of the filters on those dates (limit/offset ignored); transfer legs count
@@ -980,8 +980,10 @@ All primitives are exported from `@/components/ui`. They take normal HTML props 
     signToggle? = false }` and
     `amountPlaceholder(currency)` ("0.00" / "0"; safe for a half-typed code). `Popover` accepts `role="menu"`.
     `ActionButton` (`components/wallets/action-button.tsx`) gains `size`, `buttonClassName`, `role="menuitem"` and
-    `onDone()` (called once per `ok` result). `DayList` gains `aside?(date)` (replaces the day's net on the right of
-    the header) and `showWallet?` (default true); `totals` is optional. `lib/day-labels.ts` adds
+    `onDone(result)` (called once with each `ok` result, through `useActionDone` in `components/ui/use-action-done.ts`:
+    from the action itself, not from an effect on its state, because the refreshed page arrives with the result and a
+    form that is gone from it never runs the effect). `DayList` gains `aside?(date)` (replaces the day's net on the
+    right of the header) and `showWallet?` (default true); `totals` is optional. `lib/day-labels.ts` adds
     `balanceAfterLabel(closingMinor, currency)`. `lib/wallet-chart.ts` (pure): `balanceRange`, `isFlat`,
     `sparklinePoints`, `walletBars`, `changeLabel`, `entryCountLabel` (see the wallet screens).
   - `AccountMenu` (client, `components/shell/account-menu.tsx`) `{ displayName; username; email }` — the
@@ -1191,8 +1193,8 @@ at a time it has a currency switch (`?currency=XXX`, see `pickDefaultCurrency`).
   says a rate of the user's own is only used on days the provider has none. No currency needing a rate → "The provider
   quotes every currency you hold". Actions `setManualRateAction` / `deleteManualRateAction` (`requireUser`, zod
   shape, service, `serviceErrorState`, `revalidatePath("/", "layout")`; success messages "Saved: from 1 Nov 2026,
-  1 KWD = 3.25 EUR." / "Rate removed."). `@modal/rates/page.tsx` returns null. Manual rates travel in the JSON
-  backup (`manualRates`, imported additively; see "Import / export"), not in the CSV.
+  1 KWD = 3.25 EUR." / "Rate removed.", the later one in the card's status line). `@modal/rates/page.tsx` returns null.
+  Manual rates travel in the JSON backup (`manualRates`, imported additively; see "Import / export"), not in the CSV.
   - As built (step 3; `page.tsx`, `components/dashboard/month-chart.tsx`, `overview-lists.tsx`):
     - **Currency**: `?currency=` is used when it is a valid code (`isValidCurrency`, uppercase only) of a wallet the
       user holds, archived included; anything else falls back to `pickDefaultCurrency(userId, month)`
@@ -2873,7 +2875,9 @@ As built (order, colour, archive):
   `groupColorField` (no field → undefined, i.e. unchanged on rename; `""` → none); `moveGroupAction(groupId,
   direction)` (a plain form action returning nothing: moves, `revalidatePath("/", "layout")`, `redirect("/wallets")`;
   a missing group or a bad direction just reloads); `archiveGroupAction(groupId)` / `unarchiveGroupAction(groupId)`
-  (FormState, "Archived the group “X”." / "Unarchived the group “X”."). All revalidate the layout.
+  (FormState, "Archived the group “X”." / "Unarchived the group “X”."). All revalidate the layout. What they and a
+  Delete did is said in the Groups card's status line, also for a group of the "Archived groups" section, whose row is
+  gone by then (`ArchivedGroupButton`; the section is passed to `GroupsCard` as its `children`).
 - Backup: `buildBackup` writes `groups: [{ name, color, archived }]` in position order (array order = position). The
   backup parser reads it when present (`ParsedFile.groups`, backup only): names normalized like the service (a bad
   one is a problem on `groups[i].name`), duplicates ignoring case dropped (first wins), an unknown colour reads as

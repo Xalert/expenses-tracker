@@ -94,12 +94,13 @@ export async function setManualRate(
   return row;
 }
 
-/** Remove one of the user's rates; NOT_FOUND for a missing one or another user's. */
-export async function deleteManualRate(userId: number, rateId: unknown): Promise<void> {
+/** Remove one of the user's rates and return it; NOT_FOUND for a missing one or another user's. */
+export async function deleteManualRate(userId: number, rateId: unknown): Promise<ManualRateView> {
   if (!isPgId(rateId)) throw new ServiceError("NOT_FOUND", "Rate not found.");
-  const deleted = await (await getDb())
+  const [row] = await (await getDb())
     .delete(manualRates)
     .where(and(eq(manualRates.id, rateId), eq(manualRates.userId, userId)))
-    .returning({ id: manualRates.id });
-  if (deleted.length === 0) throw new ServiceError("NOT_FOUND", "Rate not found.");
+    .returning(columns);
+  if (!row) throw new ServiceError("NOT_FOUND", "Rate not found.");
+  return row;
 }

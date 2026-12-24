@@ -1,13 +1,14 @@
 "use client";
 
-import { useActionState, useEffect, useRef } from "react";
 import { FormError, SubmitButton, type ButtonSize, type ButtonVariant } from "@/components/ui";
-import { initialFormState, type FormState } from "@/lib/form";
+import { useActionDone } from "@/components/ui/use-action-done";
+import type { FormState } from "@/lib/form";
 
 /**
- * One-click action (archive, unarchive, delete) as a tiny form. Optional `confirm` message asks first; a returned
- * `message`, else the first field error, is shown below the button. `onDone` runs once after each result with `ok` (the
- * wallet page's "⋯" menu closes itself); `role="menuitem"` puts the button in such a menu.
+ * One-click action (archive, unarchive, delete) as a tiny form. Optional `confirm` message asks first; the message of
+ * a refusal, else its first field error, is shown below the button. `onDone` runs once with each `ok` result (the
+ * wallet page's "⋯" menu closes itself, the Groups card says what was done); `role="menuitem"` puts the button in such
+ * a menu.
  */
 export function ActionButton({
   action,
@@ -30,17 +31,11 @@ export function ActionButton({
   className?: string;
   buttonClassName?: string;
   role?: "menuitem";
-  onDone?: () => void;
+  onDone?: (result: FormState) => void;
 }) {
-  const [state, formAction] = useActionState(action, initialFormState);
-  const handled = useRef<FormState>(initialFormState);
-  useEffect(() => {
-    if (state === handled.current) return;
-    handled.current = state;
-    if (state.ok) onDone?.();
-  }, [state, onDone]);
+  const [state, formAction] = useActionDone(action, onDone);
   // The form has no fields of its own, so an error on one (`walletId`: "Wallet not found.") has nowhere else to show.
-  const error = state.message ?? Object.values(state.fieldErrors ?? {})[0];
+  const error = state.ok ? undefined : (state.message ?? Object.values(state.fieldErrors ?? {})[0]);
 
   return (
     <form

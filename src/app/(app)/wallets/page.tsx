@@ -106,8 +106,9 @@ export default async function WalletsPage() {
         <GroupsCard
           groups={groups.map(({ id, name, walletCount, color }) => ({ id, name, walletCount, color }))}
           wallets={movable}
-        />
-        {!selected && <ArchivedGroups groups={archivedGroups} wallets={inArchivedGroup} />}
+        >
+          {!selected && <ArchivedGroups groups={archivedGroups} wallets={inArchivedGroup} />}
+        </GroupsCard>
       </div>
     </>
   );

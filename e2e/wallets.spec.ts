@@ -146,6 +146,30 @@ test.describe("wallet groups", () => {
     await expect(page.getByText(/^Archived groups/)).toHaveCount(0);
   });
 
+  test("PAGE-9: archiving, unarchiving and deleting a group each say so in the Groups card", async ({ signedIn: page, user }) => {
+    await seedGroup(user.id, "Trips");
+    await page.goto("/wallets");
+    await hydrated(page);
+    page.on("dialog", (d) => d.accept());
+    const groups = page.getByRole("region", { name: /^Groups ·/ });
+    const said = groups.getByRole("status").first();
+    const archive = async () => {
+      await groups.getByRole("button", { name: /^Trips / }).click();
+      await groups.getByRole("button", { name: "Archive Trips" }).click();
+      await expect(said).toHaveText("Archived the group “Trips”.");
+    };
+    await archive();
+    // The row was open: the focus goes to the next one, not to the top of the page.
+    await expect(groups.getByRole("button", { name: /^Personal / })).toBeFocused();
+    await page.getByText("Archived groups · 1").click();
+    await page.getByRole("button", { name: "Unarchive" }).click();
+    await expect(said).toHaveText("Unarchived the group “Trips”.");
+    await archive();
+    await page.getByText("Archived groups · 1").click();
+    await page.getByRole("button", { name: "Delete" }).click();
+    await expect(said).toHaveText("Deleted the group “Trips”.");
+  });
+
   test("create a group with two wallets ticked, then move a wallet into another group from its row @phone", async ({ signedIn: page, user }) => {
     await seedWallet(user.id, { name: "Bank", currency: "EUR", initialBalanceMinor: 1_000 });
     await seedWallet(user.id, { name: "Company card with a rather long name for a narrow screen", currency: "EUR", initialBalanceMinor: 2_000 });

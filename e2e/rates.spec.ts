@@ -44,3 +44,17 @@ test("a manual rate on /rates feeds the All in views of Overview, Transactions a
   await page.goto("/?currency=EUR");
   await expect(wallets.getByText(/Not included: wallets in USD/)).toBeVisible();
 });
+
+test("PAGE-13: removing a rate is confirmed, in place of the save before it", async ({ signedIn: page, user }) => {
+  await seedWallet(user.id, { name: "Bank", currency: "EUR" });
+  await seedWallet(user.id, { name: "Dollars", currency: "USD" });
+  await page.goto("/rates");
+  await hydrated(page);
+  const form = page.getByRole("form", { name: "New rate for USD" });
+  await form.getByLabel("1 USD =").fill("0.5");
+  await form.getByRole("button", { name: "Save rate" }).click();
+  await expect(page.getByText(/^Saved: from /)).toBeVisible();
+  await page.getByRole("button", { name: /^Remove / }).click();
+  await expect(page.getByText("Rate removed.", { exact: true })).toBeVisible();
+  await expect(page.getByText(/^Saved: from /)).toHaveCount(0);
+});
