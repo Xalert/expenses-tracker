@@ -2577,6 +2577,7 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
       i.pair = { role: "in", with: o.id, saved: snapRow(i) };
       o.kind = "transfer"; o.category = null; o.other = fileOf(i).wallet; o.otherMinor = p.otherMinor || null; o.include = true; o.status = "paired";
       if (p.otherMinor) o.otherText = Core.minorToDecimal(p.otherMinor, walletByKey(fileOf(i).wallet).currency);
+      if (p.otherMinor && o.typed && o.typed.with === i.id) { o.otherMinor = o.typed.minor; o.otherText = o.typed.text; }
       i.include = false; i.status = "mirror";
     });
   }
@@ -2597,6 +2598,7 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
     var i = r.pair.role === "in" ? r : S.rows.get(r.pair.with);
     if (o && o.pair) restoreRow(o, o.pair.saved);
     if (i && i.pair) restoreRow(i, i.pair.saved);
+    [o, i].forEach(function (x) { if (x && x.include && !x.userInclude) letBackIn(x); });   // each by its own date: the pair may have kept one dated before "Only from"
     if (block && o && i) S.unpaired.add(o.id + "|" + i.id);
   }
   function revalidatePairs() {
@@ -2666,7 +2668,8 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
       var w = walletByKey(r.other);
       r.otherText = value;
       r.otherMinor = w ? Core.decimalToMinor(String(value).trim().replace(",", "."), w.currency) : null;
-      if (!r.pair && !rowProblem(r)) { r.status = "confirmed"; confirmRule(r); }
+      if (r.pair) r.typed = r.otherMinor ? { with: r.pair.with, minor: r.otherMinor, text: value } : null;   // for this very pair, should it be split and found again
+      if (!r.pair && !rowProblem(r)) { r.status = "confirmed"; r.userSet = true; confirmRule(r); }   // set: "Apply my choice" must not give the amount to another wallet
     } else if (field === "accept") {
       r.status = "confirmed"; r.userSet = true; confirmRule(r); applySame(r);
     }
@@ -2744,7 +2747,7 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
         var sg = answers.get(i);
         rs.forEach(function (r) {
           r.asked = true;
-          if (!stillHere(r) || r.userSet || r.pair || displayStatus(r) !== "needs-choice") return;
+          if (!stillHere(r) || r.userSet || r.pair || r.kind === "transfer" || displayStatus(r) !== "needs-choice") return;   // decided meanwhile
           var want = defaultKind(r), cat = sg ? sg.category : null, conf = sg ? sg.confidence : 0;
           // Claude named a category the list doesn't have for this direction (an expense category for money in, say):
           // the list's catch-all, when it has one, as a best guess rather than a row that blocks the download.

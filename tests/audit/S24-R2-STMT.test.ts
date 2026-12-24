@@ -6,9 +6,12 @@ import type { DB } from "@/db";
 import { runImport } from "@/server/import";
 import { listWallets } from "@/server/wallets";
 import { makeUser, useFreshDb } from "../helpers";
-import { card, file, ing, ingBusiness, inn, loadPage, out, pdfPage, plain, revolutPage, revOut, type Any } from "./S24-STMT-page";
+import { card, file, ing, ingBusiness, inn, loadPage, mockDb, out, pdfPage, plain, revIn, revolutPage, revOut, wise, type Any } from "./S24-STMT-page";
 
 type Line = [number, string][];
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+/** Wait for `done`, at most a second. */
+const until = async (done: () => boolean) => { for (let i = 0; i < 100 && !done(); i++) await wait(10); };
 
 /** A row and an account as Claude copies them from a statement. */
 const read = (date: string, merchant: string, amount: string, direction = "out", currency = "RON") => ({ date, description: merchant, merchant, amount, direction, currency, accountAmount: null, counterparty: null });
@@ -282,6 +285,69 @@ describe("statements that share rows", () => {
     Q.config(["A · RON"], ["Food"]);
     await Q.drop(file("noon.txt", "one")); await Q.drop(file("evening.txt", "two two"));
     expect(ticked(Q)).toEqual(["evening.txt: Aldi", "noon.txt: Lidl"]);
+  });
+});
+
+describe("the review", () => {
+  it("R2-STMT-3: Claude's answer does not undo a transfer that \"Apply my choice\" set while it was asked", async () => {
+    let release = () => {};
+    const answer = claude({ "ron.txt": { account: account("RO111111"), transactions: [read("2026-10-03", "Ion Popescu", "500.00")] },
+      "eur.txt": { account: account("DE222222", { currency: "EUR" }), transactions: [read("2026-10-05", "Ion Popescu", "100.00", "out", "EUR")] } }, "Food");
+    const P = loadPage({ claude: async (p) => { if (p.startsWith("You assign")) await new Promise<void>((r) => { release = r; }); return answer(p); } });
+    await until(() => P.S.sampleState !== "pending");
+    P.config(["A · RON", "Cash · RON", "E · EUR"], ["Food"]);
+    P.addFiles([file("ron.txt", "one"), file("eur.txt", "two two")]);
+    await until(() => P.S.suggest.running); await wait(5);
+    P.pickWallet("ron.txt", "A · RON"); P.pickWallet("eur.txt", "E · EUR");
+    const mine = P.row("Ion Popescu", "ron.txt"), other = P.row("Ion Popescu", "eur.txt");
+    P.change(mine, "kind", "transfer"); P.change(mine, "other", P.key("Cash · RON"));
+    expect(P.toast()).toContain("Set 1 other row from Ion Popescu to a transfer with Cash");
+    release(); await until(() => !P.S.suggest.running); await P.settle();
+    expect(plain([other.kind, other.other, P.blockers()])).toEqual(["transfer", P.key("Cash · RON"), ["1 row needs a choice (or untick them)."]]);
+  });
+
+  it("R2-STMT-11: a received amount the user typed on a pair is still there when the pair is made again", async () => {
+    const euros = revolutPage("EUR", ["€0.00", "€0.00", "€100.00", "€100.00"], [revIn("Oct 21, 2026", "Exchanged to EUR", "€100.00", "€100.00"), [[440, "500.00 RON"]]]);
+    const P = loadPage({ pdfs: { eur: [euros], rev: [
+      revolutPage("RON", ["1000.00 RON", "500.00 RON", "0.00 RON", "500.00 RON"], [revOut("Oct 21, 2026", "Exchanged to EUR", "500.00 RON", "500.00 RON"), [[360, "€100.00"]]]), euros] } });
+    P.config(["R · RON", "E · EUR"], ["Food"], ["Salary"]);
+    await P.drop(file("rev.pdf", "pdf:rev"));
+    P.pickWallet("rev.pdf · RON", "R · RON"); P.pickWallet("rev.pdf · EUR", "E · EUR");
+    P.change(P.allRows().find((r: Any) => r.direction === "out"), "otherAmount", "99.50");
+    expect(P.records().map((r: string[]) => r[9])).toEqual(["99.50"]);
+    P.from("2026-10-25"); P.from("");
+    expect(P.records().map((r: string[]) => r[9]), "after \"Only from\" was set and cleared").toEqual(["99.50"]);
+    P.cardButton("rev.pdf · EUR", "remove");
+    await P.drop(file("eur.pdf", "pdf:eur")); P.pickWallet("eur.pdf", "E · EUR");
+    expect(P.records().map((r: string[]) => r[9]), "paired with a row of another statement").toEqual(["100.00"]);
+  });
+});
+
+describe("Apply my choice", () => {
+  it("R2-STMT-15: an amount typed in one currency is not taken over by a wallet in another", async () => {
+    const store = mockDb(), W = (name: string, currency: string) => ({ name, currency });
+    store.store.set("data/users/u1/config", { version: 1, wallets: [W("A", "RON"), W("W", "EUR"), W("U", "USD"), W("Cash", "RON")], categories: [{ name: "Food", kind: "expense" }] });
+    store.store.set("data/users/u1/memory/rules/m-dan-pop_out", { key: "dan pop", merchant: "Dan Pop", kind: "transfer", category: null, toWallet: W("U", "USD"), direction: "out", confirmations: 3, lastUsedAt: "2026-11-01" });
+    const P = loadPage({ db: store }), eur = "statement_123456_EUR_2026-10-01_2026-10-31.csv";
+    await P.settle();
+    await P.drop(file("a.csv", ing("Maria Pop", out("2026-10-03", "500,00", "Dan Pop"))), file(eur, wise(["05-10-2026", "-100.00", "EUR", "Sent money to Dan Pop", "Dan Pop", "900.00"])));
+    P.pickWallet("a.csv", "A · RON"); P.pickWallet(eur, "W · EUR");
+    P.change(P.row("Dan Pop", eur), "otherAmount", "110");          // dollars: the remembered wallet is U · USD
+    P.change(P.row("Dan Pop", "a.csv"), "other", P.key("Cash · RON"));
+    expect(P.records().map((r: string[]) => [r[4], r[3], "to", r[7], r[9], r[8]].join(" "))).toEqual(["500.00 RON to Cash 500.00 RON", "100.00 EUR to U 110.00 USD"]);
+  });
+});
+
+describe("Only from", () => {
+  it("R2-STMT-14: a row dated before it stays out when its transfer is split afterwards", async () => {
+    const P = loadPage();
+    P.config(["A · RON", "B · RON", "C · RON"], ["Food"], ["Salary"]);
+    await P.drop(file("a.csv", ing("Ion Popescu", out("2026-10-24", "500,00", "Maria Pop"))), file("b.csv", ing("Maria Pop", inn("2026-10-23", "500,00", "Ion Popescu"))));
+    P.pickWallet("a.csv", "A · RON"); P.pickWallet("b.csv", "B · RON");
+    expect(P.row("Ion Popescu").pair?.role).toBe("in");
+    P.from("2026-10-24");
+    P.change(P.row("Maria Pop"), "other", P.key("C · RON"));
+    expect(P.allRows().map((r: Any) => [r.date, r.include])).toEqual([["2026-10-24", true], ["2026-10-23", false]]);
   });
 });
 

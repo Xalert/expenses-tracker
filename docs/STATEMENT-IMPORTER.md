@@ -185,7 +185,8 @@ what is ticked whenever the cards are drawn, so it goes with its reason (`shared
 
 **"Only from"** (a date above the drop zone) leaves out every row dated earlier, in every statement, and hides those
 rows from the review table; ticking a row by hand keeps it. A transfer already paired stays while its money-out row is
-on or after the date; otherwise the pair is split and each of its rows goes by its own date.
+on or after the date; otherwise the pair is split. The rows of a pair that is split, then or later, each go by their own
+date.
 
 **3. Extraction prompt (Haiku, one call per text piece or image batch).** In order: one instruction line ("Extract
 the transactions from this bank or card statement text." / "The attached images are pages of one bank or card
@@ -274,8 +275,10 @@ jar move"; `tagWiseRow`), so they pair across wallets or are left out inside one
   "suggested" with the reason shown; a category below 0.5 → pre-selected and **"best guess"** ("Claude wasn't sure:
   …"), exported like a suggestion but flagged; no category → "needs choice", the only state that holds the download
   back. When Claude names a category the list does not have for that direction (an expense category for money
-  coming in), the row gets the list's "Other" of the right kind as a best guess, if there is one. "Suggest
-  categories" asks again for every row still needing a choice, also one whose category has left the list.
+  coming in), the row gets the list's "Other" of the right kind as a best guess, if there is one. A row decided while
+  Claude was asked (by the user, by "Apply my choice", as half of a transfer) keeps that. "Suggest categories" asks again
+  for every row still needing a choice, also one whose category has left the list, but not for a row the user set by
+  hand: that one waits for the user.
 - **Confirming** writes the rule: choosing a category or transfer wallet, Accept on a suggested, best-guess or
   remembered-once row, "Accept all suggestions" (suggested and remembered-once rows, not best guesses), and
   **exporting**: every included row still "remembered once" counts as accepted, and so does a suggestion Claude
@@ -284,8 +287,9 @@ jar move"; `tagWiseRow`), so they pair across wallets or are left out inside one
   rule replaces it with `confirmations: 1` (the user's change always wins); the same choice adds one confirmation, at
   most once per merchant and direction per page visit.
 - "Apply my choice to other rows from the same merchant" (on by default) sets the other rows with the same key and
-  direction that the user hasn't set themselves, and a toast says how many, with Undo: they get back what they had,
-  except a row the user has set since. Neither touches whether a row is ticked.
+  direction that the user hasn't set themselves (typing the other side's amount of a transfer is setting it), and a toast
+  says how many, with Undo: they get back what they had, except a row the user has set since. Neither touches whether a
+  row is ticked.
 - Direction decides the default kind and the kinds offered: an out row can be expense or transfer, an in row income
   or transfer (the app has no negative expenses).
 
@@ -294,8 +298,9 @@ not already paired, not set by the user to expense/income. Two rows pair when th
 wallets) and amount, opposite directions, different wallets and dates at most 3 days apart; closest dates first, then
 statement order; a row whose kind is already transfer only pairs with a row in its chosen wallet. Across currencies,
 two rows pair when one prints the other side's amount (`fx`, from a Wise conversion or a Revolut exchange) and that
-is the other row's amount, at most 1 day apart; the transfer then carries the received amount. Card payments are
-never paired by themselves. **A move between two accounts that are the same wallet** (the owner keeps Wise and
+is the other row's amount, at most 1 day apart; the transfer then carries the received amount, or the one the user typed
+over it: that is kept for these two rows, also when their pair is split and found again. Card payments are never paired
+by themselves. **A move between two accounts that are the same wallet** (the owner keeps Wise and
 Revolut EUR as one wallet) is left out on both sides, since nothing left the wallet: a Wise jar move with its mirror
 on the same day, and (`sameWalletMoves`) any two rows in different accounts of one wallet with the same amount and
 opposite directions at most 3 days apart when at least one of them names an account holder (the holder names come
