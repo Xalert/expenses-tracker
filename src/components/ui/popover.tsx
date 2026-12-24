@@ -161,18 +161,21 @@ function PopoverPanel({
     const el = panelRef.current;
     if (!el) return;
     const panel = el;
+    const side = align === "end" ? "right" : "left";
     function place() {
       // Measure the unshifted panel at its full height: StrictMode runs this twice in development, and measuring an
-      // already shifted panel found a sub-pixel overflow and overwrote the shift with `translateX(0px)`.
+      // already shifted panel found a sub-pixel overflow and overwrote the shift with 0.
       const { scrollTop } = panel;
-      panel.style.transform = "";
+      panel.style[side] = "";
       panel.style.maxHeight = "";
       const rect = panel.getBoundingClientRect();
       const width = document.documentElement.clientWidth;
       let dx = 0;
       if (rect.right > width - VIEWPORT_GUTTER) dx = width - VIEWPORT_GUTTER - rect.right;
       if (rect.left + dx < VIEWPORT_GUTTER) dx = VIEWPORT_GUTTER - rect.left;
-      if (dx !== 0) panel.style.transform = `translateX(${Math.round(dx)}px)`;
+      // By its position, not by a transform: Chrome on a phone goes on counting the panel where the transform took it
+      // from, so the page was wider than the screen and could be dragged aside.
+      if (dx !== 0) panel.style[side] = `${Math.round(side === "right" ? -dx : dx)}px`;
 
       const box = anchor.current?.getBoundingClientRect();
       if (!anchor.current || !box) return;
@@ -208,7 +211,7 @@ function PopoverPanel({
       window.removeEventListener("scroll", onScroll, true);
       observer?.disconnect();
     };
-  }, [anchor]);
+  }, [anchor, align]);
 
   return (
     <div

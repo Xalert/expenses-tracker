@@ -71,6 +71,26 @@ test("no horizontal overflow at 375px on the sign-in and register pages @phone-o
   }
 });
 
+test("PAGE-20: an open filter or calendar does not make the page wider than a phone @phone-only", async ({ signedIn: page, user }) => {
+  // Chrome went on counting a panel where a transform had taken it from: the page could be dragged aside.
+  const bank = await seedWallet(user.id, { name: "Bank", currency: "EUR", initialBalanceMinor: 1_000 });
+  await seedWallet(user.id, { name: "Cash", currency: "EUR" });
+  await seedEntry(user.id, { walletId: bank.id, kind: "expense", category: "Food", amountMinor: 100, tags: ["trip"] });
+  const open = async (button: Locator) => {
+    await button.click();
+    await expect(button).toHaveAttribute("aria-expanded", "true");
+    await expectNoHorizontalOverflow(page);
+    await page.keyboard.press("Escape");
+  };
+  await page.goto("/transactions");
+  await hydrated(page);
+  for (const name of ["Wallet", "Type", "Category", "Tag", "Amount"]) await open(page.getByRole("button", { name, exact: true }));
+  // A filter that is set makes its chip longer and moves the next ones along.
+  await page.goto("/transactions?kind=expense");
+  await hydrated(page);
+  for (const name of ["Wallet", "Category", "Tag", "Amount"]) await open(page.getByRole("button", { name, exact: true }));
+});
+
 test("A11Y-1: every field has text of 16px or more on a touch screen @phone-only", async ({ signedIn: page, user }) => {
   // Safari on an iPhone zooms the page in on a focused field with smaller text, and leaves it zoomed.
   await seedGroup(user.id, "Business");

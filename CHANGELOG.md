@@ -70,7 +70,8 @@ the last tag are used instead) and starts a new one. See [`docs/DEVELOPMENT.md`]
   - Reconcile balance has a ± button, for keyboards without a minus (iPhone).
   - On a phone: an iPhone no longer zooms the page in when a field is tapped, pages with many currencies or very long
     names no longer scroll sideways, and the days under a chart no longer run into each other around the start and the
-    end of a month. A long note on a very large day no longer sticks out of the chart.
+    end of a month. A long note on a very large day no longer sticks out of the chart. With a filter open, the page can no
+    longer be dragged aside on Android.
   - When a form is refused, the focus goes to the field at fault everywhere, so that a screen reader reads out what is
     wrong; registering, the account forms, exchange rates and budgets used to say nothing.
   - Sign-in: one browser can stay signed in over HTTPS and over plain HTTP on the same host name; before, the plain address
