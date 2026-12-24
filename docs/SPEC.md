@@ -1282,7 +1282,9 @@ at a time it has a currency switch (`?currency=XXX`, see `pickDefaultCurrency`).
     - **Chip row** (`FilterChips`, client): Month · Wallet · Type · Category · Tag · Amount pills (`pillClasses`; the selected
       style when set — the month chip only away from the current month), each opening a `Popover` (Tag only when the
       user has a tag or one is selected; ids that are no wallet / tag / category of theirs read "Unknown wallet" /
-      "Unknown tag" / "Unknown category" and match nothing). **Category and Tag are multi-select**: the listbox has `aria-multiselectable="true"`, an option
+      "Unknown tag" / "Unknown category" and match nothing). The row shows and builds on the list last asked for, which
+      is ahead of the list on screen while the answer is on its way (`useOptimistic`), so quick picks add up on a slow
+      connection. **Category and Tag are multi-select**: the listbox has `aria-multiselectable="true"`, an option
       toggles its id in the URL (`toggleIdHref`) and the panel stays open (the option keeps a stable key, so focus stays
       on it across the navigation); "All categories" / "All tags" clears and closes; categories with a colour show its dot.
       The chip reads the one name, "Food +2" for several. **Amount** (`aria-haspopup="dialog"`, panel "Choose an amount
@@ -1292,15 +1294,18 @@ at a time it has a currency switch (`?currency=XXX`, see `pickDefaultCurrency`).
       `role="alert"` line under the row ("Amount filter not applied: The minimum cannot be negative."); the panel shows
       it on its field (`aria-invalid`). Wallet,
       Type, Category and Tag: `aria-haspopup="listbox"`, a `role="listbox"` panel of `next/link` options (`role="option"`,
-      `aria-selected`, a ✓ on the chosen one; Category grouped Expense / Income in `role="group"`s; archived wallets
-      marked); opening focuses the selected option, Up / Down / Home / End move, Enter follows the link, Tab leaves.
+      `aria-selected`, a ✓ on the chosen one; Category grouped Expense / Income in `role="group"`s; archived wallets,
+      those of an archived group included, marked); opening focuses the selected option, Up / Down / Home / End move,
+      Enter follows the link, Tab leaves.
       A set chip shows the value ("Cash") with "Wallet:" visually hidden. **Month**: `aria-haspopup="dialog"` — a
       `MonthGrid` (its own ‹ year › stepper; picking pushes the URL) over a row of links "‹ Oct", "All time", "Dec ›".
       Its label is `viewLabel`: "November 2026", "All time", "5 Nov – 12 Nov", "3 Nov", "From 5 Nov", "Until 12 Nov"
       (the year is added outside the current year). "Clear" (a text link to `/transactions`) when `hasFilters`. The
       search (label "Search notes, categories and tags", placeholder "Search notes, tags…") is a GET
       `<form role="search" action="/transactions">` with hidden inputs for the other params, `select` included (no-JS)
-      and `onSubmit` pushing a clean URL (an empty search drops `q`); then the Export CSV pill (hidden when the list
+      and `onSubmit` pushing a clean URL (an empty search drops `q`); the box keeps the focus and what is typed on (a
+      letter typed outside a field may be a page shortcut), except on a touch screen, where it gives the focus up and
+      the keyboard closes; Clear, Back and links rewrite it; then the Export CSV pill (hidden when the list
       is empty). At 375px the chips wrap and the search + export share a full-width line.
       **Clean URLs**: a request with any empty (or blank) query value (`?q=`, `?wallet=` from a no-JS form) is
       redirected to `listHref(parseListParams(query))` (`hasEmptyParams`), with the bulk result (`done`) unless that is the

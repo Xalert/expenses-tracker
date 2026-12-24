@@ -114,6 +114,49 @@ test.describe("/transactions rows", () => {
       .toEqual(["Expense deleted. The list is empty."]);
   });
 
+  test("PAGE-10: options picked before the list has answered add up", async ({ signedIn: page, user }) => {
+    const bank = await threeEntries(user.id);
+    for (const category of ["Bills", "Groceries"]) {
+      await seedEntry(user.id, { walletId: bank.id, kind: "expense", category, amountMinor: 400 });
+    }
+    await page.goto("/transactions");
+    await hydrated(page);
+    let answer = () => {};
+    const picked = new Promise<void>((resolve) => (answer = resolve));
+    await page.route(/[?&]category=/, async (route) => {
+      await picked;
+      await route.continue();
+    });
+    await page.getByRole("button", { name: "Category", exact: true }).click();
+    for (const name of ["Bills", "Food", "Groceries"]) await page.getByRole("option", { name }).click();
+    // What was picked shows at once.
+    await expect(page.getByRole("option", { selected: true })).toHaveCount(3);
+    answer();
+    await expect(page).toHaveURL(/[?&]category=\d+,\d+,\d+$/);
+    await expect(page.getByText("5 match your filters")).toBeVisible();
+  });
+
+  test("PAGE-6: after a search the box keeps the focus and what is typed on; Clear and Back rewrite it", async ({ signedIn: page, user }) => {
+    await threeEntries(user.id);
+    await page.goto("/transactions");
+    await hydrated(page);
+    const search = page.getByRole("searchbox", { name: "Search notes" });
+    await search.fill("second");
+    await search.press("Enter");
+    await expect(page).toHaveURL(/\?q=second$/);
+    await expect(search).toBeFocused();
+    // N opens the Add dialog and T goes to this month anywhere else on the page.
+    await page.keyboard.type(" note");
+    await expect(search).toHaveValue("second note");
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await page.getByRole("link", { name: "Clear" }).click();
+    await expect(page).toHaveURL(/\/transactions$/);
+    await expect(search).toHaveValue("");
+    await page.goBack();
+    await expect(page).toHaveURL(/\?q=second$/);
+    await expect(search).toHaveValue("second");
+  });
+
   test("an empty search keeps the URL clean; a search adds q", async ({ signedIn: page, user }) => {
     await threeEntries(user.id);
     await page.goto("/transactions");

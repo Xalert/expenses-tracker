@@ -3,7 +3,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createTransaction, listTransactions } from "@/server/transactions";
-import { createWalletGroup } from "@/server/wallet-groups";
+import { archiveWalletGroup, createWalletGroup } from "@/server/wallet-groups";
 import { createWallet } from "@/server/wallets";
 import { makeUser, useFreshDb } from "../helpers";
 
@@ -110,5 +110,16 @@ describe("S24 PAGE findings", () => {
     expect(await moved()).toEqual({ business: 0, personal: 0 });
     await expect(bulkEditAction({}, posted())).rejects.toThrow("redirect");
     expect(await moved()).toEqual({ business: 55, personal: 0 });
+  });
+
+  it("PAGE-17: the wallet filters name a wallet of an archived group as archived", async () => {
+    const trips = await createWalletGroup(user.id, { name: "Trips" });
+    const travel = await wallet("Travel card", "EUR", trips.id);
+    await wallet("Main", "EUR");
+    await spend(travel.id, "Food", today());
+    await archiveWalletGroup(user.id, trips.id);
+    const text = textOf(await render(TransactionsPage, { wallet: String(travel.id) }));
+    expect(text).toContain("Travel card · EUR (archived)");
+    expect(text).not.toContain("Main · EUR (archived)");
   });
 });

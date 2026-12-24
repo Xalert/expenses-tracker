@@ -2,7 +2,18 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import {
+  createContext,
+  startTransition,
+  useContext,
+  useEffect,
+  useId,
+  useOptimistic,
+  useRef,
+  useState,
+  type ComponentProps,
+  type ReactNode,
+} from "react";
 import { DownloadIcon } from "@/components/shell/icons";
 import { buttonClasses, pillClasses } from "@/components/ui";
 import { MonthGrid } from "@/components/ui/month-grid";
@@ -12,13 +23,32 @@ import { cn } from "@/lib/cn";
 import { amountRangeLabel, type AmountRangeErrors } from "@/lib/amount-filter";
 import { FIRST_PERIOD_MONTH, formatMonth, shiftMonth } from "@/lib/dates";
 import { GroupDot } from "@/components/wallets/group-dot";
-import { listHref, monthHref, resolveView, toggleIdHref, viewLabel, type ListParams } from "./list-params";
+import { listHref, monthHref, parseListParams, resolveView, toggleIdHref, viewLabel, type ListParams } from "./list-params";
 import { NO_SCRIPT_AMOUNT_ID, NO_SCRIPT_MONTH_ID } from "./no-script-filters";
 
 type Option = { href: string; label: string; selected: boolean; key?: string; color?: string | null };
 type OptionGroup = { label?: string; options: Option[] };
 
 const focusRing = "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring";
+
+/** Go to another list of /transactions from the filter row (see `FilterChips`). */
+const GoContext = createContext<(href: string) => void>(() => {});
+
+/** A link of the filter row to another list: a link in every way, but followed through `GoContext`. */
+function ListLink({ href, ...props }: Omit<ComponentProps<typeof Link>, "href" | "onNavigate"> & { href: string }) {
+  const go = useContext(GoContext);
+  return (
+    <Link
+      href={href}
+      scroll={false}
+      {...props}
+      onNavigate={(e) => {
+        e.preventDefault();
+        go(href);
+      }}
+    />
+  );
+}
 
 function ChevronDown() {
   return (
@@ -156,9 +186,9 @@ const stepLink =
 /** The month stepper's arrow: a plain link, so it works without JS. */
 function StepLink({ href, dir, label }: { href: string; dir: "left" | "right"; label: string }) {
   return (
-    <Link href={href} scroll={false} className={stepLink} aria-label={label} title={label}>
+    <ListLink href={href} className={stepLink} aria-label={label} title={label}>
       <ChevronIcon dir={dir} />
-    </Link>
+    </ListLink>
   );
 }
 
@@ -192,11 +222,10 @@ function OptionList({ groups, onPick }: { groups: OptionGroup[]; onPick: () => v
   }, []);
 
   const option = (o: Option) => (
-    <Link
+    <ListLink
       // A stable key for a toggling option: the link (and the focus on it) survives the navigation it makes.
       key={o.key ?? o.href + o.label}
       href={o.href}
-      scroll={false}
       role="option"
       aria-selected={o.selected}
       tabIndex={-1}
@@ -212,7 +241,7 @@ function OptionList({ groups, onPick }: { groups: OptionGroup[]; onPick: () => v
         <span className="truncate">{o.label}</span>
       </span>
       {o.selected && <span aria-hidden="true">✓</span>}
-    </Link>
+    </ListLink>
   );
 
   return (
@@ -245,7 +274,7 @@ function MonthPanel({
   thisMonth: string;
   onDone: () => void;
 }) {
-  const router = useRouter();
+  const go = useContext(GoContext);
   const view = resolveView(params, thisMonth);
   const shown = view.type === "month" ? view.month : null;
   const base = shown ?? (view.type === "range" ? (view.from ?? view.to)!.slice(0, 7) : thisMonth);
@@ -261,27 +290,25 @@ function MonthPanel({
         autoFocus
         onSelect={(m) => {
           onDone();
-          router.push(monthHref(params, m, thisMonth), { scroll: false });
+          go(monthHref(params, m, thisMonth));
         }}
       />
       <div className="flex items-center justify-between gap-1 border-t border-surface-muted pt-2">
         {prev >= FIRST_PERIOD_MONTH ? (
-          <Link
+          <ListLink
             href={monthHref(params, prev, thisMonth)}
-            scroll={false}
             onClick={onDone}
             className={cn(link, "text-muted-foreground hover:bg-surface-muted hover:text-foreground")}
             aria-label={`Previous month, ${formatMonth(prev)}`}
           >
             <ChevronIcon dir="left" className="size-4" />
             {formatMonth(prev).split(" ")[0].slice(0, 3)}
-          </Link>
+          </ListLink>
         ) : (
           <span />
         )}
-        <Link
+        <ListLink
           href={monthHref(params, "all", thisMonth)}
-          scroll={false}
           onClick={onDone}
           aria-current={view.type === "all" ? "true" : undefined}
           className={cn(
@@ -290,17 +317,16 @@ function MonthPanel({
           )}
         >
           All time
-        </Link>
-        <Link
+        </ListLink>
+        <ListLink
           href={monthHref(params, next, thisMonth)}
-          scroll={false}
           onClick={onDone}
           className={cn(link, "text-muted-foreground hover:bg-surface-muted hover:text-foreground")}
           aria-label={`Next month, ${formatMonth(next)}`}
         >
           {formatMonth(next).split(" ")[0].slice(0, 3)}
           <ChevronIcon dir="right" className="size-4" />
-        </Link>
+        </ListLink>
       </div>
     </div>
   );
@@ -321,7 +347,7 @@ function AmountPanel({
   errors: AmountRangeErrors;
   onDone: () => void;
 }) {
-  const router = useRouter();
+  const go = useContext(GoContext);
   const minRef = useRef<HTMLInputElement>(null);
   const maxRef = useRef<HTMLInputElement>(null);
   const base = { ...params, page: 1 };
@@ -379,7 +405,7 @@ function AmountPanel({
           return typeof v === "string" && v.trim() ? v.trim() : undefined;
         };
         onDone();
-        router.push(listHref(base, { min: value("min"), max: value("max") }), { scroll: false });
+        go(listHref(base, { min: value("min"), max: value("max") }));
       }}
     >
       <div className="flex gap-2">
@@ -391,9 +417,8 @@ function AmountPanel({
       </p>
       <div className="flex items-center justify-between gap-2 border-t border-surface-muted pt-2">
         {params.min || params.max ? (
-          <Link
+          <ListLink
             href={listHref(base, { min: undefined, max: undefined })}
-            scroll={false}
             onClick={onDone}
             className={cn(
               "inline-flex min-h-11 items-center rounded-full px-3 text-sm font-semibold text-muted-foreground hover:bg-surface-muted hover:text-foreground sm:min-h-10",
@@ -401,7 +426,7 @@ function AmountPanel({
             )}
           >
             Any amount
-          </Link>
+          </ListLink>
         ) : (
           <span />
         )}
@@ -427,9 +452,12 @@ function multiLabel(ids: number[] | undefined, names: Map<number, string>, unkno
  * besides the default month is set, the search (notes, categories, tags; a GET form; Enter submits) and the Export CSV
  * link. Wraps at 375px: the search and export share the last line. An invalid amount bound is named in an alert line
  * under the row.
+ *
+ * The row shows and builds on the list asked for, which is ahead of the list on screen while the answer is on its way:
+ * three quick picks in the Category panel add up on a slow connection too.
  */
 export function FilterChips({
-  params,
+  params: shown,
   thisMonth,
   wallets,
   categories,
@@ -452,8 +480,26 @@ export function FilterChips({
   amountErrors?: AmountRangeErrors;
 }) {
   const router = useRouter();
+  const [params, setParams] = useOptimistic(shown);
+  const go = (href: string) =>
+    startTransition(() => {
+      setParams(parseListParams(Object.fromEntries(new URLSearchParams(href.split("?")[1]))));
+      router.push(href, { scroll: false });
+    });
   const view = resolveView(params, thisMonth);
   const base = { ...params, page: 1 };
+
+  const searchRef = useRef<HTMLInputElement>(null);
+  /** The search the box stands for: the URL's, or the one just sent from it. */
+  const searched = useRef(params.q ?? "");
+  // Clear, Back or a link rewrite the box. The answer to its own search does not: the box keeps the focus (the next
+  // letter would be a page shortcut otherwise) and what has been typed on since.
+  useEffect(() => {
+    const q = params.q ?? "";
+    if (q === searched.current || !searchRef.current) return;
+    searched.current = q;
+    searchRef.current.value = q;
+  }, [params.q]);
 
   const wallet = wallets.find((w) => w.id === params.wallet);
   // An id that is no wallet of theirs (the page adds a filtered wallet of another group to `wallets`) matches nothing.
@@ -535,7 +581,7 @@ export function FilterChips({
   const listPanel = "w-64 max-w-[calc(100vw-16px)] max-h-80 overflow-y-auto p-1.5";
   const multiPanel = "w-64 max-w-[calc(100vw-16px)] max-h-96 overflow-y-auto p-1.5";
 
-  return (
+  const row = (
     <div className="mb-4">
       <div className="flex flex-wrap items-center gap-2">
         <Chip
@@ -567,9 +613,8 @@ export function FilterChips({
           {(close) => <MonthPanel params={params} thisMonth={thisMonth} onDone={close} />}
         </Chip>
         {!(view.type === "month" && view.month === thisMonth) && (
-          <Link
+          <ListLink
             href={monthHref(params, thisMonth, thisMonth)}
-            scroll={false}
             title="This month (T)"
             className={cn(
               "inline-flex min-h-11 items-center rounded-full px-2 text-sm font-semibold text-accent-hover hover:underline sm:min-h-10",
@@ -577,7 +622,7 @@ export function FilterChips({
             )}
           >
             This month
-          </Link>
+          </ListLink>
         )}
         {(wallets.length > 0 || params.wallet) && (
           <Chip name="Wallet" value={walletValue} active={Boolean(params.wallet)} popup="listbox" panelClassName={listPanel}>
@@ -621,12 +666,12 @@ export function FilterChips({
           {(close) => <AmountPanel params={params} errors={amountErrors} onDone={close} />}
         </Chip>
         {showClear && (
-          <Link
+          <ListLink
             href="/transactions"
             className={cn("rounded-full px-2 py-2 text-sm font-semibold text-muted-foreground hover:text-foreground hover:underline", focusRing)}
           >
             Clear
-          </Link>
+          </ListLink>
         )}
 
         <div className="flex w-full min-w-0 items-center gap-2 sm:ml-auto sm:w-auto">
@@ -637,8 +682,14 @@ export function FilterChips({
             onSubmit={(e) => {
               // With JS: a clean URL (an empty search leaves `q` out). Without: the hidden fields keep the filters.
               e.preventDefault();
-              const q = new FormData(e.currentTarget).get("q");
-              router.push(listHref(base, { q: typeof q === "string" && q.trim() ? q.trim() : undefined }), { scroll: false });
+              const box = searchRef.current;
+              if (!box) return;
+              const q = box.value.trim();
+              box.value = q;
+              searched.current = q;
+              // On a touch screen the keyboard would stay in front of the results.
+              if (window.matchMedia("(pointer: coarse)").matches) box.blur();
+              go(listHref(base, { q: q || undefined }));
             }}
           >
             {(
@@ -663,7 +714,7 @@ export function FilterChips({
               Search notes, categories and tags
             </label>
             <input
-              key={params.q ?? ""}
+              ref={searchRef}
               id="list-q"
               name="q"
               type="search"
@@ -700,4 +751,5 @@ export function FilterChips({
       )}
     </div>
   );
+  return <GoContext.Provider value={go}>{row}</GoContext.Provider>;
 }

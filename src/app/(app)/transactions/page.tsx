@@ -204,7 +204,7 @@ export default async function TransactionsPage({
     id: w.id,
     name: w.name,
     currency: w.currency,
-    archived: w.archivedAt !== null,
+    archived: w.archivedAt !== null || w.groupArchived,
   }));
   // The row editors offer every wallet (a transfer can cross groups), not just the selected group's.
   const editWalletOptions = toWalletOptions(
