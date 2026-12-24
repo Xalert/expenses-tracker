@@ -116,7 +116,8 @@ anything is sent to Claude, so years of history cost no model call (a Revolut PD
 date when `date` is the day the card was used), `balance` (the printed running balance), `fx` (the other side of a
 currency exchange), `leftOut` (a reason the row starts unticked) and `card` (a card payment, never paired as a
 transfer by itself). In the CSV formats a quote opens a quoted cell only at the start of the cell, as in the app's own
-reader (`src/lib/csv.ts`): a lone quote in a payment's text is text.
+reader (`src/lib/csv.ts`), and only when it is closed again: at the end of a cell, which may be some lines further on, or
+at least on the same line (`"Casa" SRL`). A lone quote in a payment's text is text.
 
 - **ING Romania** (Home'Bank `Tranzactii_….csv`): a record per transaction with `Key:Value` detail lines; the date is
   "Data autorizarii" when printed, the merchant "Tranzactie la" (up to the country/city padding), else the
@@ -142,11 +143,16 @@ reader (`src/lib/csv.ts`): a lone quote in a payment's text is text.
   error.
 - **Revolut** (the account statement PDF): one statement per currency (each becomes its own card, `<file> · EUR`),
   only "Account transactions" are offered (pending, reverted and pocket / savings / investment sections are listed
-  under "rows not offered"); moves into pockets start unticked ("To RON Holiday", where the three capitals are a
-  currency; "To DHL Express" is a payment); an e-money pass-through statement that repeats the bank account's rows is
-  left out with a note: one that opens and closes at 0 with as much in as out, and whose every payment out is in another
-  statement of that currency with the same date and amount (an old account emptied into a new one is no such copy).
-  "Exchanged to …" rows are "Revolut exchange" with `fx`.
+  under "rows not offered"); moves into pockets start unticked ("To RON Holiday" in a RON account: the three capitals are
+  the statement's own currency; "To DHL Express" and "To ALL Sports" are payments). "Exchanged to …" rows are "Revolut
+  exchange" with `fx`. A transaction's detail lines may be printed on the next page.
+  An e-money pass-through statement that repeats the bank account's rows is left out with a note: one that opens and
+  closes at 0 with as much in as out, and of whose payments out more than half are in another statement of that currency
+  with the same date and amount (when it has none, of its money in: a refund that passed through). Lines named after
+  Revolut itself ("Revolut Bank UAB") are the money passing through and are never compared. Payments not found in the
+  other statement are counted in the note and come first under "rows not offered". Of two such statements that repeat each
+  other the one with more lines of Revolut's own is left out. An old account emptied into a new one is no such copy: its
+  payments are printed nowhere else.
 
 The same row in two statements of one account in one currency (overlapping periods) is offered once: in the file read
 later the copy starts unticked, with the reason under it. What is matched (`overlapKeys`) depends on whether the rows

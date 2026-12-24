@@ -1180,17 +1180,23 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
 
   /**
    * RFC 4180 CSV with a chosen separator: quoted cells may hold separators, quotes ("") and newlines. As in the
-   * tracker's reader (src/lib/csv.ts) only a quote at the start of a cell opens one: a lone quote in a payment's text
-   * would otherwise swallow the rows up to the next one.
+   * tracker's reader (src/lib/csv.ts) only a quote at the start of a cell opens one, and here only when it is closed: a
+   * lone quote in a payment's text would otherwise swallow the rows up to the next one.
    */
   function parseCsv(text, sep) {
     var rows = [], row = [], cell = "", q = false, s = String(text).replace(/^﻿/, "");
+    /** Is the quote at `i` closed at the end of a cell, or at least on its own line (`"Casa" SRL`)? */
+    function closed(i) {
+      var j = s.indexOf('"', i + 1);
+      while (j >= 0 && s[j + 1] === '"') j = s.indexOf('"', j + 2);
+      return j >= 0 && (j + 1 === s.length || [sep, "\n", "\r"].indexOf(s[j + 1]) >= 0 || !/[\n\r]/.test(s.slice(i, j)));
+    }
     for (var i = 0; i < s.length; i++) {
       var c = s[i];
       if (q) {
         if (c === '"') { if (s[i + 1] === '"') { cell += '"'; i++; } else q = false; }
         else cell += c;
-      } else if (c === '"' && cell === "") q = true;
+      } else if (c === '"' && cell === "" && closed(i)) q = true;
       else if (c === sep) { row.push(cell); cell = ""; }
       else if (c === "\n" || c === "\r") {
         if (c === "\r" && s[i + 1] === "\n") i++;
@@ -1481,7 +1487,8 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
   // and per Revolut entity (Revolut Ltd, Payments UAB, Bank UAB), each with a "Balance summary" and sections:
   // "Account transactions" (read), "Pending" and "Reverted" (skipped: not final / undone), "Personal and Group
   // Pockets", "Deposit" (savings) and "Investment" (skipped: sub-accounts; the moves into them are in the account
-  // section, offered unticked). Columns are found from the "Money out / Money in / Balance" header on each page.
+  // section, offered unticked). Columns are found from the "Money out / Money in / Balance" header on each page; the
+  // detail lines of a transaction may follow it onto the next page.
   /** pdf.js text items → [{ y, cells: [{ x, w, s }] }], top to bottom, cells left to right, empty items dropped. */
   function pdfLines(items) {
     var rows = [];
@@ -1520,8 +1527,11 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
   }
   var REV_SECTION = /^(Account transactions|Reverted|Pending|Personal and Group Pockets transactions|Deposit transactions|Investment transactions|Savings transactions|Crypto transactions|Commodities transactions)\b.*\bfrom\b/;
   var REV_POCKET = /^(To pocket|From pocket|Pocket Withdrawal|From [A-Z]{3} Savings|To Metal Cashback|To USD Investment|Moved to|Moved from)/;
-  /** A move into or out of a pocket, savings vault or investment account: "To RON Holiday", but not a payment "To DHL Express". */
-  function isRevPocket(desc) { var m = /^To ([A-Z]{3}) \S/.exec(desc); return REV_POCKET.test(desc) || !!(m && normCurrency(m[1])); }
+  /**
+   * A move into or out of a pocket, savings vault or investment account. "To RON Holiday" is one in a RON account, whose pockets
+   * are in RON; "To DHL Express", "To ALL Sports" and "To SOS Satele Copiilor" are payments (ALL and SOS are currencies too).
+   */
+  function isRevPocket(desc, currency) { var m = /^To ([A-Z]{3}) \S/.exec(desc); return REV_POCKET.test(desc) || !!(m && m[1] === currency); }
   var REV_NAMELESS = /^(Revolut Bank UAB|Revolut Payments UAB|Revolut Ltd|Revolut Technologies Inc|Revolut Payments Australia Pty Ltd)$/;
   /**
    * pages: [lines from pdfLines] for every page, in order. → { format, label, statements (one per currency),
@@ -1549,7 +1559,6 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
           return;
         }
         if (l.cells.some(function (c) { return c.s === "Money out"; }) && l.cells.some(function (c) { return c.s === "Money in"; })) {
-          flushTx();
           cols = { date: l.cells[0].x, desc: (l.cells.find(function (c) { return c.s === "Description"; }) || l.cells[1]).x };
           l.cells.forEach(function (c) { if (c.s === "Money out") cols.out = c.x; if (c.s === "Money in") cols.in = c.x; if (c.s === "Balance") cols.bal = c.x; });
           return;
@@ -1581,24 +1590,39 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
       });
     });
     flushTx();
-    // A statement that only passes money through (opening and closing 0, in = out) and whose payments are all in another
+    // A statement that only passes money through (opening and closing 0, in = out) and whose payments are in another
     // statement of the same currency is Revolut's e-money mirror of the bank account: the same payments twice. An account
     // that was emptied into a new one (Revolut moved its customers between its companies) passes nothing through: its
-    // payments are printed nowhere else.
-    var notes = [], mirrors = new Set();
-    function payments(s) { return s.tx.filter(function (t) { return t.section === "Account" && t.out; }).map(function (t) { return t.date + "|" + t.out.amount; }); }
-    function repeats(s, o) {
-      var left = new Map(), own = payments(s);
-      payments(o).forEach(function (k) { left.set(k, (left.get(k) || 0) + 1); });
-      return own.length > 0 && own.every(function (k) { var n = left.get(k) || 0; left.set(k, n - 1); return n > 0; });
+    // payments are printed nowhere else. The mirror's lines to and from Revolut itself are the money passing through, so
+    // they are not compared; and it dates a payment differently now and then, so most of the others are enough.
+    var notes = [], mirrors = new Map();   // number of a statement left out → its payments that the other one does not have
+    function accountTx(s) { return s.tx.filter(function (t) { return t.section === "Account"; }); }
+    function ofRevolut(s) { return accountTx(s).filter(function (t) { return REV_NAMELESS.test(t.desc); }).length; }
+    function moves(s, side) { return accountTx(s).filter(function (t) { return t[side] && !REV_NAMELESS.test(t.desc); }); }
+    /** The payments of `s` (the money in, when it has none) that `o` does not have on the same day; null when that is half of them or more. */
+    function notIn(s, o) {
+      var side = moves(s, "out").length ? "out" : "in", own = moves(s, side), left = new Map();
+      var key = function (t) { return t.date + "|" + t[side].amount; };
+      moves(o, side).forEach(function (t) { left.set(key(t), (left.get(key(t)) || 0) + 1); });
+      var missing = own.filter(function (t) { var n = left.get(key(t)) || 0; left.set(key(t), n - 1); return n < 1; });
+      return missing.length * 2 < own.length ? missing : null;
     }
-    stmts.forEach(function (s, i) {
-      var acc = s.products.find(function (p) { return /^Account/.test(p.name); });
-      var rows = s.tx.filter(function (t) { return t.section === "Account"; });
-      if (!acc || !rows.length || acc.opening !== 0 || acc.closing !== 0 || acc.out !== acc.in) return;
-      var from = rows[0].date, to = rows[rows.length - 1].date;
-      var twin = stmts.some(function (o, j) { return j !== i && !mirrors.has(j) && o.currency === s.currency && repeats(s, o); });
-      if (twin) { mirrors.add(i); notes.push(s.currency + ": a pass-through statement (" + from + " → " + to + ", " + rows.length + " lines) repeats the bank account's payments and was left out."); }
+    // The bank account may open and close at 0 as well: of two that repeat each other the mirror is the one with more lines
+    // to and from Revolut (or, when they say nothing, with more lines: it has two for each payment).
+    var through = stmts.map(function (s, i) { return i; }).filter(function (i) {
+      var acc = stmts[i].products.find(function (p) { return /^Account/.test(p.name); });
+      return acc && accountTx(stmts[i]).length && acc.opening === 0 && acc.closing === 0 && acc.out === acc.in;
+    }).sort(function (a, b) { return ofRevolut(stmts[b]) - ofRevolut(stmts[a]) || accountTx(stmts[b]).length - accountTx(stmts[a]).length; });
+    through.forEach(function (i) {
+      var s = stmts[i], rows = accountTx(s), missing = null;
+      stmts.forEach(function (o, j) {
+        var m = j !== i && !mirrors.has(j) && o.currency === s.currency ? notIn(s, o) : null;
+        if (m && (!missing || m.length < missing.length)) missing = m;
+      });
+      if (!missing) return;
+      mirrors.set(i, missing);
+      notes.push(s.currency + ": a pass-through statement (" + rows[0].date + " → " + rows[rows.length - 1].date + ", " + rows.length + " lines) repeats the bank account's payments and was left out." +
+        (missing.length ? " " + missing.length + " of its payments " + (missing.length === 1 ? "is" : "are") + " not there with the same date and amount: see the top of the rows not offered." : ""));
     });
     var byCur = new Map(), seenIds = new Set();
     stmts.forEach(function (s, i) {
@@ -1608,7 +1632,11 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
       s.tx.forEach(function (t) {
         var amountObj = t.out || t.in;
         var summary = rowSummary(t.date, t.desc, amountObj ? amountObj.amount + " " + (amountObj.currency || s.currency) : "");
-        if (mirrors.has(i)) { bucket.skipped.push({ summary: summary, reason: "repeated in Revolut's pass-through statement" }); return; }
+        if (mirrors.has(i)) {
+          if (mirrors.get(i).indexOf(t) >= 0) bucket.skipped.unshift({ summary: summary, reason: "only in Revolut's pass-through statement" });   // the list shows 50 rows: these first
+          else bucket.skipped.push({ summary: summary, reason: "repeated in Revolut's pass-through statement" });
+          return;
+        }
         if (t.section === "Reverted") { bucket.skipped.push({ summary: summary, reason: "reverted by Revolut" }); return; }
         if (t.section === "Pending") { bucket.skipped.push({ summary: summary, reason: "still pending" }); return; }
         if (t.section !== "Account") { bucket.skipped.push({ summary: summary, reason: "inside a pocket, savings or investment account" }); return; }
@@ -1629,7 +1657,7 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
           row.merchant = "Revolut exchange";
           if (other) row.fx = other;
         } else if (other) { row.currency = other.currency; row.accountAmount = amountObj.amount; row.amount = other.amount; }
-        if (isRevPocket(t.desc)) row.leftOut = "a move between this account and one of its pockets or savings vaults";
+        if (isRevPocket(t.desc, s.currency)) row.leftOut = "a move between this account and one of its pockets or savings vaults";
         bucket.rows.push(bankRow(row));
       });
     });
