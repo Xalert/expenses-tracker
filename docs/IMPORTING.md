@@ -17,7 +17,7 @@ rules it follows. The exact contract for developers is in [`SPEC.md`](SPEC.md#im
 |---|---|---|
 | Full backup | JSON | Keep a backup, or move your account to another instance. Everything: wallets (initial balance, group, archived state and date), categories (also unused ones, archived state and date, colour), transactions, transfers, your repeating entries (with which entries they made), your own exchange rates from the Rates page, your budgets, and your tags (each entry's, and unused ones). |
 | Transactions | CSV | Work in a spreadsheet, and import it back. One row per wallet first, then one per archived category the rows use, then one row per expense, income or transfer. |
-| Wallets & categories | JSON | Give the [Statement Importer](STATEMENT-IMPORTER.md) your wallet and category names (archived ones flagged, and left out there), without any transactions. |
+| Wallets & categories | JSON | Give the [Statement Importer](STATEMENT-IMPORTER.md) your wallet and category names (archived ones, and the wallets of an archived group, are flagged and left out there), without any transactions. |
 
 The **Export CSV** button on the Transactions page exports just the list you are looking at (its filters and month).
 

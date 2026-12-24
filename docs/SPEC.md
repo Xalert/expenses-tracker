@@ -1900,7 +1900,8 @@ per-bank presets) is **out of scope** for the app; the separate Statement Import
   `wallet` / `group` is given, for every wallet in that scope (unused ones too). Same-named wallets of one currency
   share one wallet row (a CSV merges them): initial balances summed, archived only when all are (latest date), the
   group of the wallet an import would send rows to (oldest active, else oldest); every row's `group` cell uses that
-  group too. `/transactions` gets an "Export CSV" action that carries
+  group too. All of them in the `wallet` / `group` scope count, also those none of the exported rows use, so exports
+  of single months describe the wallet alike. `/transactions` gets an "Export CSV" action that carries
   its current filters. Since step 4 it also takes `month=YYYY-MM`; unlike the list, a missing `month` (or
   `month=all`) means all time, so the list's link always writes out the month it shows (`exportCsvHref`) and a bare
   `/api/export/transactions` still exports everything.
@@ -1908,7 +1909,8 @@ per-bank presets) is **out of scope** for the app; the separate Statement Import
   categories only** — `{ app: "expenses-tracker", kind: "context", version: 1, exportedAt, wallets: [{ name,
   currency, archived, group }], categories: [{ name, kind, archived }] }` (`group`, the wallet group's name, and the
   categories' `archived` flag were added later and are optional in the schema; the version stays 1; archived
-  categories are included and flagged, and the Statement Importer leaves them out) — small and free of transactions, so it can be handed
+  wallets and categories are included and flagged, a wallet also when only its group is archived, and the Statement
+  Importer leaves them out, as an import can add nothing to them) — small and free of transactions, so it can be handed
   to companion tools (the Statement Importer artifact) that need to know the user's wallets and categories
   without receiving their history. Same auth and headers as the other exports. The `/data` page offers it as a
   third download, "Wallets & categories (JSON)", with one sentence saying what it is for, next to a "Copy to clipboard"
@@ -2768,7 +2770,7 @@ As built (step 1, data model and services):
   match an existing one never move.
 - The backup writes `group` for every wallet. `GET /api/export/transactions` reads `group` straight from the query
   string (positive integer, else ignored); `buildTransactionsCsv` just passes `groupId` to `filterConditions`.
-  The context export is unchanged (no groups).
+  The context export names each wallet's group and flags the wallets of an archived group as archived.
 - The wallets form actions, the switcher and the pages are step 2 (below).
 
 As built (step 2, interface):

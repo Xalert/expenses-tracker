@@ -1,11 +1,13 @@
 import { strToU8, zipSync } from "fflate";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { DB } from "@/db";
-import { buildBackup } from "@/server/export";
+import { buildBackup, buildContext, buildTransactionsCsv } from "@/server/export";
 import { previewImport, runImport } from "@/server/import";
 import { expandUploads } from "@/server/import-upload";
 import { listTags } from "@/server/tags";
-import { listTransactions } from "@/server/transactions";
+import { createTransaction, listTransactions } from "@/server/transactions";
+import { archiveWalletGroup, createWalletGroup } from "@/server/wallet-groups";
+import { createWallet, listWallets } from "@/server/wallets";
 import { makeUser, useFreshDb } from "../helpers";
 
 // Bug sweep of 2026-12-24, import and export (docs/audits/2026-12-24-bug-sweep.md). One test per finding, by its ID.
@@ -63,6 +65,13 @@ describe("S24 IMP", () => {
     }
   });
 
+  it("IMP-7: the context file flags a wallet of an archived group, which an import cannot add to either", async () => {
+    const group = await createWalletGroup(user.id, { name: "Business" });
+    await createWallet(user.id, { name: "Company", currency: "EUR", initialBalanceMinor: 0, groupId: group.id });
+    await archiveWalletGroup(user.id, group.id);
+    expect((await buildContext(user.id)).wallets).toEqual([{ name: "Company", currency: "EUR", archived: true, group: "Business" }]);
+  });
+
   it("IMP-8: a NUL character, which Postgres cannot store, is dropped from names, notes and tags", async () => {
     // The preview called such a file ready, and the confirmed import then failed.
     const row = "2026-01-02,expense,Ca\u0000sh,EUR,1,Fo\u0000od,lu\u0000nch,,,,Trip\u0000s,,,holi\u0000day";
@@ -111,5 +120,22 @@ describe("S24 IMP", () => {
     expect((await runImport(user.id, backup)).imported).toBe(true);
     expect((await listTransactions(user.id, {})).items).toEqual([expect.objectContaining({ note: "lunch \ufffd", tags: ["trip \ufffd"] })]);
     expect((await previewImport(user.id, backup)).transactionsToAdd).toBe(0);
+  });
+
+  it("IMP-14: the exports of two months keep the whole starting balance of same-named wallets", async () => {
+    const own = await createWallet(user.id, { name: "Cash", currency: "EUR", initialBalanceMinor: 10_000 });
+    const other = await createWallet(user.id, { name: "Cash", currency: "EUR", initialBalanceMinor: 5_000 });
+    const spend = (walletId: number, date: string) =>
+      createTransaction(user.id, { walletId, kind: "expense", categoryId: user.cat("Food"), amountMinor: 100, date });
+    await spend(own.id, "2026-01-10");
+    await spend(other.id, "2026-02-10");
+    const bob = await makeUser(db, "bob@example.com");
+    for (const month of ["2026-01", "2026-02"]) {
+      expect((await runImport(bob.id, await buildTransactionsCsv(user.id, { month }))).imported).toBe(true);
+    }
+    // One "Cash" in a CSV: 100 + 50 to start with, two entries of 1.
+    expect((await listWallets(bob.id, { balanceOn: "2026-12-24" })).map((w) => w.balanceMinor)).toEqual([14_800]);
+    // An export of one wallet still describes that wallet alone.
+    expect(await buildTransactionsCsv(user.id, { walletId: other.id })).toContain(",wallet,Cash,EUR,50.00,");
   });
 });
