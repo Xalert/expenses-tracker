@@ -120,7 +120,7 @@ export function BudgetForm({
           The same amount every month, over all your wallets and groups; spending in other currencies is converted at
           each day&apos;s rate.
         </p>
-        <FormError message={state.message} />
+        <FormError message={state.message ?? state.fieldErrors?.categoryId} />
       </form>
       {budget && <RemoveBudgetButton target={target} subject={subject} onDone={onDone} />}
     </div>

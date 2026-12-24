@@ -5,9 +5,9 @@ import { FormError, SubmitButton, type ButtonSize, type ButtonVariant } from "@/
 import { initialFormState, type FormState } from "@/lib/form";
 
 /**
- * One-click action (archive, unarchive, delete) as a tiny form. Optional `confirm` message asks first;
- * a returned `message` is shown below the button. `onDone` runs once after each result with `ok` (the wallet page's
- * "⋯" menu closes itself); `role="menuitem"` puts the button in such a menu.
+ * One-click action (archive, unarchive, delete) as a tiny form. Optional `confirm` message asks first; a returned
+ * `message`, else the first field error, is shown below the button. `onDone` runs once after each result with `ok` (the
+ * wallet page's "⋯" menu closes itself); `role="menuitem"` puts the button in such a menu.
  */
 export function ActionButton({
   action,
@@ -39,6 +39,8 @@ export function ActionButton({
     handled.current = state;
     if (state.ok) onDone?.();
   }, [state, onDone]);
+  // The form has no fields of its own, so an error on one (`walletId`: "Wallet not found.") has nowhere else to show.
+  const error = state.message ?? Object.values(state.fieldErrors ?? {})[0];
 
   return (
     <form
@@ -52,7 +54,7 @@ export function ActionButton({
         {/* A label with a name in it ("Archive <group>") is cut rather than widening the page; pass a `max-w-full`. */}
         <span className="truncate">{label}</span>
       </SubmitButton>
-      {state.message && <FormError message={state.message} className="mt-2" />}
+      <FormError message={error} className="mt-2" />
     </form>
   );
 }

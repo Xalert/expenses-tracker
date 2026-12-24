@@ -18,6 +18,7 @@ import {
 import { ServiceError } from "@/lib/errors";
 import { MAX_PASSWORD_LENGTH } from "@/lib/constants";
 import { MIN_PASSWORD_LENGTH, getDummyPasswordHash, hashPassword, verifyPassword } from "@/lib/password";
+import { storableText } from "@/lib/text";
 import { canonicalTimeZone } from "@/lib/time-zone";
 import { EMAIL_MAX, NAME_MAX, displayName, normalizeUserId, userIdProblem } from "@/lib/user-id";
 import { lockAccount } from "./_lock";
@@ -46,7 +47,8 @@ export type RegisterInput = {
   timeZone?: string | null;
 };
 
-const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+// No NUL either: Postgres refuses one in any text, also in the query that looks the address up.
+const EMAIL_RE = /^[^\s@\0]+@[^\s@\0]+\.[^\s@\0]+$/;
 const USERNAME_TAKEN = "This user ID is already taken.";
 const EMAIL_TAKEN = "An account with this email already exists.";
 
@@ -60,7 +62,7 @@ export function toUserView(row: Pick<User, "id" | "username" | "email" | "firstN
 }
 
 function optionalName(value: string | null | undefined, field: "firstName" | "lastName"): string | null {
-  const v = (value ?? "").trim();
+  const v = storableText(value ?? "").trim();
   if (!v) return null;
   if (v.length > NAME_MAX) throw new ServiceError("VALIDATION", `Keep it to ${NAME_MAX} characters or fewer.`, field);
   return v;
@@ -158,7 +160,7 @@ export async function authenticateUser(
   password: string,
 ): Promise<(UserView & { passwordHash: string }) | null> {
   const id = (identifier ?? "").trim().toLowerCase();
-  const [row] = id
+  const [row] = id && !id.includes("\0") // no account has one, and Postgres refuses the query
     ? await (await getDb())
         .select()
         .from(users)

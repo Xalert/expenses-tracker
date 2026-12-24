@@ -70,7 +70,7 @@ export default async function TransactionsPage({
   // A no-JS GET form leaves empty fields in the URL (`?q=`, `?wallet=`) and repeats the keys of a multiple select
   // (`?category=1&category=2`): show the same list under its clean URL (`?category=1,2`). The bulk result rides along.
   if (hasEmptyParams(sp) || hasRepeatedParams(sp)) {
-    const done = typeof sp.done === "string" && sp.done ? `done=${encodeURIComponent(sp.done)}` : "";
+    const done = typeof sp.done === "string" && sp.done.trim() ? `done=${encodeURIComponent(sp.done)}` : "";
     const clean = listHref(params);
     redirect(done ? `${clean}${clean.includes("?") ? "&" : "?"}${done}` : clean);
   }
@@ -126,7 +126,7 @@ export default async function TransactionsPage({
       const timeline = await getMonthTimeline(user.id, {
         month: strip.month,
         currency,
-        walletId: walletFilter?.id,
+        walletId: params.wallet, // also one that does not exist: nothing, like the list
         categoryIds: filters.categoryIds,
         tagIds: filters.tagIds,
         minAmount: filters.minAmount,

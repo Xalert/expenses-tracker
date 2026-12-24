@@ -199,11 +199,12 @@ budgets explicitly, before the wallets and categories they point at.
   - User ID rules: 3–32 characters from `a–z`, `0–9`, `.`, `_`, `-`; must start with a letter or digit; compared
     and stored lowercased (so `Alex` and `alex` are the same account); never contains `@`, which is what keeps it
     distinguishable from an email. Unique.
-  - Email, when given: valid, at most 320 characters (`EMAIL_MAX`), stored lowercased, unique among accounts that
-    have one. An empty field means "no email" (stored as NULL, never as an empty string).
+  - Email, when given: valid (a NUL character is not), at most 320 characters (`EMAIL_MAX`), stored lowercased, unique
+    among accounts that have one. An empty field means "no email" (stored as NULL, never as an empty string).
   - Password: 8–1024 characters (`MIN_PASSWORD_LENGTH`, `MAX_PASSWORD_LENGTH` in `src/lib/constants.ts`), at
     registration, on a change and in `scripts/reset-password.mjs`; over the maximum → "Use at most 1024 characters."
-  - First name / surname, when given: trimmed, at most 80 characters each; empty → NULL.
+  - First name / surname, when given: brought to what Postgres can hold (`storableText`), trimmed, at most 80 characters
+    each; empty → NULL.
   - **Sign-in takes one identifier field, "User ID or email"**: a value containing `@` is looked up as an email,
     anything else as a user ID. Both are case-insensitive. 
   - Display name everywhere (shell, greeting): first name + surname when either is set, otherwise the user ID. The
@@ -405,7 +406,8 @@ budgets explicitly, before the wallets and categories they point at.
   Sign-out is `signOutAction` in `src/app/(app)/actions.ts`.
 - Login failures return one generic message ("Invalid user ID, email or password"), taking similar time whether
   or not the account exists (see "Rate limiting" for repeated failures). The login form field is named `identifier`; an empty or blank identifier never
-  matches an account (also not one without email). An identifier longer than `SIGN_IN_IDENTIFIER_MAX` (320, the
+  matches an account (also not one without email), nor does one with a NUL character (not looked up: Postgres would
+  refuse the query). An identifier longer than `SIGN_IN_IDENTIFIER_MAX` (320, the
   longest email; `src/lib/user-id.ts`) or a password longer than `MAX_PASSWORD_LENGTH` gets the same generic message
   at once (the over-long identifier is not echoed back): it never becomes a rate-limiter key and is never hashed. On
   `/account`, a current password over the maximum is answered "That is not your current password." without a check.
@@ -531,7 +533,9 @@ Amount inputs are strings: parse them in the action with `parseAmount(value, wal
 with `getWallet` to know the currency) and return a `fieldErrors.amount` when it yields `null`. React resets
 uncontrolled forms after an action, hence `values` + `defaultValue`. For one-click actions (archive, delete) a plain
 `<form action={boundAction}>` with `<SubmitButton>` is fine; ask for confirmation first (e.g. a client
-`onSubmit={(e) => { if (!confirm("Delete?")) e.preventDefault(); }}`).
+`onSubmit={(e) => { if (!confirm("Delete?")) e.preventDefault(); }}`). An error on a field the form does not have (a
+`walletId` bound to the action: "Wallet not found.") must be shown too: `ActionButton`, the group's Edit form and the
+budget form show `state.message`, else that field error.
 
 ```ts
 // wallets.ts
@@ -625,7 +629,7 @@ type TransactionInput = { walletId; kind: 'expense' | 'income'; categoryId; amou
 listTransactions(userId, filters?): { items: TransactionView[]; total: number }   // date desc, id desc; default limit 50, clamped to 1..200
 //   kind 'transfer' matches both legs; from/to inclusive (malformed → VALIDATION); q = case-insensitive substring of the note,
 //   the category name or one of the entry's tag names (transfer legs carry a copy of the transfer note and have neither of
-//   the others, so they match on the note); total = count of all matches ignoring limit/offset
+//   the others, so they match on the note), after the same `storableText` as those texts; total = count of all matches ignoring limit/offset
 getTransaction(userId, id): TransactionView | null                                 // includes transfer legs (use transferId to route to the transfer editor)
 createTransaction(userId, TransactionInput): TransactionView
 updateTransaction(userId, id, TransactionInput): TransactionView   // rejects transfer legs (VALIDATION)
@@ -1297,7 +1301,8 @@ at a time it has a currency switch (`?currency=XXX`, see `pickDefaultCurrency`).
       and `onSubmit` pushing a clean URL (an empty search drops `q`); then the Export CSV pill (hidden when the list
       is empty). At 375px the chips wrap and the search + export share a full-width line.
       **Clean URLs**: a request with any empty (or blank) query value (`?q=`, `?wallet=` from a no-JS form) is
-      redirected to `listHref(parseListParams(query))` (`hasEmptyParams`).
+      redirected to `listHref(parseListParams(query))` (`hasEmptyParams`), with the bulk result (`done`) unless that is the
+      blank one.
       **Without JavaScript** (`NoScriptFilters`, server, rendered by the page inside `<noscript>`): a GET
       `<form action="/transactions" aria-label="Filters">` of native selects — Month (next month, the current month
       as the empty default, the 24 before it, the month in view if older, "All time"), Wallet ("All wallets", archived
@@ -1339,8 +1344,9 @@ at a time it has a currency switch (`?currency=XXX`, see `pickDefaultCurrency`).
       no-JS form and the search form, dropped from the CSV export link) counts only that currency. With a wallet
       filter there is no conversion (one wallet, one currency).
       `getMonthTimeline(userId, { month, currency, walletId, categoryIds, tagIds, minAmount, maxAmount, convert? })`; the type and
-      search filters do not apply (it always shows expenses); the categories, tags and amount range do (`categoryIds`,
-      `tagIds`, `minAmount`, `maxAmount`). `DayBars` 48px tall (72 with a cap), scaled with
+      search filters do not apply (it always shows expenses); the wallet, categories, tags and amount range do (`walletId`,
+      `categoryIds`, `tagIds`, `minAmount`, `maxAmount`), a wallet that does not exist included: nothing, like the list.
+      `DayBars` 48px tall (72 with a cap), scaled with
       `pickScale` (one huge day capped, labelled with its amount), days after today `future`, inside a
       `role="group"` labelled "Each day of November 2026: select a day to list only that day"; each bar links to
       `dayHref(…, date)` with the `aria-label` "3 November: €64.20 spent"; with a selected day that bar is the
@@ -1758,8 +1764,8 @@ at a time it has a currency switch (`?currency=XXX`, see `pickDefaultCurrency`).
   `/transactions/<id>/edit`, `/transactions/transfers/<transferId>/edit`,
   `/transactions?wallet=<id>&month=YYYY-MM`, `/wallets/<id>?month=YYYY-MM`, `/wallets/new`, `/wallets/<id>/edit`,
   `/?month=YYYY-MM&currency=XXX`, `/categories?month=…&currency=…`. The transaction form pages accept
-  `?returnTo=<path>` for their full-page form (only same-site relative paths starting with a single `/`; default
-  `/transactions`); the dialog ignores it and closes instead.
+  `?returnTo=<path>` for their full-page form (only same-site relative paths starting with a single `/`, also once `.` and
+  `..` are resolved, so not `/..//host`; default `/transactions`); the dialog ignores it and closes instead.
 
 ## Budgets
 

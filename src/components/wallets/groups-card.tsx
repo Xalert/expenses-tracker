@@ -306,7 +306,7 @@ function RenameForm({
           Cancel
         </Button>
       </div>
-      <FormError message={state.message} />
+      <FormError message={state.message ?? state.fieldErrors?.groupId} />
     </form>
   );
 }

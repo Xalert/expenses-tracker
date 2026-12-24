@@ -6,6 +6,7 @@ import { categories, tags, transactions, transactionTags, wallets, type Category
 import { isValidDate, isValidMonth, monthRange } from "@/lib/dates";
 import { ServiceError } from "@/lib/errors";
 import { isGroupColor, type GroupColor } from "@/lib/group-colors";
+import { storableText } from "@/lib/text";
 import { amountConditions } from "./_filters";
 import { assertDate, assertId, assertPositiveAmount, isPgId, normalizeNote } from "./_validate";
 import { loadEntryTags, normalizeTagList, setEntryTags } from "./tags";
@@ -216,7 +217,7 @@ export function filterConditions(userId: number, f: TransactionFilters): SQL {
     if (!isValidDate(f.to)) throw new ServiceError("VALIDATION", "Invalid end date.", "to");
     conds.push(lte(transactions.date, f.to));
   }
-  const q = f.q?.trim();
+  const q = storableText(f.q ?? "").trim();
   if (q) {
     // Note, category name or a tag name; transfer legs have neither of the last two, so they match on their note.
     const pattern = `%${escapeLike(q)}%`;

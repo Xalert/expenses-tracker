@@ -8,7 +8,7 @@ const PROBE_ORIGIN = "http://return-to.invalid";
 
 /**
  * Returns `value` when it is a same-site relative path (starts with a single `/`, not `//` or `/\`,
- * no control characters or backslashes, and resolves to this origin), otherwise `fallback`.
+ * no control characters or backslashes, and resolves to a path like that on this origin), otherwise `fallback`.
  */
 export function safeReturnTo(value: unknown, fallback: string = DEFAULT_RETURN_TO): string {
   if (Array.isArray(value)) value = value[0];
@@ -21,7 +21,8 @@ export function safeReturnTo(value: unknown, fallback: string = DEFAULT_RETURN_T
   if (/[\u0000-\u0020\u007f-\u009f]/.test(value)) return fallback;
   try {
     const url = new URL(value, PROBE_ORIGIN);
-    if (url.origin !== PROBE_ORIGIN) return fallback;
+    // `/..//host` resolves to the path `//host`, which the client router then follows to that host.
+    if (url.origin !== PROBE_ORIGIN || url.pathname.startsWith("//")) return fallback;
   } catch {
     return fallback;
   }
