@@ -105,6 +105,8 @@ the last tag are used instead) and starts a new one. See [`docs/DEVELOPMENT.md`]
     and a merchant deleted in another tab no longer switches the memory off.
   - A `returnTo` link can no longer lead to another site; a NUL character in a search, a name or the sign-in field no longer
     ends in an error page.
+  - Data: without JavaScript the import says why it cannot start, and "Copy to clipboard" says what could not be loaded when
+    there is no connection.
 - Fixes from a review of the whole project ([report](docs/audits/2026-12-09-project-sweep.md)):
   - Import: a full backup (JSON) can be imported up to 64 MB, plain or zipped, so the backup of a large account (over
     about 25,000 entries) can be read back; other imports keep the 5 MB limit. Upgrade note: behind a reverse proxy,
