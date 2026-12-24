@@ -3,6 +3,7 @@
 import { useActionState } from "react";
 import { removeBudgetAction, setBudgetAction } from "@/app/(app)/categories/actions";
 import { FieldError, FormError, Input, Label, Select, SubmitButton } from "@/components/ui";
+import { useFocusInvalid } from "@/components/ui/use-focus-invalid";
 import { initialFormState, type FormState } from "@/lib/form";
 import { formatMoney, minorToInputValue } from "@/lib/money";
 import type { BudgetView } from "@/server/budgets";
@@ -35,6 +36,7 @@ export function BudgetForm({
     if (next.ok) onDone(next.message);
     return next;
   }, initialFormState);
+  const formRef = useFocusInvalid(state);
   const key = target === null ? "overall" : String(target);
   const amountId = `budget-${key}-amount`;
   const currencyId = `budget-${key}-currency`;
@@ -61,7 +63,7 @@ export function BudgetForm({
 
   return (
     <div className="space-y-2">
-      <form action={formAction} noValidate className="space-y-1.5">
+      <form ref={formRef} action={formAction} noValidate className="space-y-1.5">
         <Label htmlFor={amountId}>{target === null ? "Monthly budget for all spending" : `Monthly budget for “${subject}”`}</Label>
         <div className="flex flex-wrap gap-2">
           <Input

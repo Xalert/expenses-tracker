@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useActionState, useEffect, useRef, useState } from "react";
+import { useActionState, useEffect, useState } from "react";
 import type { CategoryOption, WalletOption } from "@/components/transactions/entry-form";
 import {
   BigAmount,
@@ -16,6 +16,7 @@ import {
   SubmitButton,
   buttonClasses,
 } from "@/components/ui";
+import { useFocusInvalid } from "@/components/ui/use-focus-invalid";
 import { initialFormState, type FormState } from "@/lib/form";
 import { RECURRING_FREQUENCY_VALUES, unitLabel, type Frequency } from "@/lib/recurrence";
 
@@ -83,7 +84,7 @@ export function RecurringForm({
   // holds the old one.
   const [shownNextDate] = useState(() => v.shownNextDate ?? defaults.nextDate);
   const wallet = wallets.find((w) => String(w.id) === walletId);
-  const formRef = useRef<HTMLFormElement>(null);
+  const formRef = useFocusInvalid(state);
 
   // What was chosen before the scripts ran is shown and will be sent: the currency line and the unit follow it.
   useEffect(() => {
@@ -92,13 +93,7 @@ export function RecurringForm({
     setWalletId(text("walletId"));
     setFrequency(text("frequency") as Frequency);
     setEvery(text("interval").trim());
-  }, []);
-
-  // After a refused save, focus the first invalid control (the form remounted).
-  useEffect(() => {
-    if (state === initialFormState) return;
-    formRef.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus();
-  }, [state]);
+  }, [formRef]);
 
   const n = /^\d{1,2}$/.test(every) && Number(every) >= 1 ? Number(every) : 2;
 

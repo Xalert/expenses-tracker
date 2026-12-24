@@ -819,7 +819,10 @@ All primitives are exported from `@/components/ui`. They take normal HTML props 
 - `Input`, `Textarea`, `Select` (native, children are `<option>`s) — `error?: string` sets `aria-invalid` and
   `aria-describedby="<id>-error"`.
 - `Field` `{ id; label; hint?; error?; className? }` — label + control + hint + inline error (`<id>-error`); `FieldError`,
-  `Label`.
+  `Label`. After a refused save every form puts the focus on its first control marked invalid: the error is read out with
+  its field, and the pressed button, disabled while the action ran, has lost the focus. `useFocusInvalid(state)`
+  (`src/components/ui/use-focus-invalid.ts`) gives the ref for the `<form>`; forms with a radio group at fault or more
+  than one thing to focus do it themselves.
 - `DatePicker` (client) `{ id; name; today: 'YYYY-MM-DD' /* the user's, from the server */; defaultValue?: 'YYYY-MM-DD' | ''; required?; error?; allowEmpty?; max?;
   align?: 'start'|'end'; placeholder? }` — used for every date field instead of `<input type="date">`. Renders a
   trigger `<button type="button" id={id} role="combobox" aria-haspopup="dialog">` styled like `Input`, showing

@@ -34,6 +34,7 @@ test("the browser's time zone reaches the new account, also after a refused firs
   await page.getByLabel("Password").fill(PASSWORD);
   await page.getByRole("button", { name: "Create account" }).click();
   await expect(page.getByLabel("User ID")).toHaveAttribute("aria-invalid", "true");
+  await expect(page.getByLabel("User ID")).toBeFocused();
   await expect(zone).toHaveValue("Europe/Berlin");
 
   await page.getByLabel("User ID").fill(uniqueUsername("tz"));

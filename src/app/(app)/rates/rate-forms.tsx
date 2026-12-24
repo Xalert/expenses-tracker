@@ -3,6 +3,7 @@
 import { useActionState, useEffect, useState } from "react";
 import { DatePicker, Field, Input, Select, SubmitButton } from "@/components/ui";
 import { useActionDone } from "@/components/ui/use-action-done";
+import { useFocusInvalid } from "@/components/ui/use-focus-invalid";
 import { initialFormState, type FormState } from "@/lib/form";
 import { FormStatus, resultKey } from "../account/form-status";
 import { deleteManualRateAction, setManualRateAction } from "./actions";
@@ -20,6 +21,7 @@ const RATE_REMOVED_EVENT = "rates:removed";
  */
 export function RateForm({ currency, bases, today }: { currency: string; bases: string[]; today: string }) {
   const [state, formAction] = useActionState(setManualRateAction, initialFormState);
+  const formRef = useFocusInvalid(state);
   const [removal, setRemoval] = useState<{ result: FormState; after: FormState } | null>(null);
   useEffect(() => {
     function onRemoved(e: Event) {
@@ -33,7 +35,7 @@ export function RateForm({ currency, bases, today }: { currency: string; bases: 
   const err = state.fieldErrors ?? {};
   const id = (name: string) => `${name}-${currency}`;
   return (
-    <form key={resultKey(state)} action={formAction} className="space-y-3" aria-label={`New rate for ${currency}`}>
+    <form key={resultKey(state)} ref={formRef} action={formAction} className="space-y-3" aria-label={`New rate for ${currency}`}>
       <FormStatus state={removal?.after === state ? removal.result : state} />
       <input type="hidden" name="currency" value={currency} />
       <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_7rem_minmax(0,1fr)]">

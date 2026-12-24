@@ -2,9 +2,10 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useActionState, useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useActionState, useEffect, useState, type KeyboardEvent } from "react";
 import { DatePicker, Field, FormError, Input, SubmitButton, buttonClasses } from "@/components/ui";
 import { SignToggle } from "@/components/ui/sign-toggle";
+import { useFocusInvalid } from "@/components/ui/use-focus-invalid";
 import { isNegativeText } from "@/lib/amount-sign";
 import { cn } from "@/lib/cn";
 import { formatDate, formatMonth, isValidDate } from "@/lib/dates";
@@ -68,19 +69,11 @@ function amountHint(currency: string): string {
 export function ReconcileForm(props: ReconcileFormProps) {
   const router = useRouter();
   const [state, formAction] = useActionState(props.action, props.initialState ?? initialFormState);
-  const formRef = useRef<HTMLFormElement>(null);
 
   useEffect(() => {
     document.getElementById(RECONCILE_INPUT_ID)?.focus();
   }, []);
-
-  // After a failed save the fields remounted: focus the first invalid one (else focus would drop to <body>).
-  const handled = useRef(new WeakSet<FormState>([initialFormState]));
-  useEffect(() => {
-    if (handled.current.has(state)) return;
-    handled.current.add(state);
-    if (!state.ok) formRef.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus();
-  }, [state]);
+  const formRef = useFocusInvalid(state);
 
   function close() {
     router.replace(props.closeHref, { scroll: false });

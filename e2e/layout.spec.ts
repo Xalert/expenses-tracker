@@ -1,5 +1,6 @@
+import type { Locator } from "@playwright/test";
 import { expect, expectNoHorizontalOverflow, hydrated, test } from "./support/fixtures";
-import { seedEntry, seedGroup, seedRecurring, seedTransfer, seedWallet } from "./support/seed";
+import { PASSWORD, seedEntry, seedGroup, seedRecurring, seedTransfer, seedWallet } from "./support/seed";
 
 // Every main page, with enough data to fill its cards, at 375px in both colour schemes: nothing scrolls sideways and
 // nothing logs a console error (the fixture checks that after each test).
@@ -102,6 +103,46 @@ test("A11Y-1: every field has text of 16px or more on a touch screen @phone-only
     await measure();
   }
   expect(small).toEqual([]);
+});
+
+test("A11Y-5: a refused form puts the focus on the field at fault, which reads its error out", async ({ signedIn: page, user }) => {
+  await seedWallet(user.id, { name: "Bank", currency: "EUR" });
+  await seedWallet(user.id, { name: "Dinar", currency: "KWD" });
+  const refused = async (button: Locator, field: Locator, error: RegExp) => {
+    await button.press("Enter");
+    await expect(field).toHaveAttribute("aria-invalid", "true");
+    await expect(field).toBeFocused();
+    await expect(field).toHaveAccessibleDescription(error);
+  };
+
+  await page.goto("/account");
+  await hydrated(page);
+  const formWith = (name: string) => page.locator("form").filter({ has: page.getByRole("button", { name, exact: true }) });
+  const password = formWith("Change password");
+  await password.getByLabel("Current password").fill("not-my-password");
+  await password.getByLabel("New password", { exact: true }).fill("another-password-1");
+  await password.getByLabel("Confirm new password").fill("another-password-1");
+  await refused(password.getByRole("button"), password.getByLabel("Current password"), /current password/i);
+  const profile = page.locator("form").filter({ has: page.getByLabel("First name") });
+  await profile.getByLabel("Email (optional)").fill("not an email");
+  await refused(profile.getByRole("button"), profile.getByLabel("Email (optional)"), /email/i);
+  const remove = formWith("Delete account");
+  await remove.getByLabel(/^Type your user ID/).fill("someone-else");
+  await remove.getByLabel("Current password").fill(PASSWORD);
+  await refused(remove.getByRole("button"), remove.getByLabel(/^Type your user ID/), /user ID/i);
+
+  await page.goto("/rates");
+  await hydrated(page);
+  const rate = page.getByRole("form", { name: "New rate for KWD" });
+  await rate.getByLabel("1 KWD =").fill("three");
+  await refused(rate.getByRole("button", { name: "Save rate" }), rate.getByLabel("1 KWD ="), /rate/i);
+
+  await page.goto("/categories");
+  await hydrated(page);
+  await page.getByRole("region", { name: /^Expense · / }).getByRole("button", { name: /^Food\b/ }).click();
+  const budget = page.getByLabel("Monthly budget for “Food”");
+  await budget.fill("12.345");
+  await refused(page.getByRole("button", { name: "Set budget" }), budget, /valid amount/i);
 });
 
 test("the main pages render without console errors at 1280px", async ({ signedIn: page, user }) => {

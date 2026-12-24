@@ -2,6 +2,7 @@
 
 import { useActionState } from "react";
 import { Field, FormError, Input, SubmitButton } from "@/components/ui";
+import { useFocusInvalid } from "@/components/ui/use-focus-invalid";
 import { initialFormState } from "@/lib/form";
 import { MIN_PASSWORD_LENGTH } from "@/lib/constants";
 import { NAME_MAX, USER_ID_HINT, USER_ID_MAX } from "@/lib/user-id";
@@ -10,11 +11,12 @@ import { registerAction } from "./actions";
 
 export function RegisterForm() {
   const [state, formAction] = useActionState(registerAction, initialFormState);
+  const formRef = useFocusInvalid(state);
   const err = state.fieldErrors ?? {};
   const v = state.values ?? {};
 
   return (
-    <form action={formAction} className="space-y-5" noValidate>
+    <form ref={formRef} action={formAction} className="space-y-5" noValidate>
       <FormError message={state.message} />
       <BrowserTimeZoneInput />
       <Field id="username" label="User ID" hint={USER_ID_HINT} error={err.username}>
