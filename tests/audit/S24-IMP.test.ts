@@ -138,4 +138,14 @@ describe("S24 IMP", () => {
     // An export of one wallet still describes that wallet alone.
     expect(await buildTransactionsCsv(user.id, { walletId: other.id })).toContain(",wallet,Cash,EUR,50.00,");
   });
+
+  it("IMP-16: more problems than a function call takes arguments are counted, not a crash", async () => {
+    const file = (n: number, row: string) => [HEAD, ...Array<string>(n).fill(row)].join("\n");
+    const p = await previewImport(user.id, [
+      { name: "wrong layout.csv", text: file(45_000, "03/04/2026,expense,Cash,EUR,-1,,x") },
+      { name: "good.csv", text: file(1, "2026-01-01,expense,Cash,EUR,1,Food,x") },
+    ]);
+    expect([p.problemCount, p.problems.length]).toEqual([135_000, 50]);
+    expect((await previewImport(user.id, file(200_000, '"a"b'))).problemCount).toBe(200_000);
+  });
 });

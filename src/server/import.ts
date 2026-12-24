@@ -348,7 +348,8 @@ export function parseImportFiles(
     );
     combined.transferLegs.push(...parsed.transferLegs.map((l) => ({ ...l, wallet: walletMap[l.wallet], loc: tag(l.loc) })));
     combined.brokenTransferRows.push(...parsed.brokenTransferRows.map((b) => ({ ...b, loc: tag(b.loc) })));
-    combined.problems.push(...parsed.problems.map(tag));
+    // One by one: a large file with a wrong layout has more problems than a call can take arguments.
+    for (const p of parsed.problems) combined.problems.push(tag(p));
     combined.notices.push(...parsed.notices.map(tag));
     combined.rowCount += parsed.rowCount;
     for (const [k, n] of parsed.tallies) addTally(combined, k, n);

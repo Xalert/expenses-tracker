@@ -361,7 +361,7 @@ export function readCsvTable<C extends string>(
   const { delimiter, records, errors } = parseCsv(text);
   // Quoting errors are problems, but the reader resyncs after each one, so the other rows are still checked (and
   // their problems reported in the same preview). A broken header, though, leaves nothing to read the rows with.
-  out.problems.push(...errors.map((e) => ({ line: e.line, message: e.message })));
+  for (const e of errors) out.problems.push({ line: e.line, message: e.message });
   if (errors.length && errors[0].line < (records[0]?.line ?? Infinity)) return null;
   const [header, ...rows] = records;
   if (!header) {
