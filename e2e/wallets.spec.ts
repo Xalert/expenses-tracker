@@ -1,6 +1,6 @@
 import type { Page } from "@playwright/test";
 import { addDays } from "@/lib/dates";
-import { expect, expectNoHorizontalOverflow, hydrated, test } from "./support/fixtures";
+import { expect, expectNoHorizontalOverflow, hydrated, outdatePage, test } from "./support/fixtures";
 import { seedEntry, seedGroup, seedWallet, todayISO } from "./support/seed";
 
 test("the wallet page shows the balance after each day, and a projected one for a future-dated entry", async ({ signedIn: page, user }) => {
@@ -293,5 +293,22 @@ test.describe("wallet groups", () => {
     await switcher(other).selectOption({ label: "Work" });
     await expect(switcher(page)).toHaveValue(String(work.id));
     await expect(note).toHaveValue("half typed");
+  });
+});
+
+test.describe("after an update of the app", () => {
+  // The error page logs the error, of which Firefox gives only the name.
+  test.use({ allowConsoleErrors: [/Failed to load resource|was not found on the server|^Error$/] });
+  test("WEB-17: the error page of a refused form says why, and reloads", async ({ signedIn: page }) => {
+    await page.goto("/wallets/new");
+    await hydrated(page);
+    await page.getByLabel("Name", { exact: true }).fill("Bank");
+    await outdatePage(page);
+    await page.getByRole("button", { name: "Create wallet" }).click();
+    await expect(page.getByRole("heading", { name: "This page is out of date" })).toBeVisible();
+    await expect(page.getByText("so nothing was saved. Reload the page and try again.")).toBeVisible();
+    await page.unroute("**/*");
+    await page.getByRole("button", { name: "Reload" }).click();
+    await expect(page.getByRole("heading", { name: "New wallet" })).toBeVisible();
   });
 });

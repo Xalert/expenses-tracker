@@ -2433,8 +2433,9 @@ type BrokenTransferRow = { direction; walletKey | null; currency | null; amountM
   but a `/data` action, the sign-in and register forms included) to `ACTION_MAX_REQUEST_BYTES` (1 MiB, Next's
   default; no other form posts a file or long text): a larger declared `Content-Length` gets a 413 `text/plain`
   `REQUEST_TOO_LARGE_MESSAGE` ("The request is too large."). Requests without a `Content-Length` are left to Next's
-  limit (a reverse proxy may re-chunk a body). Anything else that makes the action call fail shows "The upload failed. Check your connection (and any
-  proxy upload limit)…". The panel's file input accepts `.zip` too, and the "What can be imported" disclosure links
+  limit (a reverse proxy may re-chunk a body). Anything else that makes the action call fail shows its known cause
+  (`knownActionFailure`: the app was updated since the page was opened, or a proxy drops `Host`), else "The upload failed.
+  Check your connection (and any proxy upload limit)…". The panel's file input accepts `.zip` too, and the "What can be imported" disclosure links
   to the user guide `docs/IMPORTING.md` (on GitHub: the app does not serve its docs).
 - Rules settled while building:
   - **Archived wallets**: an import never adds a *new* entry to a wallet that is archived in the account, or that is
@@ -3226,7 +3227,10 @@ Vercel or any hosted platform; remove any create-next-app Vercel boilerplate (RE
   fields, any other form through `src/app/error.tsx`, the app's error boundary, under "Request refused"), for a form
   post without JavaScript a small self-contained HTML page with the same text. Everything else passes through
   unchanged. `serverActions.allowedOrigins` is not configured (the check would have to honour it too).
-  `src/app/error.tsx` shows "Something went wrong" + "Try again" (`retry()`) for any other error.
+  The other failure with a known cause is a form sent from a page that was opened before the app was updated: the server
+  does not know its actions any more. `knownActionFailure(err)` (`src/lib/action-failure.ts`) gives the message for
+  both, or null; the entry form, the import panel and the error page show it. The error page then says "This page is out
+  of date" with a "Reload" button. `src/app/error.tsx` shows "Something went wrong" + "Try again" (`retry()`) for any other error.
 - **Password reset script.** The image also holds `/app/scripts/reset-password.mjs` (see Auth → "Forgotten
   password"); the Dockerfile copies it and fails the build if `node_modules/pg` is missing from the standalone output.
 - `Dockerfile`: multi-stage on `node:26-bookworm-slim` (a literal `FROM node:26-bookworm-slim AS base` that the

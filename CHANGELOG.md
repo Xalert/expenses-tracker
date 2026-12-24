@@ -80,6 +80,8 @@ the last tag are used instead) and starts a new one. See [`docs/DEVELOPMENT.md`]
   - Deleting an account while another tab is saving no longer fails, and saving an entry that is being deleted no longer
     ends in an error page.
   - Archiving or deleting a wallet or a group, editing a group and setting a budget say why when they are refused.
+  - A page that was open while the app was updated says so when it cannot save or import, and offers to reload; the import
+    panel used to blame the connection, and other forms said only "Something went wrong".
   - Statement Importer (once its page is published again): forint and similar amounts are written the way the app reads
     them in every browser; a payment that two statements share is offered once, also when Claude read one of them; a
     Revolut account that was moved to another Revolut company keeps its payments, payees such as "DHL Express" are no

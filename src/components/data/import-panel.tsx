@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, useTransition, type DragEvent } from "reac
 import { previewImportAction, runImportAction, type ImportActionState } from "@/app/(app)/data/actions";
 import { Button, Card, FormError } from "@/components/ui";
 import { ChevronIcon } from "@/components/ui/picker-icons";
+import { knownActionFailure } from "@/lib/action-failure";
 import {
   IMPORT_MAX_BACKUP_BYTES,
   IMPORT_MAX_BYTES,
@@ -163,12 +164,13 @@ export function ImportPanel({
       } catch (err) {
         if (request !== current.current) return;
         // src/proxy.ts refuses an oversized upload with this exact message (a text/plain 413 the client turns into
-        // an Error); anything else is a connection or proxy problem.
+        // an Error); anything else without a known cause is a connection or proxy problem.
         setState({
           error:
             err instanceof Error && err.message === IMPORT_TOO_LARGE_MESSAGE
               ? IMPORT_TOO_LARGE_MESSAGE
-              : "The upload failed. Check your connection (and any proxy upload limit) and try again.",
+              : (knownActionFailure(err) ??
+                "The upload failed. Check your connection (and any proxy upload limit) and try again."),
         });
       }
     });

@@ -25,6 +25,7 @@ import { CalendarIcon } from "@/components/ui/picker-icons";
 import { useActionDone } from "@/components/ui/use-action-done";
 import { useHydrated } from "@/components/ui/use-hydrated";
 import { GroupDot } from "@/components/wallets/group-dot";
+import { OUTDATED_MESSAGE } from "@/lib/action-failure";
 import { cn } from "@/lib/cn";
 import { addDays, formatDate } from "@/lib/dates";
 import { initialFormState, type FormState } from "@/lib/form";
@@ -37,7 +38,7 @@ import {
   takeEntryDraft,
   type EntryDraft,
 } from "./entry-draft";
-import { OUTDATED_MESSAGE, withLostAnswer } from "./lost-answer";
+import { withLostAnswer } from "./lost-answer";
 import { NewCategoryInline } from "./new-category-inline";
 import { TagsField, type TagOption } from "./tags-field";
 

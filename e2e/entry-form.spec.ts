@@ -1,7 +1,7 @@
 import type { Locator, Page } from "@playwright/test";
 import { createCategory } from "@/server/categories";
 import { listTransactions, updateTransaction } from "@/server/transactions";
-import { expect, holdScripts, hydrated, signInContext, test } from "./support/fixtures";
+import { expect, holdScripts, hydrated, outdatePage, signInContext, test } from "./support/fixtures";
 import { categoryByName, seedEntry, seedTransfer, seedUser, seedWallet, todayISO } from "./support/seed";
 
 // The entry form while something else happens: a save still running, a draft waiting, a lost connection, the scripts
@@ -370,12 +370,7 @@ test.describe("no answer from the server", () => {
     await pick(dialog, "Food");
     await amount(dialog).fill("8.40");
     await note(dialog).fill("typed with care");
-    // The id of an action the server does not have.
-    await page.route("**/*", (route) =>
-      route.request().method() === "POST"
-        ? route.continue({ headers: { ...route.request().headers(), "next-action": `7f${"0".repeat(40)}` } })
-        : route.continue(),
-    );
+    await outdatePage(page);
     await dialog.getByRole("button", { name: "Add expense" }).click();
     await expect(dialog.getByRole("alert")).toHaveText(
       "The app has been updated since this page was opened, so nothing was saved. Reload the page and try again.",

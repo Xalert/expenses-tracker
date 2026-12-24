@@ -4,7 +4,7 @@ import { archiveCategory, createCategory } from "@/server/categories";
 import { buildTransactionsCsv } from "@/server/export";
 import { listWalletGroups, renameWalletGroup } from "@/server/wallet-groups";
 import { listWallets } from "@/server/wallets";
-import { expect, expectNoHorizontalOverflow, hydrated, test } from "./support/fixtures";
+import { expect, expectNoHorizontalOverflow, hydrated, outdatePage, test } from "./support/fixtures";
 import { categoryByName, seedEntry, seedGroup, seedUser, seedWallet } from "./support/seed";
 
 type Page = import("@playwright/test").Page;
@@ -233,6 +233,21 @@ test("R2-IMP-3: the panel does not name another group than the preview beside it
   await expect(page.getByLabel("Group", { exact: true }).locator("option:checked")).toHaveText("Work");
   await expect(page.getByText("Till · EUR in Personal")).toBeVisible();
   await expect(target).toHaveCount(0);
+});
+
+test.describe("after an update of the app", () => {
+  test.use({ allowConsoleErrors: [/Failed to load resource/] });
+  test("WEB-17: the panel asks for a reload, and does not blame the connection", async ({ signedIn: page }) => {
+    await page.goto("/data");
+    await hydrated(page);
+    const csv = "date,wallet,type,amount,currency,category\n2026-12-01,Bank,expense,1.00,EUR,Food\n";
+    await fileInput(page).setInputFiles({ name: "a.csv", mimeType: "text/csv", buffer: Buffer.from(csv) });
+    await outdatePage(page);
+    await page.getByRole("button", { name: "Preview import" }).click();
+    await expect(page.getByRole("main").getByRole("alert")).toHaveText(
+      "The app has been updated since this page was opened, so nothing was saved. Reload the page and try again.",
+    );
+  });
 });
 
 test("PAGE-15: long names without a space do not push /data wider than a phone @phone-only", async ({ user, signedIn: page }) => {
