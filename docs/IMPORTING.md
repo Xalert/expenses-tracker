@@ -61,6 +61,9 @@ date,type,wallet,currency,amount,category,note,to_wallet,to_currency,to_amount,g
 - **Separators**: comma, semicolon or tab (detected from the header). Decimal commas are fine, but a cell that contains
   the file's separator needs double quotes: in a comma-separated file write `"12,50"` (spreadsheets do this themselves).
   Without them the rest of the row moves one column over, so a row with more cells than the header is refused.
+- **Encoding**: UTF-8, or UTF-16 as in Excel's "Unicode Text". A file in an older encoding is refused when it has
+  letters such as é or ü, because they could not be read for certain: in Excel, save it as "CSV UTF-8", not as plain
+  "CSV".
 - **Dates**: `2026-03-31` or `31.03.2026`. Slashed dates (`03/04/2026`) are refused, because they are ambiguous.
 - **Types**: `expense`, `income`, `transfer`, `wallet` and `category`.
 - **Amounts** are positive, in the wallet's currency, with no more decimals than the currency has (JPY none, EUR 2,

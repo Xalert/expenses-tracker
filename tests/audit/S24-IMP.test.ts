@@ -1,6 +1,8 @@
+import { strToU8, zipSync } from "fflate";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { DB } from "@/db";
 import { previewImport } from "@/server/import";
+import { expandUploads } from "@/server/import-upload";
 import { makeUser, useFreshDb } from "../helpers";
 
 // Bug sweep of 2026-12-24, import and export (docs/audits/2026-12-24-bug-sweep.md). One test per finding, by its ID.
@@ -39,6 +41,22 @@ describe("S24 IMP", () => {
       [2, "to_wallet: Only a transfer has a receiving wallet; leave to_wallet empty."],
       [3, "to_wallet: Only a transfer has a receiving wallet; leave to_wallet, to_currency, to_amount empty."],
     ]);
+  });
+
+  it("IMP-5: a file that is not UTF-8 is refused by its name, and UTF-16 with a byte order mark is read", async () => {
+    const text = `${HEAD}\r\n2026-01-02,expense,Café,EUR,12.50,Épicerie,crème\r\n`;
+    const latin1 = new Uint8Array(Buffer.from(text, "latin1"));
+    const zip = zipSync({ "a.csv": latin1, "b.csv": strToU8(text) });
+    expect(expandUploads([{ name: "excel.csv", bytes: latin1 }, { name: "old.zip", bytes: zip }])).toEqual({
+      ok: false,
+      error: expect.stringMatching(/^“excel\.csv”, “old\.zip › a\.csv” are not saved as UTF-8 text.*“CSV UTF-8”/),
+    });
+    const littleEndian = Buffer.from(`\ufeff${text}`, "utf16le");
+    for (const bytes of [littleEndian, Buffer.from(littleEndian).swap16()]) {
+      const upload = expandUploads([{ name: "unicode.txt", bytes: new Uint8Array(bytes) }]);
+      const p = await previewImport(user.id, upload.ok ? upload.files : []);
+      expect([p.problems, p.walletsToCreate[0]?.name, p.categoriesToCreate[0]?.name]).toEqual([[], "Café", "Épicerie"]);
+    }
   });
 
   it("IMP-10: a blank first row is skipped like any other blank row", async () => {

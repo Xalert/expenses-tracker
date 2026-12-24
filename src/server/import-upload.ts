@@ -24,7 +24,23 @@ export function isZip(bytes: Uint8Array): boolean {
   );
 }
 
-const decode = (bytes: Uint8Array) => new TextDecoder("utf-8").decode(bytes);
+/** The start of a file, only to see whether it is a backup: it may end in the middle of a character. */
+const decodeHead = (bytes: Uint8Array) => new TextDecoder("utf-8").decode(bytes);
+
+/**
+ * The text of a file, or null when its encoding is not certain. UTF-16 is known by its byte order mark (Excel's
+ * "Unicode Text"); anything else has to be valid UTF-8. Excel's plain "CSV" on Windows is not: read leniently, each of
+ * its accented letters would be stored as a replacement character, in the names of new wallets and categories too.
+ */
+function decodeFile(bytes: Uint8Array): string | null {
+  const [a, b] = bytes;
+  const encoding = a === 0xff && b === 0xfe ? "utf-16le" : a === 0xfe && b === 0xff ? "utf-16be" : "utf-8";
+  try {
+    return new TextDecoder(encoding, { fatal: true }).decode(bytes);
+  } catch {
+    return null;
+  }
+}
 
 /**
  * Text of every upload, with zips unpacked (their files named `archive.zip › Joint.csv`). The unpacked size counts
@@ -52,12 +68,12 @@ export function expandUploads(uploads: UploadedFile[]): { ok: true; files: Impor
   const plain = uploads.filter((u) => !listed.has(u));
   const zipped = [...listed.values()].flat();
   let backup = false;
-  if (plain.length === 1 && zipped.length === 0) backup = looksLikeBackup(decode(plain[0].bytes.subarray(0, 256)));
+  if (plain.length === 1 && zipped.length === 0) backup = looksLikeBackup(decodeHead(plain[0].bytes.subarray(0, 256)));
   if (plain.length === 0 && zipped.length === 1 && /\.json$/i.test(zipped[0].name)) {
     const [upload] = listed.keys();
     const head = zipEntryHead(upload.bytes, zipped[0].name);
     // A head that could not be read streaming leaves the decision to the inflated content below.
-    backup = head === null || looksLikeBackup(decode(head));
+    backup = head === null || looksLikeBackup(decodeHead(head));
   }
   const limit = backup ? IMPORT_MAX_BACKUP_BYTES : IMPORT_MAX_BYTES;
   const tooLarge = (zip: string, size: number) =>
@@ -73,17 +89,23 @@ export function expandUploads(uploads: UploadedFile[]): { ok: true; files: Impor
 
   // Second pass: inflate, then check the real sizes (a zip may declare less than it holds).
   const files: ImportFileInput[] = [];
+  const unreadable: string[] = [];
+  const add = (name: string, bytes: Uint8Array) => {
+    const text = decodeFile(bytes);
+    if (text === null) unreadable.push(`“${name}”`);
+    else files.push({ name, text });
+  };
   let total = plain.reduce((n, u) => n + u.bytes.length, 0);
   for (const upload of uploads) {
     if (!listed.has(upload)) {
-      files.push({ name: upload.name, text: decode(upload.bytes) });
+      add(upload.name, upload.bytes);
       continue;
     }
     const read = readZip(upload, (f) => importable(f.name));
     if (!read.ok) return read;
     const names = Object.keys(read.entries).sort((a, b) => a.localeCompare(b));
     // The lone zipped `.json` whose head could not be read before: its content decides, before it is decoded.
-    if (backup && names.length === 1 && !looksLikeBackup(decode(read.entries[names[0]].subarray(0, HEAD_BYTES)))) {
+    if (backup && names.length === 1 && !looksLikeBackup(decodeHead(read.entries[names[0]].subarray(0, HEAD_BYTES)))) {
       const size = read.entries[names[0]].length;
       if (size > IMPORT_MAX_BYTES) {
         return { ok: false, error: `The files in “${upload.name}” are larger than ${MB} MB in total once unpacked. Import them in smaller groups.` };
@@ -91,9 +113,18 @@ export function expandUploads(uploads: UploadedFile[]): { ok: true; files: Impor
     }
     for (const name of names) {
       total += read.entries[name].length;
-      files.push({ name: `${upload.name} › ${name}`, text: decode(read.entries[name]) });
+      add(`${upload.name} › ${name}`, read.entries[name]);
     }
     if (total > limit) return { ok: false, error: tooLarge(upload.name, total) };
+  }
+  if (unreadable.length > 0) {
+    const [is, it, file] = unreadable.length === 1 ? ["is", "it", "file"] : ["are", "them", "files"];
+    return {
+      ok: false,
+      error:
+        `${unreadable.join(", ")} ${is} not saved as UTF-8 text, so letters such as é or ü cannot be read for certain. ` +
+        `Save ${it} again with the encoding UTF-8 (in Excel: Save As → “CSV UTF-8”) and choose the new ${file}.`,
+    };
   }
   if (files.length > IMPORT_MAX_FILES) {
     const counting = listed.size > 0 ? " (counting the files inside zips)" : "";

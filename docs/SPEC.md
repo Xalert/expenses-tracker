@@ -1926,6 +1926,11 @@ per-bank presets) is **out of scope** for the app; the separate Statement Import
   first 256 characters), so a large CSV is still refused by its size before it is parsed. A backup over its limit
   gets "The backup is 70.2 MB; a backup can be at most 64 MB." (no advice to split it). Raise the Server Action /
   request body limit accordingly and reject anything larger with a clear message.
+- **Encoding** (`expandUploads`): UTF-16 when the file starts with its byte order mark (Excel's "Unicode Text"), else
+  UTF-8, strictly. A file with other bytes (Excel's plain "CSV" on Windows writes accented letters in the system's old
+  code page) is refused before anything is parsed, with one message that names every such file of the selection and says
+  to save it as "CSV UTF-8". Which code page it is cannot be told from the bytes, and read as UTF-8 its letters would be
+  stored as replacement characters.
 - CSV reading is tolerant of what spreadsheets do to files: optional BOM, `,` / `;` / tab delimiter (auto-detected
   from the header line, the first one that is not blank), CRLF or LF, quoted cells with embedded newlines, header names case-insensitive and in
   any order, unknown columns ignored, blank rows (nothing but empty cells or spaces, above the header too) skipped, cells
