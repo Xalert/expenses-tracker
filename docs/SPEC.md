@@ -924,10 +924,12 @@ All primitives are exported from `@/components/ui`. They take normal HTML props 
     `aria-current="date"` on the selected one); without it the whole row is `aria-hidden`. `cap` adds a 24px label
     row at the top: the pill ("Rent €1,150.00", accent fill, 11px/700, `z-10` so lines drawn over the chart do not
     cover it) sits over the capped bar (aligned to its left edge in the first half of the month, its right edge in
-    the second), and the capped bar is drawn at full height with a square top and a 3px `--surface` gap near the
+    the second; at most 60% of the chart wide, less where the edge is nearer, then truncated), and the capped bar is drawn at full height with a square top and a 3px `--surface` gap near the
     top (a "broken axis" mark). Without `height` the row fills its parent: size it with a wrapper (the Overview
     puts it in an `absolute inset-0` div — do not pass `absolute` through `className`, `cn()` does not drop the
     row's own classes). The cap is decided by `pickScale` (`lib/chart-scale.ts`, below).
+  - `ChartAxis` `{ ticks; days; className? }` — the labels under a month chart (`axisTicks`), shared by the Overview, the
+    wallet page and the day strip; `aria-hidden`.
   - `RunningLine` — the SVG overlay: current, previous (dashed) or balance series scaled to the same box.
     As built (step 3): `{ series: { values; tone: 'foreground'|'muted'|'accent'; dashed? }[]; max; days; ariaLabel;
     className? }` — an `absolute inset-0` `<svg viewBox="0 0 <days*20> 200" preserveAspectRatio="none" role="img">`
@@ -1218,9 +1220,10 @@ at a time it has a currency switch (`?currency=XXX`, see `pickDefaultCurrency`).
       `future` (a future-dated entry shows as a `--chart-future` bar). Lines: max = the larger of the two plotted
       running totals' last values; this month's line stops at day N; the previous month's line is cut to this
       month's length (31 October is not drawn on a November chart).
-    - **Axis**: "1 Nov", 15, 22, the last day, and "<N> · today" for the current month; a fixed label closer than 4
-      days to today's is dropped (if that is "1 Nov", today's label becomes "2 Nov · today"). Labels sit under their
-      day's column; the first and last are aligned to the edges.
+    - **Axis**: "1 Nov", 15, 22, the last day, and "<N> · today" for the current month; a fixed label closer than 5
+      days to today's (7 when one of the two is at an edge) is dropped, so that no two touch on a phone 320px wide (if
+      that is "1 Nov", today's label becomes "2 Nov · today"). Labels sit under their day's column but never leave the
+      chart; the first and last are aligned to the edges.
     - **Text alternative**: the line SVG is the `role="img"` with the summary ("Spending in EUR, November 2026:
       €1,401.39 by 8 Nov, against €1,434.05 by 8 Oct. Largest day: 2 Nov, €1,150.00 (Rent). Bars show each day; the
       lines show running totals on their own scale."); the bars are `aria-hidden`; a `sr-only` table (Day / Spent /

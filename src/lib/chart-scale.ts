@@ -41,18 +41,22 @@ export function cumulative(values: number[]): number[] {
 
 export type AxisTick = { day: number; label: string };
 
+/** Days a fixed axis label keeps from today's, so that they do not touch on a phone, where a day is 8 to 10px wide. */
+const MIN_GAP = 5;
+/** The same when one of the two is at an edge of the chart, moved in there instead of centred under its day. */
+const EDGE_GAP = 7;
+
 /**
  * Axis labels under a month chart: "1 Nov", 15, 22 and the last day, plus "<N> · today" for the current month
- * (`today` = day N, else null). A fixed label closer than `MIN_GAP` days to today's is dropped; when that drops the
- * first one, today's label carries the month instead ("2 Nov · today").
+ * (`today` = day N, else null). A fixed label too close to today's is dropped (`MIN_GAP`, `EDGE_GAP`); when that
+ * drops the first one, today's label carries the month instead ("2 Nov · today").
  */
 export function axisTicks(monthShort: string, length: number, today: number | null): AxisTick[] {
-  const MIN_GAP = 4;
   const fixed = [1, 15, 22, length].filter((d, i, all) => d <= length && all.indexOf(d) === i);
   const ticks: AxisTick[] = [];
   let firstDropped = false;
   for (const day of fixed) {
-    if (today !== null && day !== today && Math.abs(day - today) < MIN_GAP) {
+    if (today !== null && day !== today && Math.abs(day - today) < (day === 1 || today > length - 3 ? EDGE_GAP : MIN_GAP)) {
       if (day === 1) firstDropped = true;
       continue;
     }

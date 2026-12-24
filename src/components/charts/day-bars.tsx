@@ -72,6 +72,9 @@ export function DayBars({ days, max, cap, selectedDate, hrefFor, ariaLabelFor, h
   const n = Math.max(days.length, 1);
   const capIndex = cap ? days.findIndex((d) => d.date === cap.date) : -1;
   const interactive = typeof hrefFor === "function";
+  // The label starts at its day's outer edge and may take 60% of the chart, but no more than there is up to the other edge.
+  const capSide = capIndex < n / 2 ? "left" : "right";
+  const capOffset = ((capSide === "left" ? capIndex : n - 1 - capIndex) / n) * 100;
 
   return (
     <div
@@ -84,14 +87,10 @@ export function DayBars({ days, max, cap, selectedDate, hrefFor, ariaLabelFor, h
           <span
             data-cap-tone={capPillTone(cap, selectedDate)}
             className={cn(
-              "absolute top-0 z-10 max-w-[60%] truncate rounded-full px-2 py-[3px] text-[11px] leading-none font-bold",
+              "absolute top-0 z-10 truncate rounded-full px-2 py-[3px] text-[11px] leading-none font-bold",
               capToneClass[capPillTone(cap, selectedDate)],
             )}
-            style={
-              capIndex < n / 2
-                ? { left: `${(capIndex / n) * 100}%` }
-                : { right: `${((n - 1 - capIndex) / n) * 100}%` }
-            }
+            style={{ [capSide]: `${capOffset}%`, maxWidth: `${Math.min(60, 100 - capOffset)}%` }}
           >
             {cap.label}
           </span>

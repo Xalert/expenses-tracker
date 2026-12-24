@@ -57,8 +57,9 @@ the last tag are used instead) and starts a new one. See [`docs/DEVELOPMENT.md`]
     unarchiving or deleting a wallet group and removing an exchange rate say so as well.
   - Empty pages with a wallet group selected say what is true, the wallet filter marks the wallets of archived groups, and
     the list of another group's wallet keeps its filters in a month without entries.
-  - On a phone: an iPhone no longer zooms the page in when a field is tapped, and pages with many currencies or very long
-    names no longer scroll sideways.
+  - On a phone: an iPhone no longer zooms the page in when a field is tapped, pages with many currencies or very long
+    names no longer scroll sideways, and the days under a chart no longer run into each other around the start and the
+    end of a month. A long note on a very large day no longer sticks out of the chart.
   - Sign-in: one browser can stay signed in over HTTPS and over plain HTTP on the same host name; before, the plain address
     sent you back to the sign-in page at the next click. Open sessions stay open.
   - A sign-in with the old password at the moment it is changed no longer stays signed in.
