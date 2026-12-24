@@ -162,7 +162,7 @@ export default async function CategoriesPage({ searchParams }: Props) {
           />
         </div>
         {/* Tags cut across categories and are managed here too (no route of their own); counts are all time. */}
-        <TagSection tags={await listTags(user.id)} />
+        <TagSection tags={await listTags(user.id)} groupSelected={selected !== null} />
       </div>
     </>
   );

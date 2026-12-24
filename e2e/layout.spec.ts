@@ -52,6 +52,16 @@ for (const colorScheme of ["light", "dark"] as const) {
   });
 }
 
+test("PAGE-15: many currencies and a long name without spaces do not widen a page at 375px @phone-only", async ({ signedIn: page, user }) => {
+  for (const currency of ["EUR", "USD", "GBP", "CHF", "RON", "PLN", "SEK"]) await seedWallet(user.id, { name: currency, currency });
+  const long = await seedWallet(user.id, { name: "W".repeat(60), currency: "EUR" });
+  for (const path of ["/categories", "/reports", `/wallets/${long.id}?reconcile=1`]) {
+    await page.goto(path);
+    await hydrated(page);
+    await expectNoHorizontalOverflow(page);
+  }
+});
+
 test("no horizontal overflow at 375px on the sign-in and register pages @phone-only", async ({ page }) => {
   for (const path of ["/login", "/register", "/login?deleted=1"]) {
     await page.goto(path);

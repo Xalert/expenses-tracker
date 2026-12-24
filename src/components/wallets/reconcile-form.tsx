@@ -108,7 +108,7 @@ export function ReconcileForm(props: ReconcileFormProps) {
         <h2 id="reconcile-heading" className="text-base font-bold text-foreground">
           Reconcile balance
         </h2>
-        <p className="mt-1 text-sm text-muted-foreground">
+        <p className="mt-1 text-sm wrap-anywhere text-muted-foreground">
           Enter what {props.walletName} really holds. The difference from the tracked balance is added as one entry in
           “Balance adjustment”, dated that day, which you can edit or delete like any other.
         </p>

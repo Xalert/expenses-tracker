@@ -4,7 +4,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createTransaction, listTransactions } from "@/server/transactions";
 import { archiveWalletGroup, createWalletGroup } from "@/server/wallet-groups";
-import { createWallet } from "@/server/wallets";
+import { archiveWallet, createWallet, deleteWallet, unarchiveWallet } from "@/server/wallets";
 import { makeUser, useFreshDb } from "../helpers";
 
 const session = vi.hoisted(() => ({ userId: 0 }));
@@ -110,6 +110,41 @@ describe("S24 PAGE findings", () => {
     expect(await moved()).toEqual({ business: 0, personal: 0 });
     await expect(bulkEditAction({}, posted())).rejects.toThrow("redirect");
     expect(await moved()).toEqual({ business: 55, personal: 0 });
+  });
+
+  it("PAGE-8: the list of a wallet from another group is not “No transactions yet” in a month without entries", async () => {
+    const business = await createWalletGroup(user.id, { name: "Business" }); // selected, and empty
+    const main = await wallet("Main", "EUR");
+    await spend(main.id, "Food", "2026-03-05");
+    selectGroup(business.id);
+    // The wallet page's "Open in Transactions" for a month without entries.
+    const text = textOf(await render(TransactionsPage, { wallet: String(main.id), month: "2026-05" }));
+    expect(text).not.toContain("No transactions yet");
+    expect(text).toContain("Wallet: Main"); // the chip row, with its month stepper
+  });
+
+  it("PAGE-12: “All your wallets are archived” and “Create your first wallet” show only when they are true", async () => {
+    const trips = await createWalletGroup(user.id, { name: "Trips" });
+    const main = await wallet("Main", "EUR");
+    const old = await wallet("Old", "EUR", trips.id);
+    // Every wallet archived and nothing logged yet: this is not the account's first wallet.
+    await archiveWallet(user.id, old.id);
+    await archiveWallet(user.id, main.id);
+    expect.soft(textOf(await render(OverviewPage))).not.toContain("Create your first wallet");
+    // A group whose only wallet is archived, while "Main" is active in another group.
+    await unarchiveWallet(user.id, main.id);
+    await unarchiveWallet(user.id, old.id);
+    await spend(old.id, "Food", today());
+    await archiveWallet(user.id, old.id);
+    selectGroup(trips.id);
+    expect.soft(textOf(await render(WalletsPage))).not.toContain("All your wallets are archived");
+    expect.soft(textOf(await render(OverviewPage))).not.toContain("All your wallets are archived");
+    // Only wallets of an archived group: no wallet is listed "below" to unarchive.
+    selectGroup(null);
+    await unarchiveWallet(user.id, old.id);
+    await archiveWalletGroup(user.id, trips.id);
+    await deleteWallet(user.id, main.id);
+    expect.soft(textOf(await render(WalletsPage))).not.toContain("Unarchive one below");
   });
 
   it("PAGE-17: the wallet filters name a wallet of an archived group as archived", async () => {

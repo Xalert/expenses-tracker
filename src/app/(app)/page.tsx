@@ -76,15 +76,15 @@ export default async function OverviewPage({ searchParams }: Props) {
           <EmptyState
             icon={<WalletIcon className="size-8" />}
             title={
-              data.recent.length
+              held.length > 0
                 ? "No active wallets"
                 : selected
                   ? `No wallets in ${selected.name}`
                   : "Create your first wallet"
             }
             description={
-              data.recent.length
-                ? "All your wallets are archived. Create a new one or unarchive one from the Wallets page."
+              held.length > 0
+                ? `${selected ? `Every wallet in ${selected.name} is` : "All your wallets are"} archived. Create a new one or unarchive one from the Wallets page.`
                 : "A wallet is a bank account, card or cash pocket in one currency. Add one, then start logging income and expenses."
             }
             action={

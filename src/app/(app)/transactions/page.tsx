@@ -102,7 +102,9 @@ export default async function TransactionsPage({
   const walletFilter = await resolveWalletFilter(user.id, params.wallet, wallets);
   // Archived categories included: they filter history, and a row that uses one keeps it in its editor.
   const categories = await listCategories(user.id, undefined, { includeArchived: true });
-  const anyAtAll = total > 0 || (await listTransactions(user.id, { limit: 1, groupId })).total > 0;
+  // Within the group, as the list is; a wallet filter wins over it here too, or an empty group would hide the chips.
+  const anyAtAll =
+    total > 0 || (await listTransactions(user.id, { limit: 1, groupId: params.wallet ? undefined : groupId })).total > 0;
   const totals = await listDayTotals(user.id, filters, [...new Set(items.map((t) => t.date))]);
 
   // The day strip: only when one month is in view (or one day of it is selected).

@@ -1444,7 +1444,8 @@ at a time it has a currency switch (`?currency=XXX`, see `pickDefaultCurrency`).
       "Added “trip” to 3 entries; 1 already had it; 2 entries skipped (already at 10 tags).", "Removed “trip” from 4
       entries; 1 did not have it." (`describeOutcome`; names looked up by the page). The shortcuts (N, `[`, `]`, T) still
       work while a row's checkbox has focus (`lib/shortcuts.ts` lets a checkbox through, except inside a modal).
-    - **Empty states**: no wallets / no transactions at all (as before); a month with nothing in it and no other
+    - **Empty states**: no wallets / no transactions at all in the selected group (as before; with a `wallet` filter in
+      any group, since the filter wins over it); a month with nothing in it and no other
       filter: "Nothing in December 2026." with "‹ November 2026" and "All time" buttons; otherwise "No matching
       transactions" + "Clear filters". The chip row shows whenever the user has any transaction.
 - **/wallets** — header with "+ New wallet" (a link to the `/wallets/new` page). With a wallet group selected only its wallets show;
@@ -1487,7 +1488,9 @@ at a time it has a currency switch (`?currency=XXX`, see `pickDefaultCurrency`).
     **Archived**: a muted `<h2>`, then one card of rows — the name (a link), "EUR · 18 entries · hidden from Overview
     and pickers" (plus " · €… projected after later entries" as on a card; the same in "Archived groups"), the
     balance (muted) and an Unarchive secondary pill (`unarchiveWalletAction`, no confirm). No
-    wallets: the empty state as before; only archived ones: "All your wallets are archived…" above the Archived list.
+    wallets: the empty state as before; only archived ones: "All your wallets are archived…" (with a group selected
+    "Every wallet in <name> is archived…") above the Archived list; only wallets of archived groups, which that list
+    does not hold: "Your wallets are all in archived groups. Unarchive a group below or create a new wallet."
     `WalletCard` / `WalletRow` were removed.
   - **/wallets/[id]** (`[id]/page.tsx`, `components/wallets/{wallet-month-chart,wallet-menu}.tsx`): a breadcrumb
     `<nav aria-label="Breadcrumb"><ol>` "Wallets / <name>" (`aria-current="page"`). The header card (20px radius):
@@ -2499,7 +2502,8 @@ query (not one per row).
   tag merges the two.", Save / Cancel (`renameTagAction(tagId, prev, formData)` → "Renamed to “y”." / "Saved “y”." /
   "Merged “x” into “y”." with `merged: true`); under a divider "Delete x" (danger ghost button, `confirm()`,
   `deleteTagAction(tagId)` → "Deleted “x” and took it off N entries.") and "Show its N entries ›"
-  (`/transactions?month=all&tag=<id>`; "No entry carries it." when unused). A rename closes the row and returns focus
+  (`/transactions?month=all&tag=<id>`; with a wallet group selected "Show its entries ›", since the list it opens is the
+  group's and the count is not; "No entry carries it." when unused). A rename closes the row and returns focus
   to it; a merge or a deletion removes the row, so focus goes to the heading. Both actions revalidate the layout.
   Counts are all time and not narrowed by the wallet-group scope. No new route.
 
@@ -2842,9 +2846,12 @@ As built (step 2, interface):
   `focusSwitcherAfterChange`, a one-shot; a page load, a navigation or a group pill on /reports never takes focus). `returnTo` drops the `page` and `wallet` query parameters: a new group starts on page 1,
   and a `wallet` filter would override the new group (an explicit wallet wins).
 - Overview: the group name is appended to the small heading ("November 2026 · EUR · Business"); with a group that has
-  no wallets the empty state reads "No wallets in <name>" under the group's name as the title. Wallets and Transactions
+  no wallets the empty state reads "No wallets in <name>" under the group's name as the title; with archived ones only
+  (and with All, once every wallet is archived) it is "No active wallets", "Every wallet in <name> is archived…" / "All
+  your wallets are archived…", never "Create your first wallet". Wallets and Transactions
   also say so in their empty states / descriptions; Categories says in its description whose amounts these are.
-- Transactions: `anyAtAll` is scoped too, so an empty group shows "No transactions yet" rather than "No matching".
+- Transactions: `anyAtAll` is scoped too, so an empty group shows "No transactions yet" rather than "No matching" (not
+  with a `wallet` filter, which wins over the group).
   The inline row editor gets every wallet (`toWalletOptions`), not the narrowed filter options. `exportCsvHref(params,
   thisMonth, groupId?)` appends `group=<id>`.
 - Entry pickers: `WalletOption.groupName` is set only with two or more unarchived groups; the transfer From / To

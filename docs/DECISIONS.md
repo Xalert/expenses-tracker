@@ -608,7 +608,7 @@ Decided and built 2026-11-25 (SPEC "Tags"). The tables came with migration `0007
 | The CSV `tags` column is the last one; the export writes the names sorted, joined by ", "; the formula guard covers the whole cell | Keeps the header order the Statement Importer's writer follows (a prefix); one cell is one spreadsheet value | built |
 | A tag only skipped (duplicate) rows name is not created by an import; a backup's top-level list is created even when unused | "Import adds, never changes": a re-import adds nothing, not even a tag; the list exists so unused tags survive | built |
 | The backup's top-level list is `tags: [{ name }]` (objects, not strings) | Room for a later field (a colour) without another shape | built |
-| The Tags card counts all time and every wallet group; "Show its N entries" opens `/transactions?month=all&tag=<id>` | The count is about the tag, not the month on /categories | built |
+| The Tags card counts all time and every wallet group; "Show its N entries" opens `/transactions?month=all&tag=<id>` ("Show its entries", without the number, with a group selected: that list is narrowed to it) | The count is about the tag, not the month on /categories | built |
 | The open tag row puts the name first and the entries link next to Delete | Opening a row focuses its first control, which must be the name (as the category rows) | built |
 | An unknown `?tag=` (deleted, or another user's) reads "Unknown tag" in the chip and matches nothing | The URL stays honest about what is filtered; Clear removes it | built |
 

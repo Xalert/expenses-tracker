@@ -23,7 +23,14 @@ const entries = (n: number) => (n === 1 ? "1 entry" : `${n} entries`);
  * Tags are created from the entry form, so there is no add row. A live status line announces each change; a merge or
  * a deletion takes the row away, so focus goes to the heading.
  */
-export function TagSection({ tags }: { tags: TagView[] }) {
+export function TagSection({
+  tags,
+  groupSelected = false,
+}: {
+  tags: TagView[];
+  /** A wallet group is selected: the list a tag's link opens is narrowed to it, the counts here are not. */
+  groupSelected?: boolean;
+}) {
   const headingRef = useRef<HTMLHeadingElement>(null);
   const [status, setStatus] = useState("");
   const announce = (message: string | undefined, opts: { focusHeading?: boolean } = {}) => {
@@ -66,7 +73,7 @@ export function TagSection({ tags }: { tags: TagView[] }) {
                 buttonClassName="min-h-11 px-4 py-3 text-sm sm:px-[18px] [li:last-child>&]:rounded-b-[20px]"
                 summary={<TagSummary key="summary" tag={t} />}
                 panelLabel={`Edit tag ${t.name}`}
-                panel={<TagPanel key="panel" tag={t} announce={announce} />}
+                panel={<TagPanel key="panel" tag={t} groupSelected={groupSelected} announce={announce} />}
               />
             ))}
           </ul>
@@ -90,9 +97,11 @@ function TagSummary({ tag }: { tag: TagView }) {
 
 function TagPanel({
   tag,
+  groupSelected,
   announce,
 }: {
   tag: TagView;
+  groupSelected: boolean;
   announce: (message: string | undefined, opts?: { focusHeading?: boolean }) => void;
 }) {
   const row = useExpandableRow();
@@ -121,7 +130,8 @@ function TagPanel({
             href={tagEntriesHref(tag.id)}
             className="inline-flex min-h-11 items-center text-sm font-semibold text-accent-hover hover:underline"
           >
-            Show its {entries(tag.transactionCount)}
+            {/* The number only when the list it opens has that many. */}
+            Show its {groupSelected ? "entries" : entries(tag.transactionCount)}
             <ChevronIcon dir="right" className="ml-0.5 size-4" />
           </Link>
         ) : (

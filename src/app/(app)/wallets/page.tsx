@@ -90,8 +90,11 @@ export default async function WalletsPage() {
         <div className="flex flex-col gap-8">
           {active.length === 0 ? (
             <Card>
-              <p className="px-4 py-8 text-center text-sm text-muted-foreground sm:px-5">
-                All your wallets are archived. Unarchive one below or create a new one.
+              <p className="px-4 py-8 text-center text-sm wrap-anywhere text-muted-foreground sm:px-5">
+                {archived.length === 0
+                  ? // Hidden with their group: none of them is in the list below, the group is.
+                    "Your wallets are all in archived groups. Unarchive a group below or create a new wallet."
+                  : `${selected ? `Every wallet in ${selected.name} is` : "All your wallets are"} archived. Unarchive one below or create a new one.`}
               </p>
             </Card>
           ) : (

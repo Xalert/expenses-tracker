@@ -1,6 +1,6 @@
 import type { Page } from "@playwright/test";
 import { expect, expectNoHorizontalOverflow, hydrated, test } from "./support/fixtures";
-import { seedEntry, seedWallet } from "./support/seed";
+import { seedEntry, seedGroup, seedWallet } from "./support/seed";
 
 async function openAddDialog(page: Page) {
   await hydrated(page);
@@ -80,6 +80,24 @@ test.describe("tags", () => {
     await expect(page.getByRole("heading", { name: /^Tags · 1 tag$/ })).toBeFocused();
     await page.goto("/transactions");
     await expect(page.getByRole("button", { name: /Food Beach lunch · Bank Tags: work -€18\.40/ })).toBeVisible();
+  });
+
+  test("PAGE-11: with a group selected, the link to a tag's entries names no number: the list is the group's", async ({ signedIn: page, user }) => {
+    const work = await seedGroup(user.id, "Work");
+    const bank = await seedWallet(user.id, { name: "Bank", currency: "EUR" });
+    const till = await seedWallet(user.id, { name: "Till", currency: "EUR", groupId: work.id });
+    for (const walletId of [bank.id, till.id]) {
+      await seedEntry(user.id, { walletId, kind: "expense", category: "Food", amountMinor: 500, tags: ["trip"] });
+    }
+    await page.goto("/categories");
+    await hydrated(page);
+    await page.getByRole("banner").getByRole("combobox").selectOption({ label: "Work" });
+    await expect(page.getByText(/^€5\.00 spent in /)).toBeVisible();
+    await page.getByRole("button", { name: /^trip 2 entries$/ }).click();
+    const link = page.getByRole("link", { name: /^Show its/ });
+    await expect(link).toHaveText("Show its entries");
+    await link.click();
+    await expect(page.getByText("1 matches your filters")).toBeVisible();
   });
 
   test("the in-place editor changes an entry's tags", async ({ signedIn: page, user }) => {
