@@ -249,8 +249,8 @@ budgets explicitly, before the wallets and categories they point at.
     `thisMonth`. Client components never read the clock for it: `EntryForm`, `DatePicker` / `CalendarPanel` take
     `today`, `MonthGrid` takes `thisMonth` (the `MonthSwitcher` passes its `maxMonth`), each from the page that renders
     them (a page's props are rendered fresh on every navigation; a layout's are not). Left on the server's clock on
-    purpose: the demo seed (`seedDemoData`, a script) and the exchange-rate provider's "is this day final / capped at
-    today" logic (`getDailyRates`, `getProviderCurrencies`), which is about the provider's days, not the user's.
+    purpose: the demo seed (`seedDemoData`, a script). The exchange-rate provider's "is this day final / capped at
+    today" logic (`getDailyRates`, `getProviderCurrencies`) is about the provider's days, not the user's: UTC dates.
 - **Profile (`/account`).** The user ID, email (add, change, remove) and first name / surname can be changed with
   the registration rules above. Changing the user ID or the email (an email added, changed or removed) needs the
   current password; the names alone do not. A change of letter case only is no change (values are stored

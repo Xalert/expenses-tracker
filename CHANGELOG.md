@@ -48,6 +48,12 @@ the last tag are used instead) and starts a new one. See [`docs/DEVELOPMENT.md`]
   - Deleting an account while another tab is saving no longer fails, and saving an entry that is being deleted no longer
     ends in an error page.
   - Archiving or deleting a wallet or a group, editing a group and setting a budget say why when they are refused.
+  - Statement Importer (once its page is published again): forint and similar amounts are written the way the app reads
+    them in every browser; a payment that two statements share is offered once, also when Claude read one of them; a
+    Revolut account that was moved to another Revolut company keeps its payments, payees such as "DHL Express" are no
+    longer taken for pockets, and a quotation mark in a payment's text no longer swallows the payments after it.
+    Changing the wallet or the received amount of a paired transfer, "Only from" and Undo no longer leave half of one,
+    and remembered choices no longer come back after you delete them.
   - A `returnTo` link can no longer lead to another site; a NUL character in a search, a name or the sign-in field no longer
     ends in an error page.
 - Fixes from a review of the whole project ([report](docs/audits/2026-12-09-project-sweep.md)):
