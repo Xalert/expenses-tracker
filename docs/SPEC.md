@@ -2035,10 +2035,10 @@ per-bank presets) is **out of scope** for the app; the separate Statement Import
   only one reported for it: a separator in a cell without quotes (`12,50` in a comma-separated file) has moved its other
   cells over. A blank extra cell counts too, since that is how such a row ends when its last column is empty. Where the
   header has a column to spare the row is no longer than it, so in a comma-separated file a whole amount followed by one
-  to three digits (and maybe decimals: `12` + `50`, `1` + `234.50`) in the next column, when that is one of ours, is the
-  row's only problem too: it asks for quotes or for the decimals of a whole amount (`12.00`, as the export writes it). In
-  a currency without decimals only three digits count, and only in a row shorter than the header (the export's rows are
-  not). Spaces before an opening quote are ignored. Broken quoting (a quote never closed, text after a closing
+  to three digits in the next column, when that is one of ours, is the row's only problem too (`12` + `50`, `1 234` +
+  `50 €`, `1` + `234.50`: decimals and a currency's sign or code may follow): it asks for quotes or for the decimals of a
+  whole amount (`12.00`, as the export writes it). In a currency without decimals only three digits count, and only in a
+  row shorter than the header (the export's rows are not). Spaces before an opening quote are ignored. Broken quoting (a quote never closed, text after a closing
   quote) is a problem at that line; the reader then drops that record and resyncs on the next physical line, so the
   rows after it are still checked and every problem shows in one preview (a broken header stops there). Amounts go through `parseAmount` with the wallet's
   currency (so `12,50` works and too many decimals is an error). Dates: `YYYY-MM-DD` or `DD.MM.YYYY`; anything

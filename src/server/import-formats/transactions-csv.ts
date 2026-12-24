@@ -2,7 +2,7 @@ import "server-only";
 import type { CategoryKind } from "@/db/schema";
 import { unescapeFormula } from "@/lib/csv";
 import { isValidDate } from "@/lib/dates";
-import { amountTooLargeMessage, currencyDecimals, parseAmount } from "@/lib/money";
+import { amountTooLargeMessage, currencyDecimals, parseAmount, splitDecimalInput } from "@/lib/money";
 import { splitTagInput } from "@/lib/tags";
 import { normalizeName, normalizeNote } from "../_validate";
 import { MAX_GROUP_NAME_LENGTH } from "../wallet-groups";
@@ -58,14 +58,17 @@ export function parseImportDate(value: string): string | null {
  * a row shorter than the header is (`short`; the app's own rows are not).
  */
 function cutAmount(amount: string, next: string, currency: string, short: boolean): string | null {
+  const first = splitDecimalInput(amount);
+  if (!first || first.frac) return null;
   const decimals = currencyDecimals(currency);
-  const rest = decimals > 0 ? /^\d{1,3}(\.\d+)?$/ : /^\d{3}$/;
-  if (!/^[-−]?\d+$/.test(amount) || !rest.test(next) || (decimals === 0 && !short)) return null;
+  const second = next.replace(/\s*(?:\p{Sc}|[A-Z]{3})$/u, ""); // 12,50 € and 12,50 EUR
+  if (!(decimals > 0 ? /^\d{1,3}(\.\d+)?$/ : /^\d{3}$/).test(second) || (decimals === 0 && !short)) return null;
+  const whole = `${first.negative ? "-" : ""}${first.whole}`;
   return (
-    `“${amount}” is followed by “${next}” in the next column, like ${amount},${next} without quotes. ` +
+    `“${amount}” is followed by “${next}” in the next column, like ${amount},${second} without quotes. ` +
     (decimals > 0
-      ? `Put such an amount in double quotes ("${amount},${next}"), or write a whole one with its decimals (${amount}.${"0".repeat(decimals)}).`
-      : `Write such an amount without the comma (${amount}${next}); if it is ${amount}, give the row as many cells as the header has.`)
+      ? `Put such an amount in double quotes ("${amount},${second}"), or write a whole one with its decimals (${whole}.${"0".repeat(decimals)}).`
+      : `Write such an amount without the comma (${whole}${second}); if it is ${whole}, give the row as many cells as the header has.`)
   );
 }
 

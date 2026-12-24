@@ -37,10 +37,14 @@ describe("an amount cut in two by a comma without quotes, in a row no longer tha
       [FULL_HEAD, ",wallet,Main,EUR,-12,50", '"-12,50"'],
       ["date,type,wallet,currency,category,amount,note", "2026-03-01,expense,Main,KWD,Food,12,500", '"12,500"'], // as the note
       [FULL_HEAD, "2026-03-01,expense,Main,JPY,1,600,Food,Lunch", "(1600)"],
+      [HEAD, "2026-03-01,expense,Main,EUR,1 234,50,Food", '"1 234,50"), or write a whole one with its decimals (1234.00)'],
+      [HEAD, "2026-03-01,expense,Main,CHF,1'234,50,Food", '"1\'234,50"'],
+      [HEAD, "2026-03-01,expense,Main,EUR,12,50 €,Food", '"12,50"'],
+      [HEAD, "2026-03-01,expense,Main,EUR,12,50 EUR,Food", '"12,50"'],
     ]) {
       const problems = await problemsOf(header, row);
       expect(problems, row).toHaveLength(1);
-      expect(problems[0], row).toMatch(/^amount: “[-\d]+” is followed by “[\d.]+” in the next column/);
+      expect(problems[0], row).toMatch(/^amount: “[-\d ']+” is followed by “[\d.]+( €| EUR)?” in the next column/);
       expect(problems[0], row).toContain(whole);
     }
   });
@@ -49,6 +53,7 @@ describe("an amount cut in two by a comma without quotes, in a row no longer tha
     for (const [header, row] of [
       [HEAD, "2026-03-01,expense,Main,EUR,12.00,50,"], // as the app writes it
       [HEAD, "2026-03-01,expense,Main,EUR,12,2026,"], // a category called 2026
+      [HEAD, "2026-03-01,expense,Main,EUR,12,24 h gym,"],
       [HEAD, '2026-03-01,expense,Main,EUR,"12,50",50,'],
       [FULL_HEAD, "2026-03-01,expense,Main,JPY,500,401,,,,,,,,"], // yen have no decimals to write: the app's own row
       [HEAD, "2026-03-01,expense,Main,JPY,1,50"],
