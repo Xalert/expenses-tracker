@@ -792,9 +792,11 @@ a real Postgres or a browser, tests in `e2e/`. The rows below are the decisions 
 | **The session cookie has two names**: `et_session` when it is `Secure`, `et_session_http` when it is not; the group's cookie is never `Secure` | A browser that holds a `Secure` cookie refuses a plain one of the same name from the same host, so whoever used `https://nas` could not stay signed in on `http://nas:3000` (WEB-14, WEB-16). Renaming the `Secure` one instead would have left old ones blocking plain HTTP for up to 30 days | planner |
 | **A sign-in adds its session only if the password is still the one it checked** (read `FOR SHARE` in that transaction) | A password change signs every other device out, and a sign-in checked just before it survived (WEB-9). The price: signing in waits while an import of the same account is being written, 1.5 s for 20,000 rows | planner |
 | **Deleting an account takes the locks of imports and saves first, in their order**: an exception to "retry instead of one lock order" | With the retry alone it took up to five seconds while other tabs were saving, and could fail (WEB-12) | planner |
-| *Statement Importer:* **without printed balances, a row is the same payment as the n-th of its day, direction and amount in the other statement** | Claude words a line differently each time, and two equal payments on a day must stay two (STMT-9). The price: two photos whose pages share a day can hide a payment, unticked and with the reason next to it | planner |
+| *Statement Importer:* **two rows are the same payment by Wise's id, then by the printed balance, then by the count of their day, direction and amount**, those of the same merchant first (`samePayments`) | Claude words a line differently each time, and two equal payments on a day must stay two (STMT-9). Wise prints a payment and its fee as two lines in the PDF and as one amount in the CSV (R2-STMT-7). The price: two photos whose pages share a day can hide a payment, unticked and with the reason next to it | planner |
+| *Statement Importer:* **statements that print only the bank and the holder are of one account only while they have the same wallet**; for two statements in one wallet that the page cannot tell to be one account, the card says how many rows they share and nothing is unticked | ING Romania's CSV has no account number, so two accounts hid each other's payments (R2-STMT-2). Unticking by a guess would lose payments without a sign; a doubled one stands in the list (R2-STMT-4) | planner |
+| *Statement Importer:* **a pass-through statement of Revolut is a copy when more than half of its payments are in the other statement**; the ones that are not are counted in the note and listed first | One refund, or one payment dated a day apart, brought every payment of the period in twice (R2-STMT-1, a fault of the fix for STMT-2) | planner |
 | *Statement Importer:* **"12,000" typed as an amount is refused, not read as 12** | It may be twelve thousand, and the app refuses the text too (STMT-4) | planner |
-| *Statement Importer:* **the page keeps its own version of a memory document until its newest write is stored**, and importing a memory file waits for the memory | The store answers each write with its state at that moment, without the writes still waiting, which undid later choices (STMT-8, STMT-26) | planner |
+| *Statement Importer:* **the page keeps its own version of a memory document until its newest write is stored**, and importing a memory file waits for the memory. A deletion that the store refused is the exception: what is stored is listed again | The store answers each write with its state at that moment, without the writes still waiting, which undid later choices (STMT-8, STMT-26). "Forgot everything" would be untrue when some of it is back on the next visit (R2-STMT-10) | planner |
 | *Statement Importer:* **rows nobody has decided follow their merchant's rule as it is now**, checked again whenever wallets, lists or the memory change | Rules were looked up once, while a statement was read, so whatever came later was ignored (STMT-14, STMT-27) | planner |
 
 ### Process
@@ -1092,9 +1094,15 @@ for now, so none of this is queued)
 - **The readers of the banks' own formats (ING Romania, ING Business, Wise CSV and PDF, Revolut PDF) are tested on
   invented statements only.** On the owner's November 2026 Wise PDFs (80 rows in three statements) the running balance
   added up at every step. What the sweep of 2026-12-24 changed in the Wise PDF and Revolut readers (which line dates a
-  payment, which Revolut statement is a copy, what a move into a pocket is) has not been tried on a real PDF.
+  payment, which Revolut statement is a copy, what a move into a pocket is, the lines that follow a page break) has not
+  been tried on a real PDF.
 - **An ING Business file that holds several accounts is booked to the first one**, in one wallet.
-- **A Revolut transaction cut by a page break loses its other-currency amount**, so such an exchange does not pair.
+- **A photo of a Wise statement has no transaction ids**, so a payment whose fee stands on a line of its own there is
+  offered next to the CSV's (one amount). Not known: whether Wise's CSV and PDF give the same day to a payment made
+  around midnight; if they do not, it is offered twice.
+- **A rule's older document that the store refuses to delete** (one written before rules had a direction, or one that an
+  imported memory file replaces) brings the old rule back on the next visit, as does a refused write of one of several
+  packs for the rules in it.
 - **"Not a transfer" on a row that a remembered rule made a transfer only splits the pair**: the row stays a transfer
   to the rule's wallet until its type is changed.
 - **A local loop on real statements exists only as a one-off script** (2026-12-01): the page in the dev harness, the
