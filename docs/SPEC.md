@@ -1530,7 +1530,8 @@ at a time it has a currency switch (`?currency=XXX`, see `pickDefaultCurrency`).
     server): with `?reconcile=1` (ignored for an archived wallet or group) a `<section>` "Reconcile balance"
     (`bg-surface-open`, 16px radius) opens in the header card under the header row. A line explains that the
     difference becomes one entry in "Balance adjustment", dated that day, editable like any other. Fields: "Actual
-    balance" (`actualBalance`, `inputMode="decimal"`, hint "In EUR, up to 2 decimals. May be negative (use −).") and
+    balance" (`actualBalance`, `inputMode="decimal"`, hint "In EUR, up to 2 decimals. May be negative (use ±).", with
+    the starting balance's "±" toggle, `SignToggle`, left of the input) and
     "As of the end of" (`DatePicker` `date`, default and `max` = the user's today). Under them a polite live line:
     "Tracked balance at the end of today: €987.66." (or "of 10 Nov 2026") and, once the amount parses, "This adds an
     expense of €12.40." / "This adds income of €5.00." / "The balance already matches. Nothing will be added."; the
@@ -1592,7 +1593,8 @@ at a time it has a currency switch (`?currency=XXX`, see `pickDefaultCurrency`).
     on create and edit): a 44px `aria-pressed` button named "Minus sign" (`aria-controls` the input) that adds or
     removes the input's leading "-" (`toggleSign` in `lib/amount-sign.ts`; ASCII or U+2212 counts as a minus) and
     follows what is typed. Its `pointerdown` is prevented so a tap leaves focus, and the phone keyboard, in the
-    amount. The input keeps `inputMode="decimal"`.
+    amount. The input keeps `inputMode="decimal"`. It may be controlled (the reconcile panel's is): the toggle writes
+    through the prototype's `value` setter and fires `input`, which React takes for typing.
     **Edit**: the currency as fixed text in a muted box ("EUR · Euro", "A wallet's currency can't be changed."), the
     starting balance, then a muted section "Archive" with the explanation ("An archived wallet is hidden from the
     Overview and the pickers; its entries stay, and you can unarchive it at any time.") and Archive (confirm) — or

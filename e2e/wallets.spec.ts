@@ -84,6 +84,24 @@ test.describe("reconcile balance", () => {
     await expect(page).toHaveURL(new RegExp(`/wallets/${bank.id}$`));
   });
 
+  test("FORM-11: the ± button makes the balance negative, and the preview follows @phone", async ({ signedIn: page, user }) => {
+    const card = await seedWallet(user.id, { name: "Card", currency: "EUR" });
+    await page.goto(`/wallets/${card.id}?reconcile=1`);
+    await hydrated(page);
+    const panel = page.getByRole("region", { name: "Reconcile balance" });
+    const input = panel.getByLabel("Actual balance");
+    const minus = panel.getByRole("button", { name: "Minus sign" });
+    await input.fill("12.50");
+    await expect(panel.getByText("This adds income of €12.50.")).toBeVisible();
+    await minus.click();
+    await expect(input).toHaveValue("-12.50");
+    await expect(minus).toHaveAttribute("aria-pressed", "true");
+    await expect(panel.getByText("This adds an expense of €12.50.")).toBeVisible();
+    await expectNoHorizontalOverflow(page);
+    await panel.getByRole("button", { name: "Record adjustment" }).click();
+    await expect(panel.getByRole("status")).toContainText("Added an expense of €12.50");
+  });
+
   test.describe("without JavaScript", () => {
     test.use({ javaScriptEnabled: false });
 

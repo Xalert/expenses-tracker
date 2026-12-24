@@ -4,6 +4,8 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useActionState, useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { DatePicker, Field, FormError, Input, SubmitButton, buttonClasses } from "@/components/ui";
+import { SignToggle } from "@/components/ui/sign-toggle";
+import { isNegativeText } from "@/lib/amount-sign";
 import { cn } from "@/lib/cn";
 import { formatDate, formatMonth, isValidDate } from "@/lib/dates";
 import { initialFormState, type FormState } from "@/lib/form";
@@ -53,7 +55,7 @@ function stateId(state: object): number {
 function amountHint(currency: string): string {
   const d = currencyDecimals(currency);
   const decimals = d === 0 ? "whole amounts only" : `up to ${d} decimal${d === 1 ? "" : "s"}`;
-  return `In ${currency}, ${decimals}. May be negative (use −).`;
+  return `In ${currency}, ${decimals}. May be negative (use ±).`;
 }
 
 /**
@@ -170,17 +172,21 @@ function ReconcileFields(props: ReconcileFormProps & { state: FormState }) {
     <>
       <div className="grid gap-4 sm:grid-cols-2">
         <Field id={RECONCILE_INPUT_ID} label="Actual balance" hint={amountHint(currency)} error={err.actualBalance}>
-          <Input
-            id={RECONCILE_INPUT_ID}
-            name="actualBalance"
-            inputMode="decimal"
-            autoComplete="off"
-            required
-            value={text}
-            onChange={(e) => setText(e.target.value)}
-            error={err.actualBalance}
-            aria-describedby={cn(!err.actualBalance && `${RECONCILE_INPUT_ID}-hint`, "reconcile-preview")}
-          />
+          <div className="flex items-center gap-2">
+            <SignToggle inputId={RECONCILE_INPUT_ID} defaultNegative={isNegativeText(text)} />
+            <Input
+              id={RECONCILE_INPUT_ID}
+              name="actualBalance"
+              inputMode="decimal"
+              autoComplete="off"
+              required
+              value={text}
+              onChange={(e) => setText(e.target.value)}
+              error={err.actualBalance}
+              aria-describedby={cn(!err.actualBalance && `${RECONCILE_INPUT_ID}-hint`, "reconcile-preview")}
+              className="min-w-0 flex-1"
+            />
+          </div>
         </Field>
         <Field id="reconcile-date" label="As of the end of" error={err.date}>
           <DatePicker
