@@ -1,5 +1,6 @@
-import { expect, hydrated, test } from "./support/fixtures";
-import { seedEntry, seedWallet } from "./support/seed";
+import { deleteManualRate, listManualRates } from "@/server/manual-rates";
+import { expect, hydrated, listen, test } from "./support/fixtures";
+import { seedEntry, seedManualRate, seedWallet } from "./support/seed";
 
 test("a manual rate on /rates feeds the All in views of Overview, Transactions and Categories (no provider) @phone", async ({ signedIn: page, user }) => {
   const bank = await seedWallet(user.id, { name: "Bank", currency: "EUR", initialBalanceMinor: 100_000 });
@@ -55,7 +56,7 @@ test("PAGE-13: removing a rate is confirmed, in place of the save before it", as
   await form.getByRole("button", { name: "Save rate" }).click();
   await expect(page.getByText(/^Saved: from /)).toBeVisible();
   await page.getByRole("button", { name: /^Remove / }).click();
-  await expect(page.getByText("Rate removed.", { exact: true })).toBeVisible();
+  await expect(page.getByText(/^Removed: from .*, 1 USD = 0\.5 EUR\.$/)).toBeVisible();
   await expect(page.getByText(/^Saved: from /)).toHaveCount(0);
 });
 
@@ -79,4 +80,23 @@ test("R3-5: a rate refused after a while does not take the focus from another cu
   await page.keyboard.type("537");
   await expect(bhd).toHaveValue("2.4537");
   await expect(kwd).toHaveValue("0");
+});
+
+test("R2-PAGE-5: every removed rate is said, also the second in a row, and so is a refused one", async ({ signedIn: page, user }) => {
+  await seedWallet(user.id, { name: "Dinar", currency: "KWD" });
+  for (const [month, rate] of [["09", "3.1"], ["10", "3.2"], ["11", "3.3"]]) {
+    await seedManualRate(user.id, { currency: "KWD", base: "EUR", rate, effectiveDate: `2026-${month}-01` });
+  }
+  await page.goto("/rates");
+  await hydrated(page);
+  const said = await listen(page);
+  const remove = (from: string) => page.getByRole("button", { name: `Remove from ${from}` });
+  await remove("1 Sep 2026").click();
+  await expect.poll(said).toEqual(["Removed: from 1 Sep 2026, 1 KWD = 3.1 EUR."]);
+  await remove("1 Oct 2026").click();
+  await expect.poll(async () => (await said()).slice(1)).toEqual(["Removed: from 1 Oct 2026, 1 KWD = 3.2 EUR."]);
+  // Gone in another tab meanwhile.
+  for (const r of await listManualRates(user.id)) await deleteManualRate(user.id, r.id);
+  await remove("1 Nov 2026").click();
+  await expect.poll(async () => (await said()).slice(2)).toEqual(["Rate not found."]);
 });

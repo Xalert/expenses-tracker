@@ -53,7 +53,7 @@ const textOf = (html: string) =>
     .replace(/&quot;/g, '"')
     .replace(/\s+/g, " ")
     .trim();
-const selectGroup = (id: number | null) => (id === null ? jar.values.delete("et_group") : jar.values.set("et_group", String(id)));
+const selectGroup = (id: number | null) => (id === null ? jar.values.delete("et_wallet_group") : jar.values.set("et_wallet_group", String(id)));
 
 let user: Awaited<ReturnType<typeof makeUser>>;
 const today = () => new Date().toISOString().slice(0, 10);

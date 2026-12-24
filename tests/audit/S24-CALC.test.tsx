@@ -10,7 +10,7 @@ vi.mock("@/lib/auth", () => {
   return { requireUser: user, getCurrentUser: user };
 });
 vi.mock("next/headers", () => ({
-  cookies: async () => ({ get: (n: string) => (n === "et_group" && session.group ? { value: session.group } : undefined) }),
+  cookies: async () => ({ get: (n: string) => (n === "et_wallet_group" && session.group ? { value: session.group } : undefined) }),
   headers: async () => new Headers(),
 }));
 vi.mock("next/navigation", () => ({

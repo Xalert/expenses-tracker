@@ -99,10 +99,11 @@ function announcePolitely(message: string) {
 
 /**
  * After a row that held the focus left the DOM: once the update has landed, focus the row `pickFocusTarget` gives
- * (its button), else the list heading (`[data-list-heading]`, else the page's `<h1>`). Only when the focus was
- * actually lost (it is on `<body>`) and the page is still the one the row was on. With no Delete or save behind it
- * (`notice` null), another query is another page too: the user went to another month or filter, and nothing left the
- * list. A Delete's redirect may change the query itself (the last page is gone).
+ * (its button), else the first row of the page of the list that has taken its place, else the list heading
+ * (`[data-list-heading]`, else the page's `<h1>`). Only when the focus was actually lost (it is on `<body>`) and the
+ * page is still the one the row was on. With no Delete or save behind it (`notice` null), another query is another page
+ * too: the user went to another month or filter, and nothing left the list. A Delete's redirect may change the query
+ * itself (the last page is gone).
  */
 function restoreFocusAfterRemoval(
   order: string[],
@@ -110,7 +111,7 @@ function restoreFocusAfterRemoval(
   from: { pathname: string; search: string },
   notice: string | null,
 ) {
-  window.setTimeout(() => {
+  function restore(waits: number) {
     if (window.location.pathname !== from.pathname) return;
     if (notice === null && window.location.search !== from.search) return;
     const active = document.activeElement;
@@ -121,19 +122,24 @@ function restoreFocusAfterRemoval(
       button(id)?.focus();
       return;
     }
-    if (target !== null) {
-      button(target)?.focus();
-    } else {
-      const heading = document.querySelector<HTMLElement>("[data-list-heading]") ?? document.querySelector<HTMLElement>("main h1");
-      if (heading) {
-        if (!heading.hasAttribute("tabindex")) heading.setAttribute("tabindex", "-1");
-        heading.focus();
-      }
+    const row = target !== null ? button(target) : document.querySelector<HTMLElement>(`[${ROW_ATTR}]`);
+    const heading = document.querySelector<HTMLElement>("[data-list-heading]") ?? document.querySelector<HTMLElement>("main h1");
+    if (!row && !heading && waits > 0) {
+      // Neither: the whole page is being replaced (its last entry was deleted, and the page before is on its way).
+      window.setTimeout(() => restore(waits - 1), 50);
+      return;
+    }
+    if (row) {
+      row.focus();
+    } else if (heading) {
+      if (!heading.hasAttribute("tabindex")) heading.setAttribute("tabindex", "-1");
+      heading.focus();
     }
     announcePolitely(
-      `${notice ?? "That entry is no longer in this list."} ${target !== null ? "Focus is on the next entry." : "The list is empty."}`,
+      `${notice ?? "That entry is no longer in this list."} ${row ? "Focus is on the next entry." : "The list is empty."}`,
     );
-  }, 0);
+  }
+  window.setTimeout(() => restore(60), 0);
 }
 
 /**

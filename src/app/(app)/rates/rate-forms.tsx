@@ -86,7 +86,11 @@ export function DeleteRateButton({ id, label }: { id: number; label: string }) {
   return (
     <form action={formAction} className="flex items-center gap-2">
       <input type="hidden" name="id" value={id} />
-      {!state.ok && state.message && <span className="text-xs text-danger">{state.message}</span>}
+      {!state.ok && state.message && (
+        <span role="alert" className="text-xs text-danger">
+          {state.message}
+        </span>
+      )}
       <SubmitButton size="sm" variant="secondary" pendingLabel="Removing…" aria-label={`Remove ${label}`}>
         Remove
       </SubmitButton>

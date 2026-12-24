@@ -1,6 +1,6 @@
 import type { Page } from "@playwright/test";
 import { addDays } from "@/lib/dates";
-import { expect, expectNoHorizontalOverflow, hydrated, outdatePage, test } from "./support/fixtures";
+import { expect, expectNoHorizontalOverflow, holdScripts, hydrated, outdatePage, test } from "./support/fixtures";
 import { seedEntry, seedGroup, seedWallet, todayISO } from "./support/seed";
 
 test("the wallet page shows the balance after each day, and a projected one for a future-dated entry", async ({ signedIn: page, user }) => {
@@ -293,6 +293,51 @@ test.describe("wallet groups", () => {
     await switcher(other).selectOption({ label: "Work" });
     await expect(switcher(page)).toHaveValue(String(work.id));
     await expect(note).toHaveValue("half typed");
+  });
+
+  /** Two groups with one wallet each, "Alpha card" and "Beta card", and the first tab on /wallets with Alpha chosen. */
+  async function alphaChosen(page: Page, userId: number) {
+    for (const name of ["Alpha", "Beta"]) {
+      const { id: groupId } = await seedGroup(userId, name);
+      const card = await seedWallet(userId, { name: `${name} card`, currency: "EUR", groupId });
+      await seedEntry(userId, { walletId: card.id, kind: "expense", category: "Food", amountMinor: 1_000 });
+    }
+    await page.goto("/wallets");
+    await hydrated(page);
+    await page.getByRole("banner").getByRole("combobox").selectOption({ label: "Alpha" });
+    await expect(page.getByRole("link", { name: /^Beta card/ })).toHaveCount(0);
+  }
+  const shown = (tab: Page) => tab.getByRole("banner").getByRole("combobox").locator("option:checked");
+
+  test("R2-PAGE-1: a tab still loading while another one changes the group names the group its pages are about", async ({ signedIn: page, context, user }) => {
+    await alphaChosen(page, user.id);
+    const other = await context.newPage();
+    const arrive = await holdScripts(other);
+    await other.goto("/wallets", { waitUntil: "commit" });
+    await expect(shown(other)).toHaveText("Alpha");
+    await page.getByRole("banner").getByRole("combobox").selectOption({ label: "Beta" });
+    await expect(page.getByRole("link", { name: /^Beta card/ })).toBeVisible();
+    arrive();
+    await hydrated(other);
+    await expect(shown(other)).toHaveText("Beta");
+    await expect(other.getByRole("link", { name: /^Beta card/ })).toBeVisible();
+    await expect(shown(page)).toHaveText("Beta");
+  });
+
+  test("R2-PAGE-2: after Back to a page that is loaded again the switcher names the group the page is about", async ({ signedIn: page, user }) => {
+    await alphaChosen(page, user.id);
+    // Two whole page loads with Alpha (a bookmark, a typed address), and Beta chosen on the second page.
+    await page.goto("/wallets");
+    await hydrated(page);
+    await page.goto("/transactions");
+    await hydrated(page);
+    await page.getByRole("banner").getByRole("combobox").selectOption({ label: "Beta" });
+    await expect(page.getByText("Beta card").first()).toBeVisible();
+    await page.goBack();
+    await hydrated(page);
+    await expect(page.getByRole("link", { name: /^Beta card/ })).toBeVisible();
+    await expect(page.getByRole("link", { name: /^Alpha card/ })).toHaveCount(0);
+    await expect(shown(page)).toHaveText("Beta");
   });
 });
 

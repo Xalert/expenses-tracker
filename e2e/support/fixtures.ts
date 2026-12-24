@@ -91,3 +91,22 @@ export async function holdScripts(page: Page): Promise<() => void> {
   });
   return release;
 }
+
+/** Collects from here on what the page's live regions get to say: each text that appears in one, in order. */
+export async function listen(page: Page): Promise<() => Promise<string[]>> {
+  await page.evaluate(() => {
+    const said: string[] = [];
+    Object.assign(window, { said });
+    const texts = () =>
+      [...document.querySelectorAll('[role="status"], [role="alert"], [aria-live="polite"]')]
+        .map((region) => region.textContent?.trim() ?? "")
+        .filter(Boolean);
+    let before = texts();
+    new MutationObserver(() => {
+      const now = texts();
+      said.push(...now.filter((text) => !before.includes(text)));
+      before = now;
+    }).observe(document.body, { childList: true, subtree: true, characterData: true });
+  });
+  return () => page.evaluate(() => (window as unknown as { said: string[] }).said);
+}

@@ -3,6 +3,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
+import NotFoundInApp from "@/app/(app)/not-found";
 import NotFound from "@/app/not-found";
 import { CalendarPanel } from "@/components/ui/date-picker";
 import { MonthGrid } from "@/components/ui/month-grid";
@@ -30,7 +31,8 @@ describe("A11Y", () => {
     }
   });
 
-  it("A11Y-4: the not-found page, which is shown inside the app's <main>, brings no second one", () => {
-    expect(renderToStaticMarkup(<NotFound />)).not.toContain("<main");
+  it("A11Y-4: the not-found page brings no second <main> inside the app, and one elsewhere", () => {
+    expect(renderToStaticMarkup(<NotFoundInApp />)).not.toContain("<main");
+    expect(renderToStaticMarkup(<NotFound />).match(/<main/g)).toHaveLength(1);
   });
 });

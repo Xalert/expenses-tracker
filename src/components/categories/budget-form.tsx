@@ -1,6 +1,6 @@
 "use client";
 
-import { useActionState } from "react";
+import { useActionState, useState } from "react";
 import { removeBudgetAction, setBudgetAction } from "@/app/(app)/categories/actions";
 import { FieldError, FormError, Input, Label, Select, SubmitButton } from "@/components/ui";
 import { useFocusInvalid } from "@/components/ui/use-focus-invalid";
@@ -12,7 +12,9 @@ import type { BudgetView } from "@/server/budgets";
  * Set, change or remove a monthly budget, inside a /categories row's editor (`target`: the category id, or null for
  * the overall budget). One amount for every month, in one currency of the user's wallets (`currencies`, archived
  * wallets included; a select when there are several). The amount is echoed back after a refused save and the select
- * is keyed on its value, so both survive React's form reset. Without wallets it only says why there is no form.
+ * is keyed on its value, so both survive React's form reset. The currency stays the one the form was opened with: the
+ * page's follows the wallet group, which another tab may change while an amount is typed here. Without wallets it only
+ * says why there is no form.
  */
 export function BudgetForm({
   target,
@@ -37,6 +39,9 @@ export function BudgetForm({
     return next;
   }, initialFormState);
   const formRef = useFocusInvalid(state);
+  const [offered] = useState(
+    () => budget?.currency ?? (defaultCurrency && currencies.includes(defaultCurrency) ? defaultCurrency : currencies[0]),
+  );
   const key = target === null ? "overall" : String(target);
   const amountId = `budget-${key}-amount`;
   const currencyId = `budget-${key}-currency`;
@@ -50,13 +55,10 @@ export function BudgetForm({
     );
   }
 
-  // A budget whose currency is no longer held (its last wallet was deleted) still shows it; saving it is refused.
-  const options = budget && !currencies.includes(budget.currency) ? [...currencies, budget.currency].sort() : currencies;
   const v = state.values;
-  const currency =
-    v?.currency ??
-    budget?.currency ??
-    (defaultCurrency && currencies.includes(defaultCurrency) ? defaultCurrency : currencies[0]);
+  const currency = v?.currency ?? offered ?? currencies[0];
+  // A budget whose currency is no longer held (its last wallet was deleted) still shows it; saving it is refused.
+  const options = currencies.includes(currency) ? currencies : [...currencies, currency].sort();
   const amount = v?.amount ?? (budget ? minorToInputValue(budget.amountMinor, budget.currency) : "");
   const amountError = state.fieldErrors?.amount;
   const currencyError = state.fieldErrors?.currency;

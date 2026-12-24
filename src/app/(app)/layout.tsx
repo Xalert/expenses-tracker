@@ -32,6 +32,7 @@ export default async function AppLayout({ children, modal }: { children: React.R
             <GroupSwitcher
               groups={scope.groups.map(({ id, name, color }) => ({ id, name, color }))}
               selectedId={scope.selected?.id ?? null}
+              cookie={scope.cookie}
             />
             <AccountMenu displayName={user.displayName} username={user.username} email={user.email} />
           </div>

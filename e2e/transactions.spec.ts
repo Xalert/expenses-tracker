@@ -1,5 +1,5 @@
 import { formatMonth, shiftMonth } from "@/lib/dates";
-import { expect, hydrated, test } from "./support/fixtures";
+import { expect, hydrated, listen, test } from "./support/fixtures";
 import { currentMonth, seedEntry, seedWallet, todayISO } from "./support/seed";
 
 async function threeEntries(userId: number) {
@@ -112,6 +112,22 @@ test.describe("/transactions rows", () => {
     await expect
       .poll(() => page.evaluate(() => (window as unknown as { said: string[] }).said))
       .toEqual(["Expense deleted. The list is empty."]);
+  });
+
+  test("R2-PAGE-4: deleting the only entry of the last page does not say that the list is empty, and keeps a focus", async ({ signedIn: page, user }) => {
+    const bank = await seedWallet(user.id, { name: "Bank", currency: "EUR" });
+    for (let i = 0; i < 51; i++) {
+      await seedEntry(user.id, { walletId: bank.id, kind: "expense", category: "Food", amountMinor: 100 + i, date: `${currentMonth()}-01` });
+    }
+    page.on("dialog", (d) => d.accept());
+    await page.goto("/transactions?page=2");
+    await hydrated(page);
+    const said = await listen(page);
+    await page.locator("[data-expandable-row]").click();
+    await page.getByRole("button", { name: "Delete" }).click();
+    await expect(page.locator("[data-expandable-row]")).toHaveCount(50);
+    await expect.poll(said).toEqual(["Expense deleted. Focus is on the next entry."]);
+    await expect(page.locator("[data-expandable-row]").first()).toBeFocused();
   });
 
   test("PAGE-10: options picked before the list has answered add up", async ({ signedIn: page, user }) => {

@@ -1,5 +1,5 @@
 import { expect, hydrated, test } from "./support/fixtures";
-import { seedEntry, seedWallet } from "./support/seed";
+import { seedEntry, seedGroup, seedWallet } from "./support/seed";
 
 const expenseList = (page: import("@playwright/test").Page) => page.getByRole("region", { name: /^Expense · / });
 const incomeList = (page: import("@playwright/test").Page) => page.getByRole("region", { name: /^Income · / });
@@ -140,3 +140,31 @@ test("removing a used category into a new one: a refused name keeps the choice, 
   await page.goto("/transactions");
   await expect(page.getByRole("button", { name: /^Supermarket market/ })).toBeVisible();
 });
+
+for (const picked of [null, "KWD"]) {
+  test(`R2-PAGE-3: a budget being typed keeps its currency (${picked ?? "the one offered"}) when another tab changes the group`, async ({ signedIn: page, context, user }) => {
+    for (const [name, currency] of [["Alpha", "EUR"], ["Beta", "RON"]]) {
+      const { id: groupId } = await seedGroup(user.id, name);
+      const wallet = await seedWallet(user.id, { name: `${name} card`, currency, groupId });
+      await seedEntry(user.id, { walletId: wallet.id, kind: "expense", category: "Food", amountMinor: 1_000 });
+    }
+    await seedWallet(user.id, { name: "Dinar", currency: "KWD" });
+    const switcher = (tab: import("@playwright/test").Page) => tab.getByRole("banner").getByRole("combobox");
+    const other = await context.newPage();
+    await other.goto("/wallets");
+    await hydrated(other);
+    await switcher(other).selectOption({ label: "Alpha" });
+    await expect(other.getByRole("link", { name: /^Beta card/ })).toHaveCount(0);
+    await page.goto("/categories");
+    await hydrated(page);
+    await page.getByRole("button", { name: /^Overall budget/ }).click();
+    const [amount, currency] = [page.getByLabel("Monthly budget for all spending"), page.getByLabel("Budget currency")];
+    await expect(currency).toHaveValue("EUR");
+    await amount.fill("300");
+    if (picked) await currency.selectOption(picked);
+    await switcher(other).selectOption({ label: "Beta" });
+    await expect(switcher(page).locator("option:checked")).toHaveText("Beta");
+    await expect(amount).toHaveValue("300");
+    await expect(currency).toHaveValue(picked ?? "EUR");
+  });
+}

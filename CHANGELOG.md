@@ -51,12 +51,15 @@ the last tag are used instead) and starts a new one. See [`docs/DEVELOPMENT.md`]
   - Wallets and currencies in an archived wallet group no longer decide which currency a page opens in.
   - Bulk edit: "Select all matching" changes exactly the entries of the list on screen, also when another tab has switched
     to another wallet group since. Another filter, month or group starts the selection over.
-  - Choosing a wallet group in one tab changes the other open tabs too; they used to go on naming the old group.
+  - Choosing a wallet group in one tab changes the other open tabs too; they used to go on naming the old group, as did a
+    page you came back to with Back. A budget being typed keeps its currency then. The group you had chosen before this
+    update is forgotten once.
   - Transactions: filters picked, or months stepped with `[` and `]`, quickly on a slow connection all count, and the two
     keys work on keyboards that write them with AltGr or Option (German, French, Spanish, Italian); after a search the box
     keeps the focus, so that typing on no longer opens the Add dialog.
   - Saving an entry in the list under another day or month closes its row and says that it was saved. Archiving,
-    unarchiving or deleting a wallet group and removing an exchange rate say so as well.
+    unarchiving or deleting a wallet group and removing an exchange rate say so as well. Deleting the only entry of the last
+    page no longer says that the list is empty.
   - Empty pages with a wallet group selected say what is true, the wallet filter marks the wallets of archived groups, and
     the list of another group's wallet keeps its filters in a month without entries.
   - Adding entries with "Keep open for another": the next one can be typed while the last one is being saved (125.50 could be

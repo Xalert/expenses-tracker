@@ -426,7 +426,7 @@ src/
   components/ui/                                    # primitives, barrel-exported from "@/components/ui"
   components/transaction-list.tsx                   # shared read-only list of TransactionView rows
   components/shell/  components/brand.tsx           # app shell pieces (top menu, account menu, group switcher, Add button, icons)
-  lib/group-scope.ts  lib/group-cookie.ts           # the selected wallet group (cookie et_group); the cookie name is client-safe
+  lib/group-scope.ts  lib/group-cookie.ts           # the selected wallet group (cookie et_wallet_group); the cookie name is client-safe
   components/wallets/groups-card.tsx                # client: the "Groups" card of /wallets
   components/wallets/archived-groups.tsx  group-dot.tsx  lib/group-colors.ts  # archived groups section, colour dot, palette
   components/charts/                                # DayBars, RunningLine (redesign)
@@ -1217,7 +1217,8 @@ at a time it has a currency switch (`?currency=XXX`, see `pickDefaultCurrency`).
   says a rate of the user's own is only used on days the provider has none. No currency needing a rate → "The provider
   quotes every currency you hold". Actions `setManualRateAction` / `deleteManualRateAction` (`requireUser`, zod
   shape, service, `serviceErrorState`, `revalidatePath("/", "layout")`; success messages "Saved: from 1 Nov 2026,
-  1 KWD = 3.25 EUR." / "Rate removed.", the later one in the card's status line). `@modal/rates/page.tsx` returns null.
+  1 KWD = 3.25 EUR." / "Removed: from 1 Nov 2026, 1 KWD = 3.25 EUR.", the later one in the card's status line; the
+  second names the rate because a live region says nothing when its text stays the same). `@modal/rates/page.tsx` returns null.
   Manual rates travel in the JSON backup (`manualRates`, imported additively; see "Import / export"), not in the CSV.
   - As built (step 3; `page.tsx`, `components/dashboard/month-chart.tsx`, `overview-lists.tsx`):
     - **Currency**: `?currency=` is used when it is a valid code (`isValidCurrency`, uppercase only) of a wallet the
@@ -1426,7 +1427,9 @@ at a time it has a currency switch (`?currency=XXX`, see `pickDefaultCurrency`).
       query, unless a Delete or a Save took the row away: another month or filter is another list, and nothing is said
       or focused then), focus goes to `pickFocusTarget(focusCandidates(order, id))`: the same row if it came back
       (moved to another day), else the
-      next row, else the previous one, else the list heading (`[data-list-heading]` — the wallet page's "Entries in
+      next row, else the previous one, else the first row of the page of the list that has taken its place (the only entry
+      of the last page was deleted; it waits up to three seconds for that page), else the list heading
+      (`[data-list-heading]` — the wallet page's "Entries in
       …" — else the page's `<h1>`, given `tabindex=-1`). A polite live region outside React then says
       "<notice> Focus is on the next entry." / "… The list is empty." — the notice is "Expense deleted." /
       "Income deleted." / "Transfer deleted." (set by `ConfirmDeleteForm`'s `onConfirmed`), "<save message>. It is no
@@ -1917,7 +1920,8 @@ appends "Its budget was removed." when it was.
   indented to the name). The open row's **budget form** (`BudgetForm`, after the rename / colour form): label "Monthly
   budget for “Food”" (overall: "… for all spending"), the amount (`inputMode="decimal"`, echoed after a refused
   save), the currency (a `Select` keyed on its value when there are several held currencies, "Budget currency" for
-  screen readers; one currency: a hidden field and the code as text), "Set budget" / "Save budget"; a note "Now
+  screen readers; one currency: a hidden field and the code as text; it stays the one the form was opened with when a
+  refresh brings a page in another currency), "Set budget" / "Save budget"; a note "Now
   €300.00 a month. The same amount every month, over all your wallets and groups; spending in other currencies is
   converted at each day's rate."; with a budget, "Remove the budget for Food" (ghost, danger, no confirm). Without
   wallets: "Add a wallet to set a budget: …". Success closes the row and announces in the card's status line.
@@ -2776,16 +2780,20 @@ Purpose: keep personal and business money apart in one account and look at each 
 - The top bar shows a **group switcher** next to the account menu, **only when the user has two or more unarchived
   groups**: "All groups", then each unarchived group by position, with the selected group's colour dot in front.
   With one unarchived group nothing in the interface changes (no switcher, no group field, no headings).
-- The choice is stored in the cookie `et_group` (the group id; no cookie, an empty value, or an id that is not one
-  of the user's unarchived groups means **All**). `httpOnly`, `sameSite=lax`, `path=/`, one year; never `Secure` (it is
-  no secret, and a browser that holds a `Secure` one ignores a choice made over plain HTTP). Set by
+- The choice is stored in the cookie `et_wallet_group` (the group id; no cookie, an empty value, or an id that is not one
+  of the user's unarchived groups means **All**). `sameSite=lax`, `path=/`, one year; never `Secure` (it is
+  no secret, and a browser that holds a `Secure` one ignores a choice made over plain HTTP; the older `et_group` was
+  `Secure` over HTTPS, hence the new name) and not `httpOnly` (the switcher reads it, see below). Set by
   `selectGroupAction` (`src/app/(app)/actions.ts`), which then calls `revalidatePath("/", "layout")` and goes back to the page it came from (`returnTo` through
   `safeReturnTo`). Works without JavaScript (a form with a submit button; with JavaScript the select submits on
   change and the button is visually hidden).
 - The cookie is one for every open tab, and a navigation inside the app does not render the top bar again. So the
   switcher tells the other tabs which group it shows (a `BroadcastChannel`; nothing happens in a browser without one),
   when it opens and when that changes, and a tab that shows another one refreshes its page, so that the bar names the
-  group the page is about. A tab that has only followed says nothing: a change is one refresh in each other tab. The
+  group the page is about. A tab that has only followed says nothing: a change is one refresh in each other tab. A page
+  whose cookie changed while it was loading, when its switcher could not listen yet, notices that on its own: the
+  layout passes the cookie it was made with, and the switcher compares it with `document.cookie`. Its form has
+  `autocomplete="off"`, or the browser would put the old choice back after Back to a page that it loads again. The
   refresh keeps what is being typed in a form, except in the open row of an entry that is not in the group chosen (it
   leaves the list); a bulk selection starts over, being about another list.
 - `getGroupScope(): Promise<{ groups: WalletGroupView[]; archivedGroups: WalletGroupView[]; selected:
@@ -2898,7 +2906,7 @@ As built (step 1, data model and services):
 As built (step 2, interface):
 
 - `src/lib/group-scope.ts` exports `getGroupScope`, `parseGroupCookie(value)` (positive integer or null) and
-  re-exports `GROUP_COOKIE` (`"et_group"`), which lives in `src/lib/group-cookie.ts` so client code can import it.
+  re-exports `GROUP_COOKIE` (`"et_wallet_group"`), which lives in `src/lib/group-cookie.ts` so client code can import it.
   `selectGroupAction(formData)` reads `groupId` and `returnTo` (fallback `/`, not `/transactions`), validates the
   id with `getWalletGroup`, sets the cookie (`maxAge` one year) or deletes it, revalidates, redirects.
 - `GroupSwitcher` is a client component (it needs `usePathname` / `useSearchParams` for `returnTo`); the layout
@@ -2911,7 +2919,8 @@ As built (step 2, interface):
 - Overview: the group name is appended to the small heading ("November 2026 · EUR · Business"); with a group that has
   no wallets the empty state reads "No wallets in <name>" under the group's name as the title; with archived ones only
   (and with All, once every wallet is archived) it is "No active wallets", "Every wallet in <name> is archived…" / "All
-  your wallets are archived…", never "Create your first wallet". Wallets and Transactions
+  your wallets are archived…" (all of them in archived groups: "Your wallets are all in archived groups. Create a new
+  one or unarchive a group on the Wallets page."), never "Create your first wallet". Wallets and Transactions
   also say so in their empty states / descriptions; Categories says in its description whose amounts these are.
 - Transactions: `anyAtAll` is scoped too, so an empty group shows "No transactions yet" rather than "No matching" (not
   with a `wallet` filter, which wins over the group).

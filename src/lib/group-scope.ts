@@ -17,6 +17,9 @@ export type GroupScope = {
   selected: WalletGroupView | null;
 };
 
+/** `GroupScope` of a request, with the cookie as the browser sent it ("" without one). */
+export type RequestGroupScope = GroupScope & { cookie: string };
+
 /** The cookie value as a group id, or null (missing, empty, not a positive integer). Pure; exported for tests. */
 export function parseGroupCookie(value: string | undefined): number | null {
   return parseIdText(value);
@@ -37,11 +40,12 @@ export function resolveGroupScope(all: WalletGroupView[], cookieId: number | nul
 }
 
 /**
- * The signed-in user's groups and the one selected by the `et_group` cookie. No cookie, an empty value or an id that
+ * The signed-in user's groups and the one selected by the cookie `GROUP_COOKIE`. No cookie, an empty value or an id that
  * is not one of the user's unarchived groups means All (`selected: null`). The one place that reads the cookie.
  */
-export const getGroupScope = cache(async (): Promise<GroupScope> => {
+export const getGroupScope = cache(async (): Promise<RequestGroupScope> => {
   const user = await requireUser();
   const all = await listWalletGroups(user.id);
-  return resolveGroupScope(all, parseGroupCookie((await cookies()).get(GROUP_COOKIE)?.value));
+  const cookie = (await cookies()).get(GROUP_COOKIE)?.value ?? "";
+  return { ...resolveGroupScope(all, parseGroupCookie(cookie)), cookie };
 });

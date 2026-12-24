@@ -1,6 +1,6 @@
 import type { Locator } from "@playwright/test";
 import { createCategory } from "@/server/categories";
-import { expect, expectNoHorizontalOverflow, hydrated, test } from "./support/fixtures";
+import { expect, expectNoHorizontalOverflow, hydrated, signInContext, test } from "./support/fixtures";
 import { PASSWORD, seedEntry, seedGroup, seedRecurring, seedTransfer, seedWallet, todayISO } from "./support/seed";
 
 // Every main page, with enough data to fill its cards, at 375px in both colour schemes: nothing scrolls sideways and
@@ -187,4 +187,20 @@ test("the main pages render without console errors at 1280px", async ({ signedIn
     await expect(page.locator("main")).toBeVisible();
     await expectNoHorizontalOverflow(page);
   }
+});
+
+test("R2-PAGE-8: the page for an address that does not exist has one main landmark, inside the app and outside it", async ({ browser, baseURL, context, user }) => {
+  await signInContext(context, user.token, baseURL!);
+  const signedOut = await browser.newContext({ baseURL });
+  for (const [tab, paths] of [
+    [await context.newPage(), ["/wallets/999999", "/nope"]],
+    [await signedOut.newPage(), ["/nope"]],
+  ] as const) {
+    for (const path of paths) {
+      await tab.goto(path);
+      await expect(tab.getByRole("heading", { name: "Page not found" })).toBeVisible();
+      await expect.soft(tab.getByRole("main"), path).toHaveCount(1);
+    }
+  }
+  await signedOut.close();
 });

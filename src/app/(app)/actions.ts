@@ -17,7 +17,7 @@ const ONE_YEAR_S = 60 * 60 * 24 * 365;
 
 /**
  * Select the wallet group the app looks at (`groupId` = one of the user's unarchived groups; empty or anything else,
- * an archived group included, = All), then go back to `returnTo`. The choice lives in the `et_group` cookie.
+ * an archived group included, = All), then go back to `returnTo`. The choice lives in the cookie `GROUP_COOKIE`.
  */
 export async function selectGroupAction(formData: FormData): Promise<void> {
   const user = await requireUser();
@@ -29,8 +29,9 @@ export async function selectGroupAction(formData: FormData): Promise<void> {
   const store = await cookies();
   if (group) {
     // Never `Secure`: it is no secret, and a browser that holds a `Secure` one ignores what is chosen over plain HTTP.
+    // Nor `httpOnly`: the switcher compares it with what its page was made with.
     store.set(GROUP_COOKIE, String(group.id), {
-      httpOnly: true,
+      httpOnly: false,
       sameSite: "lax",
       secure: false,
       path: "/",

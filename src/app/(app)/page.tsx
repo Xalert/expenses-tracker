@@ -60,7 +60,8 @@ export default async function OverviewPage({ searchParams }: Props) {
   const lastDate = isCurrentMonth ? today : monthRange(month).to;
   const data = await getDashboard(user.id, { month, balanceOn: lastDate, groupId });
 
-  const held = [...new Set((await listWallets(user.id, { includeArchived: true, groupId })).map((w) => w.currency))];
+  const allWallets = await listWallets(user.id, { includeArchived: true, groupId });
+  const held = [...new Set(allWallets.map((w) => w.currency))];
   const { currency, explicit } =
     data.wallets.length === 0
       ? { currency: null, explicit: false }
@@ -84,7 +85,10 @@ export default async function OverviewPage({ searchParams }: Props) {
             }
             description={
               held.length > 0
-                ? `${selected ? `Every wallet in ${selected.name} is` : "All your wallets are"} archived. Create a new one or unarchive one from the Wallets page.`
+                ? allWallets.every((w) => w.groupArchived)
+                  ? // Hidden with their group: there is no wallet to unarchive, the group is.
+                    "Your wallets are all in archived groups. Create a new one or unarchive a group on the Wallets page."
+                  : `${selected ? `Every wallet in ${selected.name} is` : "All your wallets are"} archived. Create a new one or unarchive one from the Wallets page.`
                 : "A wallet is a bank account, card or cash pocket in one currency. Add one, then start logging income and expenses."
             }
             action={

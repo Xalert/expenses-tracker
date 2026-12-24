@@ -127,9 +127,9 @@ describe("selectGroupAction and getGroupScope", () => {
     expect(url).toBe("/transactions?month=2026-10");
     expect(jar.sets).toEqual([
       {
-        name: "et_group",
+        name: "et_wallet_group",
         value: String(business),
-        options: expect.objectContaining({ httpOnly: true, sameSite: "lax", path: "/", maxAge: 31536000, secure: false }),
+        options: expect.objectContaining({ httpOnly: false, sameSite: "lax", path: "/", maxAge: 31536000, secure: false }),
       },
     ]);
     expect(jar.revalidated).toEqual([["/", "layout"]]);
