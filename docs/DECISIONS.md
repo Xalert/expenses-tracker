@@ -1031,6 +1031,13 @@ for now, so none of this is queued)
 - *(2026-12-24)* **Only the entry form keeps what was typed when a save gets no answer.** The wallet, reconcile, repeating
   entry, budget, category, tag and account forms still end on the error page; they hold a line or two. A session that ends
   while an entry is being typed leads to the sign-in page, and the entry is gone.
+- *(2026-12-24)* **After some buttons the keyboard focus falls to the page** (Save and Remove on /rates, Pause and Resume on
+  /recurring, Unarchive, the profile, a wrong password): the button is disabled, or its form made anew, while the action
+  runs. The outcome is read out and Tab goes on in the same form. Keeping such a button focusable (`aria-disabled`) in
+  `Button` would fix most of them at once; it changes how every form of the app guards against a double press.
+- *(2026-12-24)* **An account with more than 10,000 tags cannot import its own backup** (`BACKUP_LIMITS` in
+  `src/lib/backup-format.ts`; the preview says so). More small things that the sweep saw and left are listed at the end of
+  its report (`docs/audits/2026-12-24-bug-sweep.md`, "Seen and left").
 - *(2026-12-24)* **An unquoted thousands comma in a currency without decimals**, in a CSV row as long as the header:
   `…,JPY,1,600,…` is read as ¥1 in a category "600", as it has to be for the app's own export of such an entry. The
   preview lists "600" under the new categories. With decimals to write, or in a shorter row, it is refused (R2-IMP-1).

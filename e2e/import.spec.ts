@@ -317,3 +317,23 @@ test.describe("oversized uploads", () => {
     });
   });
 });
+
+test.describe("“Copy to clipboard” without a connection", () => {
+  test.use({ allowConsoleErrors: [/Failed to load resource|due to access control checks/] });
+  test("PAGE-23: it says what could not be done, not the browser's “Failed to fetch”", async ({ signedIn: page }) => {
+    await page.route("**/api/export/context", (route) => route.abort("internetdisconnected"));
+    await page.goto("/data");
+    await hydrated(page);
+    await page.getByRole("button", { name: "Copy to clipboard" }).click();
+    await expect(page.getByText("The wallets and categories couldn't be loaded. Try again.")).toBeVisible();
+  });
+});
+
+test.describe("without JavaScript", () => {
+  test.use({ javaScriptEnabled: false });
+  test("PAGE-24: the import panel says why its button cannot be pressed", async ({ signedIn: page }) => {
+    await page.goto("/data");
+    await expect(page.getByRole("button", { name: "Preview import" })).toBeDisabled();
+    await expect(page.getByText("Importing needs JavaScript, which is switched off in this browser.")).toBeVisible();
+  });
+});

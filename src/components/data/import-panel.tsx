@@ -358,6 +358,9 @@ export function ImportPanel({
         )}
 
         <div>
+          <p className="hidden pb-3 text-sm text-muted-foreground noscript:block">
+            Importing needs JavaScript, which is switched off in this browser.
+          </p>
           <Button
             variant={preview?.ok && !imported ? "secondary" : "primary"}
             onClick={() => submit("preview")}

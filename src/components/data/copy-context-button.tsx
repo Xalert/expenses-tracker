@@ -13,9 +13,9 @@ type CopyState =
   | { status: "error"; message: string };
 
 async function fetchContext(): Promise<string> {
-  const res = await fetch(CONTEXT_URL, { cache: "no-store" });
-  if (res.status === 401) throw new Error("Your session has ended. Sign in again, then copy.");
-  if (!res.ok) throw new Error("The wallets and categories couldn't be loaded. Try again.");
+  const res = await fetch(CONTEXT_URL, { cache: "no-store" }).catch(() => null); // no connection
+  if (res?.status === 401) throw new Error("Your session has ended. Sign in again, then copy.");
+  if (!res?.ok) throw new Error("The wallets and categories couldn't be loaded. Try again.");
   return res.text();
 }
 
@@ -43,11 +43,12 @@ export function CopyContextButton({ children }: { children?: ReactNode }) {
     clearTimeout(timer.current);
     setState({ status: "pending" });
     const text = fetchContext();
-    text.catch(() => {}); // handled below; keeps an early rejection from being reported as unhandled
+    const blob = text.then((t) => new Blob([t], { type: "text/plain" }));
+    blob.catch(() => {}); // handled below; keeps an early rejection from being reported as unhandled
     try {
       const clipboard = typeof navigator !== "undefined" ? navigator.clipboard : undefined;
       if (clipboard?.write && typeof ClipboardItem !== "undefined") {
-        await clipboard.write([new ClipboardItem({ "text/plain": text.then((t) => new Blob([t], { type: "text/plain" })) })]);
+        await clipboard.write([new ClipboardItem({ "text/plain": blob })]);
       } else if (clipboard?.writeText) {
         await clipboard.writeText(await text);
       } else {

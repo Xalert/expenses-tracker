@@ -2065,7 +2065,8 @@ per-bank presets) is **out of scope** for the app; the separate Statement Import
   when the clipboard is refused). As built: wallets and categories are listed in creation order (as in the backup);
   Copy starts the clipboard write inside the click (a `ClipboardItem` whose text is the pending fetch, which Safari
   needs) and falls back to `writeText`; when the browser refuses, the JSON appears selected in a read-only text box
-  under the buttons. A successful copy shows "Copied" for 2.5 s.
+  under the buttons. A successful copy shows "Copied" for 2.5 s; when the file cannot be fetched, "The wallets and
+  categories couldn't be loaded. Try again." (an ended session says that).
 
 ### Import
 
@@ -2349,10 +2350,11 @@ Date,Wallet,Type,Category name,Amount,Currency,Note,Labels,Author
   focus ring is drawn on the area); dropping files replaces the selection exactly as choosing them does. The chosen
   files are pills ("name · size", with a total line when there are several or a limit is exceeded); the longer
   format, limit and Spendee text moved into a closed "What can be imported" `<details>`. "Preview import" stays (the
-  preview is still an explicit step). The preview card's footer has Cancel (clears the preview **and** the chosen
-  files, focus returns to the file input) and, when there is anything to import, "Import N entries" ("Import" when
-  only wallets / categories would be created); with nothing to import the card says so (everything is already in the
-  account, or the files have no rows below the header) and offers only Cancel. A
+  preview is still an explicit step; without JavaScript it cannot be pressed, and a line above it says why). The preview
+  card's footer has Cancel (clears the preview **and** the chosen files, focus returns to the file input) and, when there
+  is anything to import, "Import N entries" ("Import" when only wallets / categories would be created); with nothing to
+  import the card says so (everything is already in the account, or the files have no rows below the header) and offers
+  only Cancel. A
   category created under both kinds (Spendee's unpaired "Transfer") is listed with its kind. Problems use the same
   card shape with a `bg-danger-soft` band (heading in the text colour) and the line labels in `text-danger` on the
   surface; problems have no Cancel ("Fix the file, choose it again and preview" is the way on). Rendering is

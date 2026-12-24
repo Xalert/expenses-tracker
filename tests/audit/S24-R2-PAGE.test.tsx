@@ -1,5 +1,5 @@
 // Sweep 2026-12-24, round 2, area PAGE: findings that show in a page rendered to HTML. The ones that need a browser are in
-// e2e/r2-page.spec.ts, the one about cookies in S24-R2-PAGE-group-cookie.test.ts.
+// e2e/ (`R2-PAGE-…`), the one about cookies in S24-R2-PAGE-group-cookie.test.ts.
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createTransaction } from "@/server/transactions";
@@ -48,4 +48,13 @@ describe("S24-R2-PAGE", () => {
     expect(await textOf(WalletsPage)).toContain("Your wallets are all in archived groups. Unarchive a group below");
     expect(await textOf(OverviewPage)).not.toContain("All your wallets are archived. Create a new one or unarchive one from the Wallets page.");
   });
+});
+
+it("PAGE-25: no figure on the wallet cards has two font weights (\"No change this month\" was as heavy as a change)", async () => {
+  await createWallet(user.id, { name: "Bank", currency: "EUR", initialBalanceMinor: 0 });
+  const html = renderToStaticMarkup(await (WalletsPage as Page)({ searchParams: Promise.resolve({}) }));
+  expect(html).toMatch(/<span class="[^"]*text-muted-foreground"[^>]*>No change this month</);
+  const weights = (classes: string) => classes.match(/(?<![\w:-])font-(normal|medium|semibold|bold|extrabold)(?![\w!-])/g) ?? [];
+  const twice = [...html.matchAll(/class="([^"]*)"/g)].map((m) => m[1]!).filter((classes) => weights(classes).length > 1);
+  expect(twice).toEqual([]);
 });
