@@ -3,7 +3,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { cache } from "react";
 import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
-import { eq } from "drizzle-orm";
+import { eq, inArray } from "drizzle-orm";
 import { getDb } from "@/db";
 import { sessions, users } from "@/db/schema";
 import { materializeDueRecurring } from "@/server/recurring";
@@ -14,7 +14,14 @@ import { canonicalTimeZone } from "./time-zone";
 import { storedUserAgent } from "./user-agent";
 import { displayName } from "./user-id";
 
+/**
+ * The session cookie over HTTPS (`Secure`) and over plain HTTP. Two names, because a browser that holds a `Secure`
+ * cookie refuses a plain one of the same name from the same host: signed in on https://nas, nobody could stay signed in
+ * on http://nas:3000. HTTPS requests carry both; the `Secure` one, read first, is the session in use.
+ */
 export const SESSION_COOKIE = "et_session";
+const HTTP_SESSION_COOKIE = "et_session_http";
+const SESSION_COOKIES = [SESSION_COOKIE, HTTP_SESSION_COOKIE];
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 
 export type CurrentUser = {
@@ -37,48 +44,68 @@ function hashToken(token: string): string {
   return createHash("sha256").update(token).digest("hex");
 }
 
+/** The tokens of this request's session cookies, the one in use first. */
+async function sessionTokens(): Promise<string[]> {
+  const store = await cookies();
+  return SESSION_COOKIES.flatMap((name) => store.get(name)?.value || []);
+}
+
 /**
  * Create a DB session for `userId` and set the session cookie; the user's expired sessions are deleted first. The
- * request's `User-Agent` is stored with it (the Devices list on /account). Call from a Server Action only.
+ * request's `User-Agent` is stored with it (the Devices list on /account). With `ifPasswordHash` (the hash the password
+ * was checked against) nothing happens, and the answer is false, when the password has been changed since. Call from a
+ * Server Action only.
  */
-export async function createSession(userId: number): Promise<void> {
+export async function createSession(userId: number, opts: { ifPasswordHash?: string } = {}): Promise<boolean> {
   const token = randomBytes(32).toString("base64url");
   const expiresAt = new Date(Date.now() + SESSION_TTL_MS);
   const requestHeaders = await headers();
   await deleteExpiredSessions(userId);
-  await (await getDb()).insert(sessions).values({
-    tokenHash: hashToken(token),
-    userId,
-    expiresAt,
-    userAgent: storedUserAgent(requestHeaders.get("user-agent")),
+  const added = await (await getDb()).transaction(async (tx) => {
+    // FOR SHARE: a password change either came first (its hash is read here) or waits, and then deletes this session.
+    const [user] = await tx.select({ hash: users.passwordHash }).from(users).where(eq(users.id, userId)).for("share");
+    if (opts.ifPasswordHash !== undefined && user?.hash !== opts.ifPasswordHash) return false;
+    await tx.insert(sessions).values({
+      tokenHash: hashToken(token),
+      userId,
+      expiresAt,
+      userAgent: storedUserAgent(requestHeaders.get("user-agent")),
+    });
+    return true;
   });
+  if (!added) return false;
 
-  (await cookies()).set(SESSION_COOKIE, token, {
+  // COOKIE_SECURE=auto|true|false; auto = secure only when the request came in over HTTPS (reverse proxy).
+  const secure = shouldUseSecureCookie(requestHeaders.get("x-forwarded-proto"));
+  const store = await cookies();
+  store.set(secure ? SESSION_COOKIE : HTTP_SESSION_COOKIE, token, {
     httpOnly: true,
     sameSite: "lax",
-    // COOKIE_SECURE=auto|true|false; auto = secure only when the request came in over HTTPS (reverse proxy).
-    secure: shouldUseSecureCookie(requestHeaders.get("x-forwarded-proto")),
+    secure,
     path: "/",
     expires: expiresAt,
   });
+  // A plain cookie from before it had its own name would be read first. (A `Secure` one stays: the browser keeps it.)
+  if (!secure) store.delete(SESSION_COOKIE);
+  return true;
 }
 
-/** Delete the current session row and clear the cookie. Call from a Server Action only. */
+/** Delete the sessions of this request's cookies and clear the cookies. Call from a Server Action only. */
 export async function destroySession(): Promise<void> {
-  const store = await cookies();
-  const token = store.get(SESSION_COOKIE)?.value;
-  if (token) await (await getDb()).delete(sessions).where(eq(sessions.tokenHash, hashToken(token)));
-  store.delete(SESSION_COOKIE);
+  const hashes = (await sessionTokens()).map(hashToken);
+  if (hashes.length > 0) await (await getDb()).delete(sessions).where(inArray(sessions.tokenHash, hashes));
+  await clearSessionCookie();
 }
 
-/** Clear the session cookie without touching the database (after the account and its sessions were deleted). */
+/** Clear the session cookies without touching the database (after the account and its sessions were deleted). */
 export async function clearSessionCookie(): Promise<void> {
-  (await cookies()).delete(SESSION_COOKIE);
+  const store = await cookies();
+  for (const name of SESSION_COOKIES) store.delete(name);
 }
 
 /** sha256 of the current request's session cookie token (what `sessions.tokenHash` stores), or null when there is no cookie. */
 export async function currentSessionTokenHash(): Promise<string | null> {
-  const token = (await cookies()).get(SESSION_COOKIE)?.value;
+  const [token] = await sessionTokens();
   return token ? hashToken(token) : null;
 }
 
@@ -92,7 +119,7 @@ export async function currentSessionTokenHash(): Promise<string | null> {
  * is due. A failure there is logged and does not fail the request (the next request tries again).
  */
 export const getCurrentUser = cache(async (): Promise<CurrentUser | null> => {
-  const token = (await cookies()).get(SESSION_COOKIE)?.value;
+  const [token] = await sessionTokens();
   if (!token) return null;
 
   const db = await getDb();

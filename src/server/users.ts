@@ -149,9 +149,13 @@ export async function registerUser(input: RegisterInput): Promise<UserView> {
 
 /**
  * The user for a correct identifier/password pair, else null. The identifier is an email when it contains `@`,
- * otherwise a user ID; both case-insensitive. Takes similar time whether or not the account exists.
+ * otherwise a user ID; both case-insensitive. Takes similar time whether or not the account exists. `passwordHash` is
+ * the one the password was checked against, for `createSession`.
  */
-export async function authenticateUser(identifier: string, password: string): Promise<UserView | null> {
+export async function authenticateUser(
+  identifier: string,
+  password: string,
+): Promise<(UserView & { passwordHash: string }) | null> {
   const id = (identifier ?? "").trim().toLowerCase();
   const [row] = id
     ? await (await getDb())
@@ -165,7 +169,7 @@ export async function authenticateUser(identifier: string, password: string): Pr
     return null;
   }
   if (!(await verifyPassword(password ?? "", row.passwordHash))) return null;
-  return toUserView(row);
+  return { ...toUserView(row), passwordHash: row.passwordHash };
 }
 
 /**

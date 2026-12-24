@@ -220,7 +220,9 @@ needed. (Read from the 2.17.0 templates and checked against an nginx carrying th
 How `COOKIE_SECURE` plays with this:
 
 - `auto` (default, recommended): requests that came through the HTTPS proxy get a `Secure` session cookie; direct
-  plain-HTTP requests on the LAN (`http://192.168.1.10:3000`) get a normal cookie, so both keep working.
+  plain-HTTP requests on the LAN (`http://192.168.1.10:3000`) get a normal one with another name, so both keep working,
+  also in one browser that opens both under the same host name. Each address has its own sign-in; under one host name,
+  signing out over HTTPS ends both, signing out over plain HTTP only that one.
 - `true`: the cookie is always `Secure`. Only use it when *every* request goes through HTTPS. Over plain HTTP the
   browser silently drops a `Secure` cookie, so signing in "succeeds" but you land straight back on the sign-in
   page with no error message.

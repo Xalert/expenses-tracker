@@ -1,10 +1,9 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { cookies, headers } from "next/headers";
+import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { destroySession, requireUser } from "@/lib/auth";
-import { shouldUseSecureCookie } from "@/lib/config";
 import { GROUP_COOKIE, parseGroupCookie } from "@/lib/group-scope";
 import { safeReturnTo } from "@/lib/return-to";
 import { getWalletGroup } from "@/server/wallet-groups";
@@ -29,10 +28,11 @@ export async function selectGroupAction(formData: FormData): Promise<void> {
 
   const store = await cookies();
   if (group) {
+    // Never `Secure`: it is no secret, and a browser that holds a `Secure` one ignores what is chosen over plain HTTP.
     store.set(GROUP_COOKIE, String(group.id), {
       httpOnly: true,
       sameSite: "lax",
-      secure: shouldUseSecureCookie((await headers()).get("x-forwarded-proto")),
+      secure: false,
       path: "/",
       maxAge: ONE_YEAR_S,
     });

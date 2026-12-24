@@ -34,8 +34,8 @@ this file in the same change and call the deviation out in your final report.
   `EXCHANGE_RATES=false`) and runs `compose down -v` afterwards, also on failure. The config refuses a database whose
   name lacks `e2e` (or on port 5433); `e2e/global-setup.ts` empties it first. Seeding goes through the services
   (`e2e/support/seed.ts`, `server-only` stubbed by `e2e/tsconfig.json`), one fresh user per test; a session is a
-  `sessions` row plus the `et_session` cookie. Projects: `desktop` 1280px (all but `@phone-only`) in Chromium, with
-  the same tests as `desktop-firefox` and `desktop-webkit`; `phone` 375px with touch (`@phone` and `@phone-only`) in
+  `sessions` row plus the `et_session` cookie (read over plain HTTP too, see Auth). Projects: `desktop` 1280px (all but
+  `@phone-only`) in Chromium, with the same tests as `desktop-firefox` and `desktop-webkit`; `phone` 375px with touch (`@phone` and `@phone-only`) in
   Chromium, and the same as `phone-webkit`. The `consoleErrors` fixture fails a test on any console error or uncaught
   page error unless it lists the pattern in `allowConsoleErrors`; in WebKit it also ignores the "Fetch API cannot
   load …?_rsc=… due to access control checks." rejection of a Next.js prefetch that a `page.goto` cancelled. vitest only includes `tests/**`.
@@ -338,12 +338,14 @@ budgets explicitly, before the wallets and categories they point at.
   must equal the new one (checked by the action's zod schema, error on `confirmPassword`, "The passwords do not
   match."). The new password may equal the old one (no check). On success the password hash is replaced and
   **every other session of that user is deleted** in the same DB transaction; the session making the change stays
-  signed in. Other users' sessions are never touched.
+  signed in. A sign-in whose password was checked just before the change gets no session (`ifPasswordHash`, below) and
+  the answer for a wrong password; the same after a reset by the administrator. Other users' sessions are never touched.
   - Service: `changePassword(userId, { currentPassword, newPassword }, { keepSessionTokenHash }): Promise<void>` in
     `src/server/users.ts` (`keepSessionTokenHash: string | null`; null deletes all of the user's sessions). An
     unknown `userId` behaves like a wrong current password. The current password is verified before anything is
     written.
-  - `src/lib/auth.ts` adds `currentSessionTokenHash(): Promise<string | null>` (sha256 of the cookie token, or null).
+  - `src/lib/auth.ts` adds `currentSessionTokenHash(): Promise<string | null>` (sha256 of the token of the session in
+    use, or null).
   - Action: `changePasswordAction` in `src/app/(app)/account/actions.ts` — `requireUser()`, zod shape (all three
     fields strings; `newPassword` min 8; refine confirmation), call the service, `serviceErrorState`. Never echoes a
     password back in `values`. Success returns `{ ok: true, message: "Password changed. Your other devices were
@@ -367,21 +369,32 @@ budgets explicitly, before the wallets and categories they point at.
   holding two user IDs or emails that differ in case alone, which the app never writes).
 - Passwords hashed with `node:crypto` scrypt (random salt, timing-safe compare). Min length 8.
 - DB-backed sessions: random 32-byte token in an `httpOnly`, `sameSite=lax` cookie (30-day expiry) whose `secure`
-  flag follows `COOKIE_SECURE` (see Deployment; logic in `src/lib/config.ts`); only its sha256 is stored. Logout
-  deletes the session row.
+  flag follows `COOKIE_SECURE` (see Deployment; logic in `src/lib/config.ts`); only its sha256 is stored.
+- The session cookie is `et_session` when it is `Secure` and `et_session_http` when it is not. A browser that holds a
+  `Secure` cookie refuses a plain one of the same name from the same host, so with one name whoever was signed in on
+  `https://nas` could not stay signed in on `http://nas:3000`. Each address has its own session. A request over HTTPS
+  carries both cookies: `et_session` is read first and is the session in use ("This device"). A plain `et_session`, from
+  before there were two names, is read as well; the next sign-in over plain HTTP removes it. Signing out deletes the
+  sessions of all the cookies the request carries and clears both cookies. Over plain HTTP the browser does not send the
+  `Secure` one, so the session of the HTTPS address stays.
 - `ALLOW_REGISTRATION=false` (`isRegistrationAllowed()` in `src/lib/config.ts`): `/register` renders a "Registration
   is disabled" card, `registerAction` returns an error without creating anything, `/login` hides the sign-up link.
 - `src/lib/auth.ts` exposes `getCurrentUser(): Promise<CurrentUser | null>` (React `cache`, per request),
   `requireUser(): Promise<CurrentUser>` (redirects to `/login`; both mark the session used, see "Devices", and
   create the user's due repeating entries first, see "Recurring entries" → "The hook"),
-  `createSession(userId)` (stores the user agent), `destroySession()`,
-  `redirectIfSignedIn()`, `clearSessionCookie()` (after an account deletion); `CurrentUser = { id: number; username: string; email: string | null; firstName: string | null; lastName: string | null; displayName: string; timeZone: string | null }` ("today" for the user is `todayInZone(user.timeZone)`, see Auth → "Today")`. Cookie name `et_session`.
+  `createSession(userId, { ifPasswordHash? }): Promise<boolean>` (stores the user agent; with `ifPasswordHash`, the hash
+  the password was checked against, it is false and nothing happens when the account has another one by now: it reads the
+  row `FOR SHARE` in the transaction that inserts the session, so a password change comes either before it or after it,
+  and then deletes the session; an import holds that row too, so signing in to the same account waits until it is
+  written), `destroySession()`,
+  `redirectIfSignedIn()`, `clearSessionCookie()` (both cookies, after an account deletion); `CurrentUser = { id: number; username: string; email: string | null; firstName: string | null; lastName: string | null; displayName: string; timeZone: string | null }` ("today" for the user is `todayInZone(user.timeZone)`, see Auth → "Today")`.
   The `(app)` layout calls `requireUser()`; every Server Action calls it too (layouts don't protect actions).
   Signed-in users visiting `/login` or `/register` are redirected to `/`.
 - Password hashing lives in `src/lib/password.ts` (`hashPassword`, `verifyPassword`); user creation/login in
   `src/server/users.ts`: `registerUser({ username, password, email?, firstName?, lastName? }): Promise<UserView>`
   (user + default categories in one DB transaction; CONFLICT on `username` or `email` if taken) and
-  `authenticateUser(identifier, password): Promise<UserView | null>` (identifier = user ID or email).
+  `authenticateUser(identifier, password): Promise<(UserView & { passwordHash }) | null>` (identifier = user ID or
+  email; `passwordHash` is the one the password was checked against, for `createSession`).
   `UserView` has the same shape as `CurrentUser`; `toUserView(row)` builds it. Uniqueness is checked before
   hashing and again inside the insert's transaction; a unique-index error from a lost race is mapped to the right
   field. Inputs are named `username`, `password`, `email`, `firstName`, `lastName`; the action passes empty optional
@@ -2668,9 +2681,9 @@ Purpose: keep personal and business money apart in one account and look at each 
   groups**: "All groups", then each unarchived group by position, with the selected group's colour dot in front.
   With one unarchived group nothing in the interface changes (no switcher, no group field, no headings).
 - The choice is stored in the cookie `et_group` (the group id; no cookie, an empty value, or an id that is not one
-  of the user's unarchived groups means **All**). `httpOnly`, `sameSite=lax`, `secure` like the session cookie
-  (`shouldUseSecureCookie`), `path=/`, one year. Set by `selectGroupAction` (`src/app/(app)/actions.ts`), which
-  then calls `revalidatePath("/", "layout")` and goes back to the page it came from (`returnTo` through
+  of the user's unarchived groups means **All**). `httpOnly`, `sameSite=lax`, `path=/`, one year; never `Secure` (it is
+  no secret, and a browser that holds a `Secure` one ignores a choice made over plain HTTP). Set by
+  `selectGroupAction` (`src/app/(app)/actions.ts`), which then calls `revalidatePath("/", "layout")` and goes back to the page it came from (`returnTo` through
   `safeReturnTo`). Works without JavaScript (a form with a submit button; with JavaScript the select submits on
   change and the button is visually hidden).
 - `getGroupScope(): Promise<{ groups: WalletGroupView[]; archivedGroups: WalletGroupView[]; selected:
@@ -3083,8 +3096,8 @@ Vercel or any hosted platform; remove any create-next-app Vercel boilerplate (RE
     is not set"); in development it defaults to `postgres://expenses:expenses@localhost:5433/expenses`. The Compose
     files build it from `POSTGRES_PASSWORD` (a Compose variable, default `expenses`).
   - `COOKIE_SECURE` — `auto` (default: mark the session cookie `secure` only when the request arrived over
-    HTTPS, judged by `x-forwarded-proto`), `true`, or `false`. Many homelabs serve plain HTTP on the LAN; a
-    hard-coded `secure` cookie would silently break sign-in there.
+    HTTPS, judged by `x-forwarded-proto`; the plain one has another name, see Auth), `true`, or `false`. Many homelabs
+    serve plain HTTP on the LAN; a hard-coded `secure` cookie would silently break sign-in there.
   - `TRUST_PROXY` — unset / `false` (default; also `0`, `no`, `off`, and anything not recognised), `true`, or a whole
     number N from 1 to 999: which `X-Forwarded-For` hop is the client for the per-address sign-in limit (Auth →
     "Rate limiting"). The Compose files pass `${TRUST_PROXY:-false}` (`deploy/compose.yaml`) / `"false"`
