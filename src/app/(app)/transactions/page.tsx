@@ -359,9 +359,14 @@ export default async function TransactionsPage({
         <Card>{empty}</Card>
       ) : selecting ? (
         <BulkEditProvider
+          // Other filters or another group make another list: the ticks, "all matching" and a pending confirmation start
+          // over. Not the page number ("all matching" spans the pages) nor the strip's currency (not a filter).
+          key={`${groupId ?? ""} ${listHref(params, { page: 1, select: undefined, currency: undefined, view: undefined })}`}
           action={bulkEditAction}
           preselectAll={params.select === "page"}
           list={listHref(params, { select: undefined }).split("?")[1] ?? ""}
+          group={String(groupId ?? "")}
+          thisMonth={thisMonth}
           shown={items.length}
           total={total}
           categories={categories.filter((c) => !c.archivedAt).map((c) => ({ id: c.id, name: c.name, kind: c.kind }))}

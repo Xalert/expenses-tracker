@@ -1409,17 +1409,25 @@ at a time it has a currency switch (`?currency=XXX`, see `pickDefaultCurrency`).
       shown)" (`scope=all`), then Action (`op`: Set category · Add tag · Remove tag · Delete; default Set category), its
       field — Category (active categories, grouped by kind), "Tag to add" (text with a `<datalist>` of the user's tags),
       or "Tag to remove" (select) — and Apply ("Delete…" for Delete). Without JavaScript all three fields show, labelled
-      "(for Set category)" etc. A hidden `list` carries the list's query string. With JavaScript the form posts through
-      `startTransition` (React does not reset it, so a refused action keeps the ticked boxes); without it the page
+      "(for Set category)" etc. Hidden fields say which list is meant: `list` (its query string), `group` (the wallet
+      group it is narrowed to, empty for All) and `thisMonth` (the month a list without one shows). The selection
+      belongs to that list: `BulkEditProvider` is keyed on the group and the list's URL without the page, so another
+      filter, month or group starts over, while "all matching" goes with the user through the pages. With JavaScript the
+      form posts through `startTransition` (React does not reset it, so a refused action keeps the ticked boxes);
+      without it the page
       rendered from the action's state ticks them again (`selectedIds`).
       `bulkEditAction(prev, formData)` → `BulkState` (`FormState & { confirm?: { entries; transfers; all };
       selectedIds? }`): `requireUser`; the target is the ticked ids, or with `scope=all` the `list` parsed with
-      `parseListParams` + `listFilters` (the user's today) + the selected wallet group — an invalid amount bound then
-      refuses ("Fix the amount filter first: …"). **Delete always asks first**: without `confirmed` it returns `confirm`
-      with `previewBulk`'s counts, shown in the bar as a `role="group"` "Confirm delete" (its heading takes focus): "Delete
+      `parseListParams` + `listFilters` (the month in `thisMonth`) + the wallet group in `group` — what the list on
+      screen was made with, whatever another tab has selected since; a missing field stands for the current month and
+      the selected group, and one that cannot be read refuses ("This list can't be read any more. Reload the page and
+      select again."), as an invalid amount bound does ("Fix the amount filter first: …"). **Delete always asks first**:
+      without `confirmed` it returns `confirm` with `previewBulk`'s counts, shown in the bar as a `role="group"`
+      "Confirm delete" (its heading takes focus): "Delete
       12 entries and 3 transfers? Each transfer goes with both of its sides (6 rows). There is no undo: download a backup
       on the Data page first if you may want them back." + "Go to Data", a danger "Delete 12 entries and 3 transfers"
-      (posts `confirmed=<entries>:<transfers>`) and Cancel (`intent=cancel`). The delete runs with those counts as
+      (posts `confirmed=<entries>:<transfers>`) and Cancel (`intent=cancel`). It shows only while the selection is the
+      one it was asked about: other ticks or another page's rows take it away. The delete runs with those counts as
       `expected`; a target changed since gets a new confirmation with "The selection has changed since you confirmed…".
       Errors land on `op`, `categoryId`, `tagName`, `tagId` or the form message ("Tick at least one entry first, or choose
       all matching.", the upper bound), values and the selection echoed; focus goes to the confirmation, the first

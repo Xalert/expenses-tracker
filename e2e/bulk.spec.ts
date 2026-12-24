@@ -1,3 +1,4 @@
+import type { Page } from "@playwright/test";
 import { expect, expectNoHorizontalOverflow, hydrated, test } from "./support/fixtures";
 import { currentMonth, seedEntry, seedTransfer, seedWallet } from "./support/seed";
 
@@ -122,6 +123,56 @@ test.describe("bulk edit", () => {
     await expect(result).toHaveText("Deleted 52 entries.");
     await expect(result).toBeFocused();
     await expect(page.getByRole("button", { name: /^Food n\d+/ })).toHaveCount(0);
+  });
+
+  test.describe("a selection belongs to the list it was made in", () => {
+    /** 52 expenses in Food and one in Bills, in selection mode. */
+    async function twoPages(page: Page, userId: number) {
+      const bank = await seedWallet(userId, { name: "Bank", currency: "EUR", initialBalanceMinor: 100_000 });
+      const food = { walletId: bank.id, kind: "expense" as const, category: "Food", amountMinor: 100, date: `${currentMonth()}-01` };
+      for (let i = 0; i < 51; i++) await seedEntry(userId, food);
+      await seedEntry(userId, { ...food, note: "newest" });
+      await seedEntry(userId, { ...food, category: "Bills" });
+      await page.goto("/transactions?select=1");
+      await hydrated(page);
+      return page.getByRole("region", { name: /^Bulk edit/ });
+    }
+    async function onlyBills(page: Page) {
+      await page.getByRole("button", { name: "Category", exact: true }).click();
+      await page.getByRole("listbox", { name: "Category" }).getByRole("option", { name: "Bills" }).click();
+    }
+
+    test("PAGE-2: with another filter the bar no longer says that all entries of the one before are selected", async ({ signedIn: page, user }) => {
+      const bar = await twoPages(page, user.id);
+      await bar.getByRole("checkbox", { name: /Select all 53 matching entries/ }).check();
+      await expect(bar).toContainText("All 53 matching entries selected");
+      await onlyBills(page);
+      await expect(bar).toContainText("0 of 1 shown selected");
+    });
+
+    test("PAGE-3: the question before a Delete is gone once another list is on screen", async ({ signedIn: page, user }) => {
+      const bar = await twoPages(page, user.id);
+      const confirm = bar.getByRole("group", { name: "Confirm delete" });
+      const pages = page.getByRole("navigation", { name: "Pagination" });
+      await bar.getByLabel("Action", { exact: true }).selectOption("Delete");
+      // Ticked rows are those of the page.
+      await page.getByRole("checkbox", { name: /^Food newest/ }).check();
+      await bar.getByRole("button", { name: "Delete…" }).click();
+      await expect(confirm).toContainText("Delete 1 entry?");
+      await pages.getByRole("link", { name: "Next" }).click();
+      await expect(page).toHaveURL(/page=2/);
+      await expect(confirm).toHaveCount(0);
+      // "All matching" are those of the filters, on whichever page.
+      await bar.getByRole("checkbox", { name: /Select all 53 matching entries/ }).check();
+      await bar.getByRole("button", { name: "Delete…" }).click();
+      await expect(confirm).toContainText("Delete 53 entries?");
+      await pages.getByRole("link", { name: "Previous" }).click();
+      await expect(page).not.toHaveURL(/page=/);
+      await expect(confirm).toContainText("Delete 53 entries?");
+      await onlyBills(page);
+      await expect(page).toHaveURL(/category=/);
+      await expect(confirm).toHaveCount(0);
+    });
   });
 
   test.describe("without JavaScript", () => {
