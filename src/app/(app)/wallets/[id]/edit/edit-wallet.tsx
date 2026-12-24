@@ -30,9 +30,9 @@ async function ManageWallet({ wallet, userId }: { wallet: WalletView; userId: nu
   const archived = wallet.archivedAt !== null;
   return (
     <section aria-labelledby="wallet-manage" className="space-y-3 rounded-2xl border border-border bg-surface-muted/50 p-4">
-      <h3 id="wallet-manage" className="text-sm font-bold text-foreground">
+      <h2 id="wallet-manage" className="text-sm font-bold text-foreground">
         {archived ? "Archived" : "Archive"}
-      </h3>
+      </h2>
       <p className="text-sm text-muted-foreground">
         {archived ? "This wallet is archived. Unarchive it to use it for new entries again." : ARCHIVE_EXPLANATION}
       </p>

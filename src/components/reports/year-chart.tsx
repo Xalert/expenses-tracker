@@ -124,7 +124,7 @@ export function YearChart({
                 key={m.month}
                 className={cn(
                   "truncate",
-                  i === elapsed - 1 && elapsed < 12 ? "font-bold text-foreground" : i >= elapsed ? "text-muted-foreground/60" : "text-muted-foreground",
+                  i === elapsed - 1 && elapsed < 12 ? "font-bold text-foreground" : "text-muted-foreground",
                 )}
               >
                 {MONTH_LABELS[i]}

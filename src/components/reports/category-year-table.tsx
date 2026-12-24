@@ -31,7 +31,6 @@ export function CategoryYearTable({
   rows,
   monthTotals,
   total,
-  elapsed,
   hrefs,
 }: {
   kind: "expense" | "income";
@@ -41,8 +40,6 @@ export function CategoryYearTable({
   /** Twelve column totals, January first. */
   monthTotals: number[];
   total: number;
-  /** Months that have begun (later columns are shown muted). */
-  elapsed: number;
   hrefs: CellHrefs;
 }) {
   const title = kind === "expense" ? "Expenses by category" : "Income by category";
@@ -91,11 +88,7 @@ export function CategoryYearTable({
                   Category
                 </th>
                 {months.map((m, i) => (
-                  <th
-                    key={m}
-                    scope="col"
-                    className={cn("border-b border-border px-2.5 py-2 text-right font-semibold", i >= elapsed && "text-muted-foreground/60")}
-                  >
+                  <th key={m} scope="col" className="border-b border-border px-2.5 py-2 text-right font-semibold">
                     <abbr title={formatMonth(m)} className="no-underline">
                       {MONTH_LABELS[i]}
                     </abbr>

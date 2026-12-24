@@ -373,8 +373,11 @@ export function CalendarPanel({
                           ? "bg-accent font-semibold text-accent-foreground hover:bg-accent-hover"
                           : cn(
                               "hover:bg-surface-muted",
-                              inMonth ? "text-foreground" : "text-muted-foreground/60",
-                              isToday && "font-semibold text-accent ring-1 ring-accent/50 ring-inset",
+                              isToday
+                                ? "font-semibold text-accent-hover ring-1 ring-accent/50 ring-inset"
+                                : inMonth
+                                  ? "text-foreground"
+                                  : "text-muted-foreground",
                             ),
                       )}
                     >

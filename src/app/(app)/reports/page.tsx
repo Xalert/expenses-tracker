@@ -233,7 +233,6 @@ export default async function ReportsPage({ searchParams }: Props) {
             rows={kind === "expense" ? report.expenseCategories : report.incomeCategories}
             monthTotals={report.months.map((m) => (kind === "expense" ? m.expenseMinor : m.incomeMinor))}
             total={kind === "expense" ? totals.expenseMinor : totals.incomeMinor}
-            elapsed={elapsed}
             hrefs={{
               cell: (category, month) => listHref({ ...stripParams, month, categories: [category] }),
               rowTotal: (category) => listHref({ ...stripParams, categories: [category], from, to }),

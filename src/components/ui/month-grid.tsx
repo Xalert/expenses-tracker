@@ -140,7 +140,10 @@ export function MonthGrid({
                 "disabled:cursor-not-allowed disabled:opacity-40",
                 selected
                   ? "bg-accent text-accent-foreground hover:bg-accent-hover"
-                  : cn("text-foreground hover:bg-surface-muted disabled:hover:bg-transparent", current && "text-accent ring-1 ring-accent/40 ring-inset"),
+                  : cn(
+                      "hover:bg-surface-muted disabled:hover:bg-transparent",
+                      current ? "text-accent-hover ring-1 ring-accent/40 ring-inset" : "text-foreground",
+                    ),
               )}
             >
               {label}
