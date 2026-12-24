@@ -1,9 +1,8 @@
 "use client";
 
-import { useActionState } from "react";
 import { Field, Input, Select, SubmitButton } from "@/components/ui";
+import { useActionDone } from "@/components/ui/use-action-done";
 import { useFocusInvalid } from "@/components/ui/use-focus-invalid";
-import { initialFormState } from "@/lib/form";
 import { NAME_MAX, USER_ID_HINT, USER_ID_MAX } from "@/lib/user-id";
 import { updateProfileAction } from "./actions";
 import { FormStatus, resultKey } from "./form-status";
@@ -28,7 +27,7 @@ export type ProfileFormProps = {
  * password; "Not set" (an empty value) lets each import use the browser's zone.
  */
 export function ProfileForm({ timeZones, ...user }: ProfileFormProps) {
-  const [state, formAction] = useActionState(updateProfileAction, initialFormState);
+  const [state, formAction] = useActionDone(updateProfileAction, ["Your profile", "changed"]);
   const formRef = useFocusInvalid(state);
   const err = state.fieldErrors ?? {};
   const v = state.values ?? {

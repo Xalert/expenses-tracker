@@ -1,4 +1,5 @@
 import { deleteManualRate, listManualRates } from "@/server/manual-rates";
+import { holdPosts } from "./support/entry-form";
 import { expect, hydrated, listen, test } from "./support/fixtures";
 import { seedEntry, seedManualRate, seedWallet } from "./support/seed";
 
@@ -99,4 +100,20 @@ test("R2-PAGE-5: every removed rate is said, also the second in a row, and so is
   for (const r of await listManualRates(user.id)) await deleteManualRate(user.id, r.id);
   await remove("1 Nov 2026").click();
   await expect.poll(async () => (await said()).slice(2)).toEqual(["Rate not found."]);
+});
+
+test("R4-5: a removal that is refused after the page was left names its rate over the next one", async ({ signedIn: page, user }) => {
+  await seedWallet(user.id, { name: "Dinar", currency: "KWD" });
+  await seedManualRate(user.id, { currency: "KWD", base: "EUR", rate: "3.1", effectiveDate: "2026-09-01" });
+  await page.goto("/rates");
+  await hydrated(page);
+  const release = await holdPosts(page);
+  await page.getByRole("button", { name: "Remove from 1 Sep 2026" }).click();
+  await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Reports" }).click();
+  for (const r of await listManualRates(user.id)) await deleteManualRate(user.id, r.id); // in another tab
+  release();
+  await expect(page).toHaveURL(/\/reports/);
+  await expect(page.getByRole("alert").filter({ hasText: "rate" })).toHaveText(
+    "The rate from 1 Sep 2026, 1 KWD = 3.1 EUR was not removed. Rate not found.",
+  );
 });

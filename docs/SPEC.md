@@ -526,7 +526,8 @@ export async function createThingAction(_prev: FormState, formData: FormData): P
 }
 
 // form.tsx ("use client")
-const [state, formAction] = useActionState(createThingAction, initialFormState);
+const [state, formAction] = useActionDone(createThingAction, ["The thing", "added"]);   // "Answers that come late" below;
+                                                                                        // signed out: useActionState
 <form action={formAction}> <FormError message={state.message} />
   <Field id="amount" label="Amount" error={state.fieldErrors?.amount}>
     <Input id="amount" name="amount" defaultValue={state.values?.amount} error={state.fieldErrors?.amount} />
@@ -830,6 +831,35 @@ All primitives are exported from `@/components/ui`. They take normal HTML props 
   (`src/components/ui/use-focus-invalid.ts`) gives the ref for the `<form>`: in a radio group the chosen or first radio
   gets the focus, and it is never taken out of a field of another form, nor out of any field when the refusal came with
   the page (posted before the scripts had loaded). Forms with more than one thing to focus do it themselves.
+- **Answers that come late, or not at all.** A form can be gone when its answer comes: its row, menu or dialog was closed, or
+  another page opened, while the save ran. The rules for every form of the signed-in app:
+  - **A refusal is never dropped.** The form that is gone says it under the row it was in, else over the page
+    (`useLateAnswer`, `src/components/ui/use-late-answer.ts`), after what it is about: "The wallet “Cash” was not archived.
+    Wallet not found." (`refusalOf`, `src/lib/lost-answer.ts`). `sayOnPage(message)` shows it in `PageNotices`
+    (`src/components/ui/page-notice.tsx`, in the `(app)` layout): a red box with a "Dismiss" ✕ above the Add button,
+    on every page until it is dismissed (the same words twice are two boxes); gone with the signed-in shell.
+  - **No answer is a message on the form, not the app's error page**, which would take everything typed with it
+    (`withLostAnswer`, `src/lib/lost-answer.ts`). Once the scripts run, an action that throws (no connection, a proxy's error
+    page, a server error) gives "No confirmation from the server: this may or may not have been saved. Check before you
+    try again.", since the connection may also break after the save; passwords are not kept. The page is refreshed as
+    soon as the server answers again, so that whoever checks sees what was saved (`refreshWhenAnswered` asks
+    `/api/health` every 5 s for 5 minutes: without a connection a refresh ends on the browser's own error page). When the
+    server does not know the action (the app was updated since the page was opened) the message asks for a reload.
+    Next.js's redirects pass through (`unstable_rethrow`). The form in the page's HTML has the bare Server Action, the
+    only one that can be posted without scripts.
+  - **No answer moves the focus away from where the user is by then.** It is placed only while it is still in the form's
+    area or on nothing in particular (`focusIsFree`, `src/components/ui/focus.ts`).
+  - **A field that nobody has changed follows the stored value** when that changes under the open form (a save that was
+    still on its way when the row was opened again, another tab): otherwise the next save would put the old value back.
+    So do the names (`useNameField`), a category's or group's colour, the budget (amount and currency together) and
+    every field of the entry form.
+
+  `useActionDone(action, about, onDone?, initialState?)` (`src/components/ui/use-action-done.ts`) is `useActionState` with
+  the first two of these rules. `about` is what the form changes and how (`["The wallet “Cash”", "archived"]`); `onDone(result, open)` runs
+  once per `ok` result, from the action itself (`open` false: the form is gone). Every form of the signed-in app uses it but the
+  entry form, which takes the next entry meanwhile, and the import panel; both follow the same rules in their own way.
+  Plain `<form action={serverAction}>` buttons that hold no text (Pause, the delete buttons of entries) and the signed-out
+  pages have the error page.
 - `DatePicker` (client) `{ id; name; today: 'YYYY-MM-DD' /* the user's, from the server */; defaultValue?: 'YYYY-MM-DD' | ''; required?; error?; allowEmpty?; max?;
   align?: 'start'|'end'; placeholder? }` — used for every date field instead of `<input type="date">`. Renders a
   trigger `<button type="button" id={id} role="combobox" aria-haspopup="dialog">` styled like `Input`, showing
@@ -904,7 +934,9 @@ All primitives are exported from `@/components/ui`. They take normal HTML props 
     on open and back to the previously focused element on close; Tab / Shift+Tab cycle inside; Escape is handled on
     `window`, after document-level handlers, so an open popover inside (the date picker) closes first and the
     dialog stays; a click on the scrim while one is open does the same. The page's scroll is locked on `<html>` (with
-    scrollbar-width compensation). No portal (`fixed`, `z-50`). **It renders nothing once `usePathname()` differs from
+    scrollbar-width compensation). Only the body scrolls, never the panel: the body is `relative`, or the visually hidden
+    labels in it would hang from the panel and Safari's search on the page could scroll the header away for good. No
+    portal (`fixed`, `z-50`). **It renders nothing once `usePathname()` differs from
     the path it opened at**: a parallel slot keeps its last content on a soft navigation to a URL it does not match, so
     a form that redirects on success, or a link inside the dialog, would otherwise leave it open over the next page.
     **Drag to close (bottom sheet, below `sm`):** the handle and the header row are one drag area (`touch-action:
@@ -978,11 +1010,15 @@ All primitives are exported from `@/components/ui`. They take normal HTML props 
     (outside the button), then — only while open — `<div role="region" aria-label={panelLabel}>` with `panel`, so a
     closed row costs nothing. Escape closes the open row and focuses its button when the event's target is inside
     the row and nothing handled it first (listened on `window`, like `Dialog`, so an open date picker inside closes
-    first). `useExpandableRow()` (inside a panel) gives `close({ restoreFocus? })` (Cancel; focus back to the row
-    button by default), `saved(message?, editorOpen = true)` (close + announce; the focus is taken back to the button
-    only from the row itself, and with `editorOpen` false, when the editor that was saved has been closed since, nothing
-    is closed: the row that is open now is another one, or was opened again) and `refused(message)` (the save of an
-    editor that has been closed since was refused: a `FormError` under the closed row until the row is opened again).
+    first). `useExpandableRow()` (inside a panel) gives `close({ restoreFocus? })` (Cancel; the focus goes back to the
+    row's button by default, only from the row itself or from nowhere; returns whether it was free to be placed),
+    `saved(message?, editorOpen = true)` (announce + close; the row **stays open** when its forms hold something else than
+    when the save was sent, since closing would drop what was typed meanwhile, and with `editorOpen` false, when the editor
+    that was saved has been closed since: the row that is open now is another one, or was opened again) and
+    `refused(message)` (the save of an editor that has been closed since was refused: a `FormError` under the row's button
+    until the row is opened or closed or something is saved in it; over the page when the row is gone too).
+    `useSayRefused()` gives a form `refused` in a row and `sayOnPage` elsewhere. The status line is emptied before each
+    message, so that the same words twice are read out twice.
     `toggleOpen(current, id)` is the pure click rule.
   - `CurrencySwitch` `{ currencies; value; hrefFor(code) }`.
     As built (step 3): a `<nav aria-label="Currency">` (overridable with `aria-label`) holding a `Segmented`-styled
@@ -1433,10 +1469,11 @@ at a time it has a currency switch (`?currency=XXX`, see `pickDefaultCurrency`).
       `InlineEditProvider`.
       On `ok` the row closes, focus returns to its button, the message is announced and `router.refresh()` runs, also
       when the save moves the entry to another day or out of the list (the form hears of it from the action itself,
-      before the refreshed list takes the row away); errors show inline and focus the first invalid control. An answer
+      before the refreshed list takes the row away); errors show inline and focus the first invalid control. What is
+      typed in the row while the save runs keeps it open, with the rest of the fields as saved. An answer
       that comes once the row has been closed (Cancel, another row opened) leaves what is open and the focus alone; a
       refusal is then said under the row it is about ("The expense of 20.005 was not saved. Enter a valid amount in EUR
-      (up to 2 decimals).").
+      (up to 2 decimals)."), or over the page when the row is gone (another month).
       **Focus** (`ExpandableRow`): opening a row by its button moves focus to the panel's first control (a radio
       group's checked option: the Expense / Income switch; a transfer's From). Each row button carries
       `data-expandable-row=<id>`. When a row that is open or holds the focus leaves the DOM (Delete; a Save that
@@ -1670,12 +1707,16 @@ at a time it has a currency switch (`?currency=XXX`, see `pickDefaultCurrency`).
     unchecked, it closes the dialog (`useCloseDialog`) and, on the `popstate` that
     follows, calls `router.refresh()`. **The next entry may be typed while the save runs:** with "Keep open" on, the
     amount is focused and selected as the form is sent, so typing replaces it, and what the person changed since
-    (`onInput`) is neither emptied nor loses the focus; it can be sent once the first is saved, whichever kind. An older
-    refusal of the other kind (expense / income against transfer) is dropped with the save. **A refusal that comes when
+    (`onInput`) is neither emptied nor loses the focus; it can be sent once the first is saved, whichever kind; the
+    status line confirms the last save, whichever kind is shown by then. **A refusal that comes when
     the user has gone on** (a field changed since the form was sent, the kind switched, the focus moved to another
-    control) takes no focus and names the entry it is about, as it was sent, at the top of the form until the next
-    answer: "The expense of 12.34 was not saved. Choose a category." (`refusalOf` in
-    `components/transactions/lost-answer.ts`). The footer (status line,
+    control) takes no focus and names the entry it is about, as it was sent: "The expense of 12.34 was not saved. Choose
+    a category." It stands in a list at the top of the form that
+    stays in view while the form scrolls (`sticky`), **until it is dismissed**: the entry is not stored, and with "Keep
+    open" the next one takes its place in the fields. The next save does not end it (without "Keep open" it does: that is
+    the same entry again). When the form goes, one that nobody has dismissed is said under its row or over the page. The
+    fields changed since are not marked with what was wrong with their older values, and once another entry is sent no field
+    is. The footer (status line,
     checkbox, Cancel, submit) sits outside the `<form>`; the submit joins it with `form=<id>` (Enter in a field still
     submits) and shows the pending state from `useActionState`. **Page variant** (full page, edit pages): a `Card`,
     Cancel links to `returnTo`, the actions redirect as before; the edit pages keep Delete in their header.
@@ -1687,26 +1728,20 @@ at a time it has a currency switch (`?currency=XXX`, see `pickDefaultCurrency`).
     (kind, wallet, category, the transfer's From / To, date, Repeat) and the text fields' defaults start from the
     result's echoed values when the first render already carries one — the server render after a refused save without
     JavaScript — else from the draft (below), else from `initial`.
-    **No answer** (`withLostAnswer`, `components/transactions/lost-answer.ts`; also around "+ New category"): once the
-    scripts run, an action that throws (no connection, a proxy's error page, a server error) is a message on the form
-    instead of the app's error page, which would take everything typed with it: "No confirmation from the server: this
-    may or may not have been saved. Check before you try again.", since the connection may also break after the save.
-    Once that form is closed (or had been before) the page behind it is refreshed, so that whoever checks sees what was
-    saved: as soon as the server answers again (`refreshWhenAnswered` asks `/api/health` every 5 s for 5 minutes),
-    since a refresh without a connection ends on the browser's own error page.
-    When the server does not know the action (the app was updated since the page was opened) it asks for a reload, and
-    the form keeps a draft for that (also when "+ New category" got that answer). Next.js's redirects pass through
-    (`unstable_rethrow`). The form in the page's HTML has the bare Server Action, the only one that can be posted
-    without scripts.
+    **No answer** ("Answers that come late, or not at all" above; also for "+ New category"): the page behind the form is
+    refreshed once the form is closed (or had been before). After "+ New category" it is refreshed under the open form,
+    so that a category that was stored gets its pill. When only a reload helps, the form keeps a draft for it (also when
+    "+ New category" got that answer).
     **Before the scripts run** the full pages can be used already: what was chosen and typed by then counts (the form
     reads its own fields once on mount), also what the browser restores after Back. The type switch then changes no
     fields, so an entry sent as another kind than the fields it was typed into is refused by both create actions (a
     `kind` of the other sort: "The page was still loading. Check the entry and save it again.") and comes back as the
-    kind that was chosen.
+    kind that was chosen, with the wallet that was chosen (a transfer's From, and back).
     **An open form belongs to the link that opened it** (`key` in `new-entry.tsx`: "from-<id>" or "new"): it is not made
     anew when the entry it copies is deleted meanwhile. **Over midnight** (`timeZone`, `useToday`; see Auth → "Today")
-    the date of an Add form that nobody has begun moves on to the new day; an entry that is half typed, or edited, keeps
-    its date, which the pills then call "Yesterday".
+    the date of an Add form that nobody has begun moves on to the new day; an entry that is half typed (also one that came
+    back as a draft), that was sent and not saved, or that is edited, keeps its date, which the pills then call
+    "Yesterday".
     **Layout:** type switch = `Segmented` `name="kind"` (the transaction edit page offers Expense / Income, the
     transfer edit page no switch). Without JavaScript a radio cannot swap the fields, so on the full pages (`kindHrefs`, built by
     `kindSwitchHrefs` in `transactions/form-options.ts`) the `Segmented` is hidden (`noscript:hidden!`; its checked
@@ -1846,7 +1881,8 @@ at a time it has a currency switch (`?currency=XXX`, see `pickDefaultCurrency`).
       "Remove, moving its N transactions to a new expense category named". For an active category a muted line adds
       "(It is your only active expense category.) To keep its entries where they are, archive it instead." The
       action reads `parseReplacement` (select "new" or no select → the name). A rename closes the row (focus back to
-      its button) and announces in the section's status line; a removal and (un)archiving move the row out of its
+      its button; not when something was typed in the row since, `ExpandableRow` above) and announces in the section's
+      status line; a removal and (un)archiving move the row out of its
       list, so they close it without restoring focus, focus the section heading and announce ("Archived “Food”.",
       "Removed “Food” and moved 3 transactions to the new category “Meals”."). A kind change moves the row to the
       other kind's card: the row closes, that card is told through a window event (`categories:moved`,
@@ -1964,13 +2000,14 @@ appends "Its budget was removed." when it was.
   "Not set" on the right and the meter under it; its panel is the budget form + Cancel. Every expense row with a
   budget shows "Budget:" (visually hidden) + the meter on a line of its own (the row button wraps, `flex-wrap`,
   indented to the name). The open row's **budget form** (`BudgetForm`, after the rename / colour form): label "Monthly
-  budget for “Food”" (overall: "… for all spending"), the amount (`inputMode="decimal"`, echoed after a refused
-  save), the currency (a `Select` keyed on its value when there are several held currencies, "Budget currency" for
+  budget for “Food”" (overall: "… for all spending"), the amount (`inputMode="decimal"`; what is typed stays after an
+  answer), the currency (a `Select` keyed on its value when there are several held currencies, "Budget currency" for
   screen readers; one currency: a hidden field and the code as text; it stays the one the form was opened with when a
   refresh brings a page in another currency), "Set budget" / "Save budget"; a note "Now
   €300.00 a month. The same amount every month, over all your wallets and groups; spending in other currencies is
   converted at each day's rate."; with a budget, "Remove the budget for Food" (ghost, danger, no confirm). Without
-  wallets: "Add a wallet to set a budget: …". Success closes the row and announces in the card's status line.
+  wallets: "Add a wallet to set a budget: …". Success closes the row (unless something was typed in it since) and
+  announces in the card's status line.
 - **Overview** `BudgetsCard` (`src/components/dashboard/budgets-card.tsx`), between the insight cards and Wallets /
   Latest when the account has a budget: heading "Budgets", a link to `/categories` (with the month in view)
   "Manage budgets" or "All budgets (N more)", then a grid (1 / 2 / 4 columns) of the overall budget ("All
@@ -2097,8 +2134,8 @@ per-bank presets) is **out of scope** for the app; the separate Statement Import
   (`12.00`, as the export writes it). Decimals may follow three digits only, and after them the currency's code, the sign
   the app writes for it (`lei`, `kr`) or a sign such as €; a cell that stands in quotes is never the rest of an amount. In
   a currency without decimals only three digits count, and only in a row shorter than the header (the export's rows are
-  not). Spaces before an opening quote are ignored when the quotes hold the whole cell; else (`, "Lunch" with Bob`) they
-  are text. Other broken quoting (a quote never closed, text after a closing quote) is a problem at that line; the reader then drops that record and resyncs on the next physical line, so the
+  not). Spaces around the quotes are ignored when these hold the whole cell (`"Food" , "a, b"`); else
+  (`, "Lunch" with Bob`) they are text. Other broken quoting (a quote never closed, text after a closing quote) is a problem at that line; the reader then drops that record and resyncs on the next physical line, so the
   rows after it are still checked and every problem shows in one preview (a broken header stops there). Amounts go through `parseAmount` with the wallet's
   currency (so `12,50` works and too many decimals is an error). Dates: `YYYY-MM-DD` or `DD.MM.YYYY`; anything
   else (e.g. slashes, which are ambiguous) is an error that says which formats are accepted.
@@ -2491,8 +2528,12 @@ type BrokenTransferRow = { direction; walletKey | null; currency | null; amountM
   default; no other form posts a file or long text): a larger declared `Content-Length` gets a 413 `text/plain`
   `REQUEST_TOO_LARGE_MESSAGE` ("The request is too large."). Requests without a `Content-Length` are left to Next's
   limit (a reverse proxy may re-chunk a body). Anything else that makes the action call fail shows its known cause
-  (`knownActionFailure`: the app was updated since the page was opened, or a proxy drops `Host`), else "The upload failed.
-  Check your connection (and any proxy upload limit)…". The panel's file input accepts `.zip` too, and the "What can be imported" disclosure links
+  (`knownActionFailure`: the app was updated since the page was opened, or a proxy drops `Host`), else for a preview "The
+  upload failed. Check your connection (and any proxy upload limit)…". An import that got no answer may be stored, and trying
+  again with duplicates not skipped would add everything twice: "No confirmation from the server: the import may or may not
+  have been saved. Preview it again with “Skip transactions that already exist” ticked to see what is missing."; the page is
+  refreshed once the server answers. An import that was refused or got no answer is said over the page when /data has been left
+  since. The panel's file input accepts `.zip` too, and the "What can be imported" disclosure links
   to the user guide `docs/IMPORTING.md` (on GitHub: the app does not serve its docs).
 - Rules settled while building:
   - **Archived wallets**: an import never adds a *new* entry to a wallet that is archived in the account, or that is
@@ -2999,7 +3040,7 @@ As built (step 2, interface):
   The "New group" form has the same colour radios: name, then a closed `<details>` "Move wallets into it" with the
   same checklist over every wallet (only when the account has a wallet), then Colour, then Add (on screen and in Tab
   order); a success resets the form, ticks included. The new-group form posts its Server Action as it is
-  (`useActionState(createGroupAction)`, the status line set from an effect), so it also works without JavaScript.
+  (`useActionDone(createGroupAction, …)`, the status line set from an effect), so it also works without JavaScript.
   The move form calls its action from a client wrapper, like rename (moving the last outside wallets in unmounts the
   form with the refreshed page, before an effect could run); a group's row only opens with JavaScript anyway.
   The page passes the card every wallet of the account (`listWallets` with `includeArchived`, no `groupId`, whatever
@@ -3285,13 +3326,13 @@ Vercel or any hosted platform; remove any create-next-app Vercel boilerplate (RE
   mismatch, logs `[origin-check] Refused a form post to <path>: the browser's Origin "<host>" does not match the
   host "<host>". A reverse proxy in front of the app must pass the original Host header or set X-Forwarded-Host
   (docs/SELF-HOSTING.md, "Behind a reverse proxy").` and answers 403: for a fetch action a `text/plain` body with
-  `HOST_MISMATCH_MESSAGE` (the Next.js client throws it as the error message; the entry form shows it above its
-  fields, any other form through `src/app/error.tsx`, the app's error boundary, under "Request refused"), for a form
+  `HOST_MISMATCH_MESSAGE` (the Next.js client throws it as the error message; a form of the signed-in app shows it like
+  any refusal, signing in and registering through `src/app/error.tsx`, the app's error boundary, under "Request refused"), for a form
   post without JavaScript a small self-contained HTML page with the same text. Everything else passes through
   unchanged. `serverActions.allowedOrigins` is not configured (the check would have to honour it too).
   The other failure with a known cause is a form sent from a page that was opened before the app was updated: the server
   does not know its actions any more. `knownActionFailure(err)` (`src/lib/action-failure.ts`) gives the message for
-  both, or null; the entry form, the import panel and the error page show it. The error page then says "This page is out
+  both, or null; the forms, the import panel and the error page show it. The error page then says "This page is out
   of date" with a "Reload" button. `src/app/error.tsx` shows "Something went wrong" + "Try again" (`retry()`) for any other error.
 - **Password reset script.** The image also holds `/app/scripts/reset-password.mjs` (see Auth → "Forgotten
   password"); the Dockerfile copies it and fails the build if `node_modules/pg` is missing from the standalone output.

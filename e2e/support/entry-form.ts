@@ -56,6 +56,24 @@ export async function holdPosts(
   return () => release();
 }
 
+/**
+ * The server gets every form post at once, and its answer is held back; `lose` drops it (a broken connection), and `received`
+ * waits until the server has had one post.
+ */
+export async function holdAnswers(page: Page) {
+  let lose = () => {};
+  const gate = new Promise<void>((resolve) => (lose = resolve));
+  let posts = 0;
+  await page.route("**/*", async (route) => {
+    if (route.request().method() !== "POST") return route.continue();
+    await route.fetch();
+    posts++;
+    await gate;
+    await route.abort("connectionreset");
+  });
+  return { lose: () => lose(), received: () => expect.poll(() => posts).toBe(1) };
+}
+
 /** The user's stored entries, newest first: [amount in minor units, note]. */
 export const stored = async (userId: number) =>
   (await listTransactions(userId)).items.sort((a, b) => b.id - a.id).map((t) => [t.amountMinor, t.note]);

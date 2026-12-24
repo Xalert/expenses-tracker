@@ -2,7 +2,19 @@ import type { Locator, Page } from "@playwright/test";
 import { addDays } from "@/lib/dates";
 import { createCategory } from "@/server/categories";
 import { deleteTransaction, listTransactions } from "@/server/transactions";
-import { addDialog, amount, editor, holdPosts, note, openAddDialog, openDuplicate, pick, stored, wallets } from "./support/entry-form";
+import {
+  addDialog,
+  amount,
+  editor,
+  holdAnswers,
+  holdPosts,
+  note,
+  openAddDialog,
+  openDuplicate,
+  pick,
+  stored,
+  wallets,
+} from "./support/entry-form";
 import { expect, holdScripts, hydrated, outdatePage, test } from "./support/fixtures";
 import { seedEntry, seedTransfer, todayISO } from "./support/seed";
 
@@ -13,6 +25,7 @@ const received = (form: Locator) => form.locator('input[name="receivedAmount"]')
 const tags = (form: Locator) => form.getByRole("textbox", { name: "Tags" });
 const keepOpen = (dialog: Locator) => dialog.getByText("Keep open for another").click();
 const alert = (form: Locator) => form.getByRole("alert");
+const dismiss = (where: Page | Locator) => where.getByRole("button", { name: "Dismiss" });
 
 /** The server gets the post and saves; its answer is lost on the way (a dropped connection, a proxy that gave up). */
 async function loseAnswers(page: Page) {
@@ -40,10 +53,96 @@ test.describe("the next entry is being typed", () => {
     release();
     await expect(alert(dialog)).toHaveText("The expense of 12.34 was not saved. Choose a category.");
     await expect(amount(dialog)).toBeFocused();
-    // It is about the entry before, and over once the next one is saved.
+    // It is about the entry before, and stands until the user has seen it: the next one being saved does not store that one.
     await amount(dialog).press("Enter");
     await expect(dialog.getByRole("status")).toHaveText("Moved €20.00 from Bank to Cash");
+    await expect(alert(dialog)).toHaveText("The expense of 12.34 was not saved. Choose a category.");
+    await dismiss(dialog).click();
     await expect(alert(dialog)).toHaveCount(0);
+    await expect(amount(dialog)).toBeFocused();
+  });
+
+  test("R4-2: that an entry was not saved is in view where the next one is typed, until it is dismissed @phone", async ({ signedIn: page, user }) => {
+    await wallets(user.id);
+    await page.goto("/transactions");
+    const dialog = await openAddDialog(page);
+    await keepOpen(dialog);
+    await pick(dialog, "Food");
+    await amount(dialog).fill("12.34");
+    const release = await holdPosts(page, (route) => route.abort("connectionreset")); // it never reaches the server
+    await dialog.getByRole("button", { name: "Add expense" }).click();
+    await page.keyboard.type("50");
+    await note(dialog).click();
+    await page.keyboard.type("bus");
+    release();
+    await expect(alert(dialog)).toContainText("The expense of 12.34 may or may not have been saved");
+    await expect(alert(dialog)).toBeInViewport({ ratio: 1 });
+    await page.unroute("**/*");
+    await dialog.getByRole("button", { name: "Add expense" }).click();
+    await expect(dialog.getByRole("status")).toHaveText("Added €50.00 to Food");
+    await expect(alert(dialog)).toBeInViewport({ ratio: 1 });
+    // With the keyboard: the button goes, and the focus stays in the form.
+    await dismiss(dialog).press("Enter");
+    await expect(alert(dialog)).toHaveCount(0);
+    await expect(amount(dialog)).toBeFocused();
+    expect(await stored(user.id)).toEqual([[5_000, "bus"]]);
+  });
+
+  test("R4-13: what is wrong with a refused amount is not said of the next one, nor while that is saved", async ({ signedIn: page, user }) => {
+    await wallets(user.id);
+    await page.goto("/transactions");
+    const dialog = await openAddDialog(page);
+    await keepOpen(dialog);
+    await pick(dialog, "Food");
+    await amount(dialog).fill("12.345");
+    let release = await holdPosts(page);
+    await amount(dialog).press("Enter");
+    await page.keyboard.type("50");
+    release();
+    await expect(alert(dialog)).toHaveText("The expense of 12.345 was not saved. Enter a valid amount in EUR (up to 2 decimals).");
+    await expect(amount(dialog)).not.toHaveAttribute("aria-invalid", "true");
+    await page.unroute("**/*");
+    release = await holdPosts(page);
+    await amount(dialog).press("Enter");
+    await expect(dialog.getByRole("button", { name: "Saving…" })).toBeVisible();
+    await expect(amount(dialog)).not.toHaveAttribute("aria-invalid", "true");
+    release();
+    await expect(dialog.getByRole("status")).toHaveText("Added €50.00 to Food");
+  });
+
+  test("R4-10: a save is confirmed, also when the kind has been switched meanwhile", async ({ signedIn: page, user }) => {
+    await wallets(user.id);
+    await page.goto("/transactions");
+    const dialog = await openAddDialog(page);
+    await keepOpen(dialog);
+    await pick(dialog, "Food");
+    await amount(dialog).fill("12.34");
+    const release = await holdPosts(page);
+    await amount(dialog).press("Enter");
+    await pick(dialog, "Transfer");
+    release();
+    await expect(dialog.getByRole("status")).toHaveText("Added €12.34 to Food");
+    expect(await stored(user.id)).toEqual([[1_234, null]]);
+  });
+
+  test("R4-4: an entry refused while its dialog closes is named over the page, until it is dismissed @phone", async ({ signedIn: page, user }) => {
+    await wallets(user.id);
+    await page.goto("/transactions");
+    const dialog = await openAddDialog(page);
+    await amount(dialog).fill("12.34"); // no category: refused
+    const release = await holdPosts(page);
+    await amount(dialog).press("Enter");
+    await page.keyboard.press("Escape");
+    release();
+    await expect(dialog).toBeHidden();
+    const said = alert(page.locator("body")).filter({ hasText: "was not saved" });
+    await expect(said).toHaveText("The expense of 12.34 was not saved. Choose a category.");
+    await expect(said).toBeInViewport({ ratio: 1 });
+    await page.getByRole("link", { name: "Wallets", exact: true }).first().click();
+    await expect(page.getByRole("heading", { level: 1, name: "Wallets" })).toBeVisible();
+    await expect(said).toBeInViewport({ ratio: 1 });
+    await dismiss(page).click();
+    await expect(said).toHaveCount(0);
   });
 
   test("R2-FORM-1: a missing answer is said, also when the other kind's fields are shown by then", async ({ signedIn: page, user }) => {
@@ -253,6 +352,171 @@ test.describe("rows of a list", () => {
     await expect(row("first")).toContainText("€20.00");
   });
 
+  test("R4-1: a row opened again while its save runs does not put the old amount back", async ({ signedIn: page, user }) => {
+    const { row, release } = await savingTheFirst(page, user.id);
+    await editor(page).getByRole("button", { name: "Cancel" }).click();
+    await row("first").click();
+    release();
+    await expect(row("first")).toContainText("€20.00");
+    await expect(amount(editor(page))).toHaveValue("20.00");
+    await note(editor(page)).fill("first, corrected");
+    await editor(page).getByRole("button", { name: "Save" }).click();
+    await expect(row("first, corrected")).toBeVisible();
+    expect(await stored(user.id)).toContainEqual([2_000, "first, corrected"]);
+  });
+
+  test("R4-1: nor any other field of it; what has been typed since stays", async ({ signedIn: page, user }) => {
+    const { bank } = await wallets(user.id);
+    await seedEntry(user.id, { walletId: bank.id, kind: "expense", category: "Food", amountMinor: 1_234, note: "lunch", tags: ["old"] });
+    await page.goto("/transactions");
+    await hydrated(page);
+    const row = page.getByRole("button", { name: /lunch/ });
+    await row.click();
+    await pick(editor(page), "Bills");
+    await pick(editor(page), "Cash");
+    await tags(editor(page)).fill("work");
+    const release = await holdPosts(page);
+    await editor(page).getByRole("button", { name: "Save" }).click();
+    await editor(page).getByRole("button", { name: "Cancel" }).click();
+    await row.click();
+    await expect(editor(page).getByRole("radio", { name: "Food" })).toBeChecked();
+    await note(editor(page)).fill("lunch with Bob");
+    release();
+    await expect(row).toContainText("Bills");
+    await expect(editor(page).getByRole("radio", { name: "Bills" })).toBeChecked();
+    await expect(editor(page).getByRole("radio", { name: "Cash" })).toBeChecked();
+    await expect(tags(editor(page))).toHaveValue("work");
+    await expect(note(editor(page))).toHaveValue("lunch with Bob");
+    await editor(page).getByRole("button", { name: "Save" }).click();
+    await expect(page.getByRole("button", { name: /lunch with Bob/ })).toBeVisible();
+    const [entry] = (await listTransactions(user.id)).items;
+    expect([entry.categoryName, entry.walletName, entry.tags, entry.note]).toEqual(["Bills", "Cash", ["work"], "lunch with Bob"]);
+    // A pill that the form has set answers to a click like any other.
+    await page.getByRole("button", { name: /lunch with Bob/ }).click();
+    await pick(editor(page), "Food");
+    await editor(page).getByRole("button", { name: "Save" }).click();
+    await expect.poll(async () => (await listTransactions(user.id)).items[0].categoryName).toBe("Food");
+  });
+
+  test("R4-1: nor the sides and the amounts of a transfer", async ({ signedIn: page, user }) => {
+    const { bank, cash, usd } = await wallets(user.id);
+    await seedTransfer(user.id, { fromWalletId: bank.id, toWalletId: cash.id, amountMinor: 500, note: "savings" });
+    await page.goto("/transactions");
+    await hydrated(page);
+    const row = page.getByRole("button", { name: /savings/ }).first();
+    await row.click();
+    const from = editor(page).getByLabel("From", { exact: true });
+    const to = editor(page).getByLabel("To", { exact: true });
+    await from.selectOption(String(cash.id));
+    await to.selectOption(String(usd.id));
+    await amount(editor(page)).fill("30");
+    await received(editor(page)).fill("33");
+    const release = await holdPosts(page);
+    await editor(page).getByRole("button", { name: "Save" }).click();
+    await editor(page).getByRole("button", { name: "Cancel" }).click();
+    await row.click();
+    await expect(amount(editor(page))).toHaveValue("5.00");
+    release();
+    await expect(amount(editor(page))).toHaveValue("30.00");
+    await expect(received(editor(page))).toHaveValue("33.00");
+    await expect(from).toHaveValue(String(cash.id));
+    await expect(to).toHaveValue(String(usd.id));
+  });
+
+  test("R4-15: what is typed in a row while it is being saved stays, and so does the row", async ({ signedIn: page, user }) => {
+    const { row, release } = await savingTheFirst(page, user.id);
+    await note(editor(page)).click();
+    await page.keyboard.press("ControlOrMeta+a");
+    await page.keyboard.type("lun");
+    release();
+    await expect(row("first")).toContainText("€20.00");
+    await expect(page.getByRole("status").filter({ hasText: "Saved €20.00 · Food" })).toHaveCount(1);
+    // On the closed row's button the "n" would open the Add dialog.
+    await page.keyboard.type("ch now");
+    await expect(note(editor(page))).toHaveValue("lunch now");
+    await editor(page).getByRole("button", { name: "Save" }).click();
+    await expect(editor(page)).toHaveCount(0);
+    expect(await stored(user.id)).toContainEqual([2_000, "lunch now"]);
+  });
+
+  test("R4-15: so does a day chosen while it is being saved", async ({ signedIn: page, user }) => {
+    const { row, release } = await savingTheFirst(page, user.id);
+    await editor(page).getByRole("button", { name: "Yesterday" }).click();
+    release();
+    await expect(row("first")).toContainText("€20.00");
+    await expect(editor(page).getByRole("button", { name: "Yesterday" })).toHaveAttribute("aria-pressed", "true");
+  });
+
+  test("R4-2: a refused save is said in view of the user who has gone on to the note of its row @phone", async ({ signedIn: page, user }) => {
+    const { release } = await savingTheFirst(page, user.id, "20.005");
+    await note(editor(page)).click();
+    await page.keyboard.type("!");
+    release();
+    const said = alert(editor(page)).filter({ hasText: "The expense of 20.005 was not saved." });
+    await expect(said).toBeInViewport({ ratio: 1 });
+    await expect(note(editor(page))).toBeFocused();
+  });
+
+  test("R4-4: a refused save is said when the month has been changed meanwhile", async ({ signedIn: page, user }) => {
+    const { release } = await savingTheFirst(page, user.id, "20.005");
+    await page.getByRole("link", { name: /^Previous month/ }).first().click();
+    release();
+    await expect(page).toHaveURL(/month=/);
+    await expect(alert(page.locator("body")).filter({ hasText: "was not saved" })).toHaveText(
+      "The expense of 20.005 was not saved. Enter a valid amount in EUR (up to 2 decimals).",
+    );
+  });
+
+  test("R4-6: a refused save takes no focus from the search being typed", async ({ signedIn: page, user }) => {
+    const { release } = await savingTheFirst(page, user.id, "20.005");
+    const search = page.getByRole("searchbox", { name: "Search notes" });
+    await search.click();
+    await page.keyboard.type("sec");
+    release();
+    await expect(editor(page).getByText("Enter a valid amount in EUR (up to 2 decimals).").first()).toBeVisible();
+    await page.keyboard.type("ond");
+    await expect(search).toHaveValue("second");
+  });
+
+  test("R4-7: a refusal is over once the corrected entry is saved", async ({ signedIn: page, user }) => {
+    const { row, release } = await savingTheFirst(page, user.id, "20.005");
+    await editor(page).getByRole("button", { name: "Cancel" }).click();
+    await row("first").click();
+    release();
+    const said = page.locator("main").getByRole("alert");
+    await expect(said).toHaveText("The expense of 20.005 was not saved. Enter a valid amount in EUR (up to 2 decimals).");
+    await amount(editor(page)).fill("20.50");
+    await editor(page).getByRole("button", { name: "Save" }).click();
+    await expect(row("first")).toContainText("€20.50");
+    await expect(editor(page)).toHaveCount(0);
+    await expect(said).toHaveCount(0);
+  });
+
+  test("R4-11: two rows saved with the same words are both read out", async ({ signedIn: page, user }) => {
+    const { row, release } = await savingTheFirst(page, user.id);
+    const saved = "Saved €20.00 · Food";
+    const status = page.getByRole("status").filter({ hasText: saved });
+    await page.evaluate((words) => {
+      const heard: string[] = [];
+      Object.assign(window, { heard });
+      new MutationObserver((records) => {
+        for (const { target } of records) {
+          const region = (target instanceof Element ? target : target.parentElement)?.closest('[role="status"]');
+          if (region?.textContent === words) heard.push(words);
+        }
+      }).observe(document.body, { childList: true, subtree: true, characterData: true });
+    }, saved);
+    const heard = () => page.evaluate(() => (window as unknown as { heard: string[] }).heard.length);
+    release();
+    await expect(status).toHaveCount(1);
+    expect(await heard()).toBe(1);
+    await row("second").click();
+    await amount(editor(page)).fill("20");
+    await editor(page).getByRole("button", { name: "Save" }).click();
+    await expect(row("second")).toContainText("€20.00");
+    await expect.poll(heard).toBe(2);
+  });
+
   test("R2-FORM-1: a refused save is said under its row when another row has been opened since", async ({ signedIn: page, user }) => {
     const { row, release } = await savingTheFirst(page, user.id, "20.005");
     await row("second").click();
@@ -298,6 +562,38 @@ test.describe("no answer came", () => {
     await page.unroute("**/*");
     await editor(page).getByRole("button", { name: "Cancel" }).click();
     await expect(page.getByRole("button", { name: /lunch/ })).toContainText("€20.00");
+  });
+
+  test("R4-4: whoever has closed the dialog while the save ran sees what was saved, and that no answer came", async ({ signedIn: page, user }) => {
+    await wallets(user.id);
+    await page.goto("/transactions");
+    const dialog = await openAddDialog(page);
+    await pick(dialog, "Food");
+    await note(dialog).fill("lunch");
+    await amount(dialog).fill("12.34");
+    const answers = await holdAnswers(page);
+    await amount(dialog).press("Enter");
+    await answers.received();
+    await page.keyboard.press("Escape");
+    answers.lose();
+    await expect(dialog).toBeHidden();
+    await expect(page.getByRole("button", { name: /lunch/ })).toBeVisible({ timeout: 8_000 });
+    await expect(alert(page.locator("body")).filter({ hasText: "may or may not" })).toContainText("The expense of 12.34");
+  });
+
+  test("R4-12: a new category that was saved can be chosen", async ({ signedIn: page, user }) => {
+    await wallets(user.id);
+    await page.goto("/transactions");
+    const dialog = await openAddDialog(page);
+    await amount(dialog).fill("12.34");
+    await dialog.getByRole("button", { name: "+ New category" }).click();
+    await dialog.getByLabel("New expense category name").fill("Books");
+    await loseAnswers(page);
+    await page.keyboard.press("Enter");
+    await expect(dialog.getByText(/Check before you try again/)).toBeVisible();
+    await page.unroute("**/*");
+    await expect(dialog.getByRole("radio", { name: "Books" })).toHaveCount(1, { timeout: 8_000 });
+    await expect(amount(dialog)).toHaveValue("12.34");
   });
 
   test("R2-FORM-2: without a connection the page stays, and shows what was saved once it is back", async ({ signedIn: page, context, user }) => {
@@ -448,6 +744,36 @@ test.describe("before the scripts have loaded", () => {
     });
   }
 
+  for (const from of ["Expense", "Transfer"] as const) {
+    const to = from === "Expense" ? "Transfer" : "Expense";
+    for (const how of ["sent", "switched only"] as const) {
+      test(`R4-8: the wallet chosen in the form of the ${from.toLowerCase()} is that of the ${to.toLowerCase()} (${how})`, async ({ signedIn: page, user }) => {
+        const { cash } = await wallets(user.id);
+        const release = await holdScripts(page);
+        await page.goto(`/transactions/new?kind=${from.toLowerCase()}`, { waitUntil: "commit" });
+        const main = page.locator("main");
+        const source = main.getByLabel("From", { exact: true });
+        if (from === "Expense") await pick(main, "Cash");
+        else await source.selectOption(String(cash.id));
+        await pick(main, to);
+        if (how === "sent") {
+          await amount(main).fill("20");
+          await main.getByRole("button", { name: `Add ${from.toLowerCase()}` }).click();
+          await expect(alert(main)).toContainText("Check the entry and save it again.");
+        }
+        release();
+        await hydrated(page);
+        await expect(main.getByRole("radio", { name: to })).toBeChecked();
+        if (to === "Transfer") {
+          await expect(source).toHaveValue(String(cash.id));
+          await expect(main.getByLabel("To", { exact: true })).not.toHaveValue(String(cash.id));
+        } else {
+          await expect(main.getByRole("radio", { name: "Cash" })).toBeChecked();
+        }
+      });
+    }
+  }
+
   test("R2-FORM-14: a balance typed into Reconcile stays when a date is chosen", async ({ signedIn: page, user }) => {
     const { bank } = await wallets(user.id);
     const release = await holdScripts(page);
@@ -505,6 +831,8 @@ test("R2-FORM-13: Escape that ends an input method's composition closes neither 
 });
 
 test.describe("a page left open overnight", () => {
+  test.use({ allowConsoleErrors: [/Failed to load resource|due to access control checks/] });
+
   /** The page is put away and taken up again a day later (its clock only; the server's stays). */
   async function nextDay(page: Page) {
     await page.clock.fastForward("24:00:00");
@@ -540,6 +868,33 @@ test.describe("a page left open overnight", () => {
     await dialog.getByRole("button", { name: "Add expense" }).click();
     await expect.poll(() => dates(user.id)).toEqual([todayISO()]);
   });
+
+  for (const how of ["refused", "unanswered", "a draft"] as const) {
+    test(`R4-3: nor does one that was sent before midnight, or left and taken up again, change its day (${how})`, async ({ signedIn: page, user, context }) => {
+      await wallets(user.id);
+      await page.clock.install();
+      await page.goto("/transactions");
+      let dialog = await openAddDialog(page);
+      await amount(dialog).fill("12.50");
+      if (how !== "refused") await pick(dialog, "Food");
+      if (how === "a draft") {
+        await dialog.getByRole("link", { name: "Manage categories" }).click();
+        await expect(page.getByRole("heading", { level: 1, name: "Categories" })).toBeVisible();
+        dialog = await openAddDialog(page);
+        await expect(amount(dialog)).toHaveValue("12.50");
+      } else {
+        if (how === "unanswered") await context.setOffline(true);
+        await dialog.getByRole("button", { name: "Add expense" }).click();
+        await expect(dialog.getByText(how === "refused" ? "Choose a category." : /Check before you try again/)).toBeVisible();
+        await context.setOffline(false);
+      }
+      await nextDay(page);
+      await expect(day(dialog, "Yesterday")).toHaveAttribute("aria-pressed", "true");
+      if (how === "refused") await pick(dialog, "Food");
+      await dialog.getByRole("button", { name: "Add expense" }).click();
+      await expect.poll(() => dates(user.id)).toEqual([todayISO()]);
+    });
+  }
 
   test("FORM-27: “Today” in a row that is opened then is the new day", async ({ signedIn: page, user }) => {
     const { bank } = await wallets(user.id);

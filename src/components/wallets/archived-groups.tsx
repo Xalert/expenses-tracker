@@ -63,6 +63,7 @@ export function ArchivedGroups({ groups, wallets }: { groups: WalletGroupView[];
                   label="Unarchive"
                   pendingLabel="Unarchiving…"
                   buttonClassName="max-sm:h-11!"
+                  about={[`The group “${g.name}”`, "unarchived"]}
                 />
                 {g.walletCount === 0 && (
                   <ArchivedGroupButton
@@ -72,6 +73,7 @@ export function ArchivedGroups({ groups, wallets }: { groups: WalletGroupView[];
                     variant="ghost"
                     confirmMessage={`Delete the group “${g.name}”? It has no wallets.`}
                     buttonClassName="text-danger! hover:bg-danger-soft! max-sm:h-11!"
+                    about={[`The group “${g.name}”`, "deleted"]}
                   />
                 )}
               </div>

@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useActionState, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import type { CategoryOption, WalletOption } from "@/components/transactions/entry-form";
 import {
   BigAmount,
@@ -16,8 +16,9 @@ import {
   SubmitButton,
   buttonClasses,
 } from "@/components/ui";
+import { useActionDone } from "@/components/ui/use-action-done";
 import { useFocusInvalid } from "@/components/ui/use-focus-invalid";
-import { initialFormState, type FormState } from "@/lib/form";
+import type { FormState } from "@/lib/form";
 import { RECURRING_FREQUENCY_VALUES, unitLabel, type Frequency } from "@/lib/recurrence";
 
 export type RecurringFormDefaults = {
@@ -69,7 +70,7 @@ export function RecurringForm({
   /** The user's today (`todayInZone`), for the date pickers. */
   today: string;
 }) {
-  const [state, formAction] = useActionState(action, initialFormState);
+  const [state, formAction] = useActionDone(action, ["The repeating entry", "saved"]);
   const v = state.values ?? {};
   const err = state.fieldErrors ?? {};
   const pick = (name: keyof RecurringFormDefaults) => v[name] ?? String(defaults[name]);

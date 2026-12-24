@@ -21,6 +21,7 @@ vi.mock("@/app/(app)/categories/actions", () => ({
 vi.mock("@/lib/auth", () => ({ createSession: async () => {} }));
 vi.mock("next/headers", () => ({ headers: async () => new Headers({ "x-forwarded-for": "203.0.113.7" }) }));
 vi.mock("next/navigation", () => ({
+  useRouter: () => ({ back() {}, refresh() {}, push() {} }),
   redirect: (url: string) => {
     throw new Error(`redirect ${url}`);
   },

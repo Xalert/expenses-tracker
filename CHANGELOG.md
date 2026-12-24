@@ -13,7 +13,7 @@ the last tag are used instead) and starts a new one. See [`docs/DEVELOPMENT.md`]
   - Import: choosing other files while a preview is being prepared no longer shows the old preview for the new files.
   - Import: a CSV row whose cells have moved one column over is refused, with what to do about it: one with more cells
     than the header, one with an amount written `12,50` without quotes (it was stored as 12.00 in a category "50"), sent or
-    received, and an expense or income with a receiving wallet. A cell in quotes may follow a space.
+    received, and an expense or income with a receiving wallet. A cell in quotes may stand between spaces.
   - Import: a CSV in an old encoding (Excel's plain "CSV" on Windows) is refused with what to do about it; its accented
     letters used to be destroyed. Excel's "Unicode Text" can be read.
   - Import: a file you corrected can be chosen again without reloading the page, and the confirmed import is the one
@@ -64,13 +64,21 @@ the last tag are used instead) and starts a new one. See [`docs/DEVELOPMENT.md`]
     the list of another group's wallet keeps its filters in a month without entries.
   - Adding entries with "Keep open for another": the next one can be typed while the last one is being saved (125.50 could be
     stored as 50), and a saved duplicate's amount and note no longer come back.
-  - Entry form: when a save gets no answer (no connection, a restart or an update of the server), what was typed stays and a
-    message says that the save was not confirmed; it used to end on an error page. The list then shows what was stored as
-    soon as the server answers again. "Manage categories" and Back no longer end on an empty page, and what was typed before
+  - Forms: when a save gets no answer (no connection, a restart or an update of the server), what was typed stays and a
+    message says that the save was not confirmed; it used to end on an error page. The page then shows what was stored as
+    soon as the server answers again. An import that got no answer is no longer called failed: it may be there.
+  - Forms: a save that is refused after you have closed its row or menu, or gone to another page, says so there: an import, a
+    password that was not changed, a budget.
+  - Entry form: "Manage categories" and Back no longer end on an empty page, and what was typed before
     is not shown to the next person who signs in in that tab.
   - Entry form: a save that is refused when you are already typing the next entry, or have opened another row, names the
-    entry it is about and leaves what you are typing alone. An Add form left open overnight no longer stores "Today" under
-    the day before.
+    entry it is about and leaves what you are typing alone. The message stays in view until you dismiss it, also when you
+    have closed the form or gone to another page. An Add form left open overnight no longer stores "Today" under the day
+    before.
+  - Rows that open in place (transactions, categories, tags, wallet groups): what you type while a save is still running
+    stays, and so does the row; it used to close and drop it. A row opened again before its save was done no longer shows
+    the old values.
+  - In Safari, searching the page for a word no longer scrolls the title of the Add dialog out of reach.
   - On the full Add page the Add button and N no longer empty the form, and what is chosen before the page has finished
     loading counts. Duplicating an entry of an archived wallet no longer offers its amount in another currency. Expense,
     Income and Transfer on a wallet's page open that form for that wallet, no longer an older draft.
@@ -90,7 +98,7 @@ the last tag are used instead) and starts a new one. See [`docs/DEVELOPMENT.md`]
   - Deleting an account while another tab is saving no longer fails, and saving an entry that is being deleted no longer
     ends in an error page.
   - Archiving or deleting a wallet or a group, editing a group and setting a budget say why when they are refused.
-  - A page that was open while the app was updated says so when it cannot save or import, and offers to reload; the import
+  - A page that was open while the app was updated says so when it cannot save or import, and asks for a reload; the import
     panel used to blame the connection, and other forms said only "Something went wrong".
   - Statement Importer (once its page is published again): forint and similar amounts are written the way the app reads
     them in every browser; a payment that two statements of one account share is offered once, also when Claude read one

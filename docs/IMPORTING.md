@@ -184,6 +184,10 @@ the CSV. **Import** takes the files as the preview read them and re-checks every
 account as it is at that moment. If something changed in between (another tab, another device), the confirmation says
 so and lists the numbers that differ from the preview.
 
+"No confirmation from the server" means that the connection broke while the import was running: it may have been saved or
+not, but never in part. Preview the same files again with **Skip transactions that already exist** on: if everything is
+skipped, the import is there.
+
 ## Problems the preview reports
 
 Problems name the file (when there are several) and the line, for example `Line 12 — amount: “1.005” is not a valid

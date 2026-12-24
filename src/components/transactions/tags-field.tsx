@@ -70,6 +70,12 @@ export function TagsField({
 }) {
   const hydrated = useHydrated();
   const [value, setValue] = useState(defaultValue);
+  // The entry being edited has got other tags (see `EntryForm`): a field that nobody has changed takes them.
+  const [given, setGiven] = useState(defaultValue);
+  if (given !== defaultValue) {
+    setGiven(defaultValue);
+    if (value === given) setValue(defaultValue);
+  }
   // Opened by focus or typing, and then left open: a pill click must not race the input's blur (WebKit does not
   // focus a clicked button, so the blur would arrive with no related target).
   const [open, setOpen] = useState(defaultValue.trim() !== "");
@@ -81,7 +87,7 @@ export function TagsField({
     if (typed === undefined || typed === defaultValue) return;
     setValue(typed);
     setOpen(true);
-    // Once, on mount: a later `defaultValue` does not apply to a mounted field.
+    // Once, on mount: a later `defaultValue` is taken up above.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   const names = splitTagInput(value);

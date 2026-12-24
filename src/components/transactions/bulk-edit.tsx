@@ -4,7 +4,6 @@ import Link from "next/link";
 import {
   createContext,
   startTransition,
-  useActionState,
   useContext,
   useEffect,
   useRef,
@@ -14,6 +13,7 @@ import {
 } from "react";
 import type { BulkState } from "@/app/(app)/transactions/bulk-actions";
 import { Button, Field, FormError, Input, Select, SubmitButton, buttonClasses } from "@/components/ui";
+import { useActionDone } from "@/components/ui/use-action-done";
 import { useHydrated } from "@/components/ui/use-hydrated";
 import { deleteConfirmText, selectionText } from "@/lib/bulk-result";
 import { cn } from "@/lib/cn";
@@ -70,7 +70,7 @@ export function BulkEditProvider({
   preselectAll?: boolean;
   children: ReactNode;
 }) {
-  const [state, formAction, pending] = useActionState(action, {} as BulkState);
+  const [state, formAction, pending] = useActionDone(action, ["The bulk edit", "applied"]);
   return (
     <BulkContext.Provider value={{ state, preselectAll }}>
       <BulkBar {...bar} state={state} formAction={formAction} pending={pending} />

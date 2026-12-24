@@ -1,16 +1,15 @@
 "use client";
 
-import { useActionState } from "react";
 import { Field, Input, SubmitButton } from "@/components/ui";
+import { useActionDone } from "@/components/ui/use-action-done";
 import { useFocusInvalid } from "@/components/ui/use-focus-invalid";
 import { MIN_PASSWORD_LENGTH } from "@/lib/constants";
-import { initialFormState } from "@/lib/form";
 import { changePasswordAction } from "./actions";
 import { FormStatus, resultKey } from "./form-status";
 
 /** The change-password form. `username` only feeds a hidden input so password managers pick the right account. */
 export function ChangePasswordForm({ username }: { username: string }) {
-  const [state, formAction] = useActionState(changePasswordAction, initialFormState);
+  const [state, formAction] = useActionDone(changePasswordAction, ["Your password", "changed"]);
   const formRef = useFocusInvalid(state);
   const err = state.fieldErrors ?? {};
 

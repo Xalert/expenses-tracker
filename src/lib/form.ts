@@ -18,6 +18,11 @@ export type FormState = {
 
 export const initialFormState: FormState = {};
 
+/** Why a save was refused, in one line: its field errors, else its message. */
+export function refusalText({ message, fieldErrors }: FormState): string {
+  return Object.values(fieldErrors ?? {}).join(" ") || (message ?? "");
+}
+
 /** Plain string values of a FormData (files ignored). Pass `omit` to drop secrets such as passwords. */
 export function formValues(formData: FormData, omit: string[] = []): Record<string, string> {
   const out: Record<string, string> = {};

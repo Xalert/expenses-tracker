@@ -61,6 +61,7 @@ export function WalletMenu({
   const trigger = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
   const menuId = useId();
+  const wallet = `The wallet “${walletName}”`;
   const close = useCallback(() => setOpen(false), []);
 
   const items = () => [...(panel.current?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? [])];
@@ -139,6 +140,7 @@ export function WalletMenu({
               size="md"
               role="menuitem"
               buttonClassName={plainItem}
+              about={[wallet, "unarchived"]}
               onDone={close}
             />
           ) : (
@@ -151,6 +153,7 @@ export function WalletMenu({
               role="menuitem"
               buttonClassName={plainItem}
               confirmMessage={`Archive “${walletName}”? It will be hidden from the Overview and pickers; its history stays.`}
+              about={[wallet, "archived"]}
               onDone={close}
             />
           )}
@@ -164,6 +167,7 @@ export function WalletMenu({
               role="menuitem"
               buttonClassName={cn(itemClass, "text-danger! hover:bg-danger-soft!")}
               confirmMessage={deleteWalletConfirm(walletName, recurringCount)}
+              about={[wallet, "deleted"]}
             />
           )}
         </div>

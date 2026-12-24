@@ -5,7 +5,8 @@
 
 export const CATEGORY_MOVED_EVENT = "categories:moved";
 
-export type CategoryMoved = { kind: "expense" | "income"; id: number; message: string };
+/** `focus` false: the user has gone on to something else by now, and the moved row does not take the focus. */
+export type CategoryMoved = { kind: "expense" | "income"; id: number; message: string; focus?: boolean };
 
 /** Tell the card of `kind` that category `id` moved into it (call after the server confirmed the change). */
 export function announceCategoryMoved(detail: CategoryMoved): void {

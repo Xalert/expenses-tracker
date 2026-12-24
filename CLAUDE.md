@@ -173,8 +173,12 @@ the Dockerfile's build stage and may import only what the standalone output ship
   shared component, use Tailwind's important suffix (`px-0!`).
 - **Forms after a failed Server Action:** React resets uncontrolled forms, and a `<select>` ignores a changed
   `defaultValue`. Echo the submitted `values` back and either `key` the select on its value or `key` the whole
-  form on the action result (both approaches are in the codebase). The entry form cancels the reset instead
-  (`onReset`), so that what is typed while a save runs stays.
+  form on the action result (both approaches are in the codebase). The entry form and the rename and
+  budget forms of rows cancel the reset instead (`onReset`), so that what is typed while a save runs stays.
+- **An answer can come when its form is gone** (row, menu or dialog closed, page left), or never. Forms of the signed-in app
+  use `useActionDone(action, ["The wallet “X”", "changed"])` instead of `useActionState`: a late refusal is said under the row
+  or over the page (`sayOnPage`), and no answer is a message on the form. Place the focus only when `focusIsFree` (SPEC,
+  "Answers that come late, or not at all").
 - **A dev page that renders but whose buttons do nothing** was opened under a hostname Next.js does not allow
   for dev scripts (it logs "Blocked cross-origin request to Next.js dev resource"). `next.config.ts` allows
   `localhost`, this machine's own LAN addresses and `ALLOWED_DEV_ORIGINS`. Plain `<form action>` pages still

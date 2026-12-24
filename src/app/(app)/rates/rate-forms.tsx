@@ -1,10 +1,10 @@
 "use client";
 
-import { useActionState, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { DatePicker, Field, Input, Select, SubmitButton } from "@/components/ui";
 import { useActionDone } from "@/components/ui/use-action-done";
 import { useFocusInvalid } from "@/components/ui/use-focus-invalid";
-import { initialFormState, type FormState } from "@/lib/form";
+import type { FormState } from "@/lib/form";
 import { FormStatus, resultKey } from "../account/form-status";
 import { deleteManualRateAction, setManualRateAction } from "./actions";
 
@@ -20,7 +20,7 @@ const RATE_REMOVED_EVENT = "rates:removed";
  * removed from the list above it.
  */
 export function RateForm({ currency, bases, today }: { currency: string; bases: string[]; today: string }) {
-  const [state, formAction] = useActionState(setManualRateAction, initialFormState);
+  const [state, formAction] = useActionDone(setManualRateAction, [`The rate for ${currency}`, "saved"]);
   const formRef = useFocusInvalid(state);
   const [removal, setRemoval] = useState<{ result: FormState; after: FormState } | null>(null);
   useEffect(() => {
@@ -80,7 +80,7 @@ export function RateForm({ currency, bases, today }: { currency: string; bases: 
 
 /** Removes one rate (a small form, so it works without JavaScript too). */
 export function DeleteRateButton({ id, label }: { id: number; label: string }) {
-  const [state, formAction] = useActionDone(deleteManualRateAction, (detail) =>
+  const [state, formAction] = useActionDone(deleteManualRateAction, [`The rate ${label}`, "removed"], (detail) =>
     window.dispatchEvent(new CustomEvent<FormState>(RATE_REMOVED_EVENT, { detail })),
   );
   return (

@@ -1,9 +1,13 @@
 "use client";
 
+import { unstable_rethrow, useRouter } from "next/navigation";
 import { useEffect, useRef, useState, useTransition, type DragEvent } from "react";
 import { previewImportAction, runImportAction, type ImportActionState } from "@/app/(app)/data/actions";
 import { Button, Card, FormError } from "@/components/ui";
+import { focusIsFree } from "@/components/ui/focus";
+import { sayOnPage } from "@/components/ui/page-notice";
 import { ChevronIcon } from "@/components/ui/picker-icons";
+import { useLateAnswer } from "@/components/ui/use-late-answer";
 import { knownActionFailure } from "@/lib/action-failure";
 import {
   IMPORT_MAX_BACKUP_BYTES,
@@ -14,6 +18,7 @@ import {
   importTooLargeMessage,
   mayBeBackupFile,
 } from "@/lib/constants";
+import { refreshWhenAnswered } from "@/lib/lost-answer";
 import type { ImportPreview } from "@/server/import";
 import { cn } from "@/lib/cn";
 import {
@@ -29,6 +34,19 @@ import {
 
 const MB = IMPORT_MAX_BYTES / 1024 / 1024;
 const BACKUP_MB = IMPORT_MAX_BACKUP_BYTES / 1024 / 1024;
+
+const LOST_PREVIEW_MESSAGE = "The upload failed. Check your connection (and any proxy upload limit) and try again.";
+
+/**
+ * The connection can break, or a proxy give up, while the server goes on writing: not "failed", since trying again adds
+ * everything twice when existing entries are not skipped.
+ */
+const LOST_IMPORT_MESSAGE =
+  "No confirmation from the server: the import may or may not have been saved. Preview it again with “Skip transactions that already exist” ticked to see what is missing.";
+
+/** Said of an import that was not stored, or may not be, once its page has been left. */
+const unfinishedImport = ({ error }: ImportActionState) =>
+  error ?? "Nothing was imported: your account changed after the preview. Preview the import again to see what is in the way.";
 
 /** The user guide to importing (formats, Spendee, time zones, limits); the app does not serve its docs itself. */
 export const IMPORTING_GUIDE_URL = "https://github.com/xalert/expenses-tracker/blob/main/docs/IMPORTING.md";
@@ -70,6 +88,7 @@ async function readFiles(files: File[]): Promise<{ contents: File[] } | { error:
  * discards the preview, also one still being prepared, and nothing can be changed while an import is being written, so
  * what is confirmed is always what was previewed. Several files are one import. Files come from the
  * (visually hidden, label-wrapped) file input or are dropped on the drop area; both just replace the selection.
+ * An import that is not stored is said over the page when /data has been left since.
  */
 export function ImportPanel({
   groupCount = 1,
@@ -94,13 +113,18 @@ export function ImportPanel({
   const current = useRef(0);
   /** What the preview read from the files; the confirmation sends it again, whatever became of them since. */
   const previewedFiles = useRef<File[]>([]);
+  const sectionRef = useRef<HTMLElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const resultRef = useRef<HTMLDivElement>(null);
+  const router = useRouter();
+  const { refused, shown } = useLateAnswer<ImportActionState>((answer) => sayOnPage(unfinishedImport(answer)));
 
   // Move focus to the outcome so screen readers read it and keyboard users land next to the next action.
   useEffect(() => {
-    if (state) resultRef.current?.focus();
-  }, [state]);
+    if (!state) return;
+    shown(state);
+    if (focusIsFree(sectionRef.current)) resultRef.current?.focus();
+  }, [state, shown]);
 
   const totalBytes = files.reduce((n, f) => n + f.size, 0);
   // One .json or .zip may be a backup, which has its own, larger limit; the server checks what it really is.
@@ -139,11 +163,23 @@ export function ImportPanel({
     const request = ++current.current;
     setStep(kind);
     setPreviewed(confirmed);
+    /**
+     * After an `await` a state update is no longer part of the transition. Without one of its own it would show for a moment
+     * before the page that has been waiting for this answer replaces the panel, and count as shown.
+     */
+    const answer = (next: ImportActionState) =>
+      startTransition(() => {
+        setState(next);
+        if (next.result?.imported) {
+          setFiles([]);
+          setUnpairedAsEntries(false);
+        }
+      });
     startTransition(async () => {
       if (kind === "preview") {
         const read = await readFiles(files);
         if (request !== current.current) return;
-        if ("error" in read) return setState(read);
+        if ("error" in read) return answer(read);
         previewedFiles.current = read.contents;
       }
       const fd = new FormData();
@@ -155,23 +191,24 @@ export function ImportPanel({
       try {
         const next = await (kind === "preview" ? previewImportAction(fd) : runImportAction(fd));
         if (request !== current.current) return;
-        setState(next);
-        if (next.result?.imported) {
-          setFiles([]);
-          setUnpairedAsEntries(false);
-          if (inputRef.current) inputRef.current.value = "";
-        }
+        if (next.result?.imported && inputRef.current) inputRef.current.value = "";
+        if (kind === "import" && !next.result?.imported) refused(next);
+        answer(next);
       } catch (err) {
+        unstable_rethrow(err);
         if (request !== current.current) return;
         // src/proxy.ts refuses an oversized upload with this exact message (a text/plain 413 the client turns into
         // an Error); anything else without a known cause is a connection or proxy problem.
-        setState({
-          error:
-            err instanceof Error && err.message === IMPORT_TOO_LARGE_MESSAGE
-              ? IMPORT_TOO_LARGE_MESSAGE
-              : (knownActionFailure(err) ??
-                "The upload failed. Check your connection (and any proxy upload limit) and try again."),
-        });
+        const cause =
+          err instanceof Error && err.message === IMPORT_TOO_LARGE_MESSAGE
+            ? IMPORT_TOO_LARGE_MESSAGE
+            : knownActionFailure(err);
+        const next = { error: cause ?? (kind === "import" ? LOST_IMPORT_MESSAGE : LOST_PREVIEW_MESSAGE) };
+        if (kind === "import") {
+          refused(next);
+          if (!cause) void refreshWhenAnswered(() => router.refresh());
+        }
+        answer(next);
       }
     });
   }
@@ -215,7 +252,7 @@ export function ImportPanel({
     ) : null;
 
   return (
-    <section aria-labelledby="import-heading" className="min-w-0">
+    <section ref={sectionRef} aria-labelledby="import-heading" className="min-w-0">
       <h2 id="import-heading" className="mb-3 text-lg font-extrabold tracking-tight text-foreground">
         Import
       </h2>

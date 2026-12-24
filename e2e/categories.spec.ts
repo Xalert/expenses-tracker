@@ -1,3 +1,5 @@
+import { listBudgets } from "@/server/budgets";
+import { holdPosts } from "./support/entry-form";
 import { expect, hydrated, test } from "./support/fixtures";
 import { seedEntry, seedGroup, seedWallet } from "./support/seed";
 
@@ -139,6 +141,116 @@ test("removing a used category into a new one: a refused name keeps the choice, 
   await expect(expenseList(page).getByRole("button", { name: /^Supermarket\b.*1 this month/ })).toBeVisible();
   await page.goto("/transactions");
   await expect(page.getByRole("button", { name: /^Supermarket market/ })).toBeVisible();
+});
+
+test.describe("an answer that comes late", () => {
+  const budgets = async (userId: number) => (await listBudgets(userId)).map((b) => b.amountMinor).sort((a, b) => a - b);
+
+  test("R4-5: a budget being typed keeps the focus when the one before it is saved", async ({ signedIn: page, user }) => {
+    await seedWallet(user.id, { name: "Bank", currency: "EUR" });
+    await page.goto("/categories");
+    await hydrated(page);
+    await expenseList(page).getByRole("button", { name: /^Food\b/ }).click();
+    await page.getByLabel("Monthly budget for “Food”").fill("100");
+    const release = await holdPosts(page);
+    await page.keyboard.press("Enter");
+    await expenseList(page).getByRole("button", { name: /^Transport\b/ }).click();
+    const next = page.getByLabel("Monthly budget for “Transport”");
+    await next.click();
+    await page.keyboard.type("2");
+    release();
+    await expect(expenseList(page).getByRole("button", { name: /^Food\b/ })).toContainText("of €100.00");
+    await page.keyboard.type("50");
+    await expect(next).toHaveValue("250");
+    await page.keyboard.press("Enter");
+    await expect.poll(() => budgets(user.id)).toEqual([10_000, 25_000]);
+  });
+
+  test("R4-5: a refused rename is said under its row when that has been closed since", async ({ signedIn: page }) => {
+    await page.goto("/categories");
+    await hydrated(page);
+    const food = expenseList(page).getByRole("button", { name: /^Food\b/ });
+    await food.click();
+    await page.getByLabel("New name for “Food”").fill("Transport"); // taken
+    const release = await holdPosts(page);
+    await page.keyboard.press("Enter");
+    await food.click();
+    release();
+    const said = expenseList(page).getByRole("alert");
+    await expect(said).toHaveText("The category “Food” was not changed. You already have an expense category called “Transport”.");
+    await food.click();
+    await expect(said).toHaveCount(0);
+  });
+
+  test("R4-15: a budget typed while the new name of its category is saved stays, and so does the row", async ({ signedIn: page, user }) => {
+    await seedWallet(user.id, { name: "Bank", currency: "EUR" });
+    await page.goto("/categories");
+    await hydrated(page);
+    await expenseList(page).getByRole("button", { name: /^Food\b/ }).click();
+    await page.getByLabel("New name for “Food”").fill("Meals");
+    const release = await holdPosts(page);
+    await page.keyboard.press("Enter");
+    await page.getByLabel("Monthly budget for “Food”").click();
+    await page.keyboard.type("25");
+    release();
+    await expect(expenseList(page).getByRole("button", { name: /^Meals\b/ })).toBeVisible();
+    await page.keyboard.type("0");
+    await expect(page.getByLabel("Monthly budget for “Meals”")).toHaveValue("250");
+    await page.keyboard.press("Enter");
+    await expect.poll(() => budgets(user.id)).toEqual([25_000]);
+    await expect(page.getByLabel("Monthly budget for “Meals”")).toHaveCount(0);
+  });
+
+  for (const how of ["saved", "refused"] as const) {
+    test(`R4-15: the rest of a name typed after Enter stays when the first part is ${how}`, async ({ signedIn: page }) => {
+      await page.goto("/categories");
+      await hydrated(page);
+      await expenseList(page).getByRole("button", { name: /^Food\b/ }).click();
+      const name = page.getByLabel(/^New name for/);
+      await name.fill(how === "saved" ? "Meals" : "Transport"); // the second one is taken
+      const release = await holdPosts(page);
+      await page.keyboard.press("Enter");
+      await page.keyboard.type(" at ");
+      release();
+      if (how === "saved") await expect(expenseList(page).getByRole("button", { name: /^Meals\b/ })).toBeVisible();
+      else await expect(page.getByText(/^You already have an expense category called/)).toBeVisible();
+      await page.keyboard.type("home");
+      await expect(name).toHaveValue(how === "saved" ? "Meals at home" : "Transport at home");
+    });
+  }
+
+  test("R4-1: a row opened again while its save runs shows the new name, colour and budget", async ({ signedIn: page, user }) => {
+    await seedWallet(user.id, { name: "Bank", currency: "EUR" });
+    await seedWallet(user.id, { name: "Dollars", currency: "USD" });
+    await page.goto("/categories");
+    await hydrated(page);
+    const row = (name: string) => expenseList(page).getByRole("button", { name: new RegExp(`^${name}\\b`) });
+    await row("Food").click();
+    await page.getByLabel("New name for “Food”").fill("Meals");
+    const colours = page.getByRole("group", { name: "Colour" });
+    await page.getByTitle("Teal").click();
+    let release = await holdPosts(page);
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await row("Food").click();
+    await row("Food").click();
+    release();
+    await expect(page.getByLabel("New name for “Meals”")).toHaveValue("Meals");
+    await expect(colours.getByRole("radio", { name: "Teal" })).toBeChecked();
+
+    const [amount, currency] = [page.getByLabel("Monthly budget for “Meals”"), page.getByLabel("Budget currency")];
+    await page.unroute("**/*");
+    release = await holdPosts(page);
+    await amount.fill("40");
+    await currency.selectOption("USD");
+    await page.getByRole("button", { name: "Set budget" }).click();
+    await row("Meals").click();
+    await row("Meals").click();
+    await expect(amount).toHaveValue("");
+    release();
+    await expect(page.getByText("Now $40.00 a month.")).toBeVisible();
+    await expect(amount).toHaveValue("40.00");
+    await expect(currency).toHaveValue("USD");
+  });
 });
 
 for (const picked of [null, "KWD"]) {

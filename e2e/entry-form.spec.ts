@@ -410,6 +410,21 @@ test.describe("the calendar and the dialog", () => {
     await expect(focused).toBeInViewport({ ratio: 1 });
   });
 
+  test("R4-14: the browser's search does not scroll the title of the dialog away", async ({ signedIn: page, user }) => {
+    await wallets(user.id);
+    await page.goto("/transactions");
+    const dialog = await openAddDialog(page);
+    const title = dialog.getByRole("heading", { name: "Add transaction" });
+    const before = await title.boundingBox();
+    // A word of a visually hidden label: it hung from the panel, below the edge of it.
+    const found = await page.evaluate(() => (window as unknown as { find(text: string, exact: boolean): boolean }).find("Tags", true));
+    expect(found).toBe(true);
+    await page.waitForTimeout(300);
+    expect(await title.boundingBox()).toEqual(before);
+    // Nothing of the panel itself can be scrolled; what is in it scrolls inside.
+    expect(await dialog.evaluate((el) => el.scrollHeight - el.clientHeight)).toBe(0);
+  });
+
   test("FORM-22: a click beside the open calendar closes only the calendar @phone", async ({ signedIn: page, user }) => {
     await wallets(user.id);
     await page.goto("/transactions");

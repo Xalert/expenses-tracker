@@ -178,8 +178,8 @@ Put Caddy, Traefik, nginx or similar in front for HTTPS and point it at port 300
 
 - pass the original `Host` header (or set `X-Forwarded-Host`). Server Actions (every form in the app) reject
   requests whose `Origin` does not match the host, so a proxy that rewrites `Host` to `localhost:3000` breaks
-  sign-in and every form. The app detects this: the form shows "Request refused" with an explanation (a short
-  page when JavaScript has not loaded yet), the request gets a `403`, and the app's log has a line starting
+  sign-in and every form. The app detects this: the page says why the form was refused (on signing in under "Request
+  refused"; a short page when JavaScript has not loaded yet), the request gets a `403`, and the app's log has a line starting
   `[origin-check] Refused a form post to …` naming the `Origin` and host it saw. Without the check Next.js
   would answer with a bare `500`;
 - set `X-Forwarded-Proto` to `https`;

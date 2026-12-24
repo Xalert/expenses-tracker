@@ -1,8 +1,7 @@
 "use client";
 
-import { useActionState } from "react";
 import { SubmitButton } from "@/components/ui";
-import { initialFormState } from "@/lib/form";
+import { useActionDone } from "@/components/ui/use-action-done";
 import { signOutOtherDevicesAction, signOutSessionAction } from "./actions";
 import { FormStatus } from "./form-status";
 
@@ -21,8 +20,8 @@ export type DeviceRow = {
  * out". Below them "Sign out other devices" (the current session stays).
  */
 export function SessionsForm({ devices }: { devices: DeviceRow[] }) {
-  const [rowState, rowAction] = useActionState(signOutSessionAction, initialFormState);
-  const [allState, allAction] = useActionState(signOutOtherDevicesAction, initialFormState);
+  const [rowState, rowAction] = useActionDone(signOutSessionAction, ["The device", "signed out"]);
+  const [allState, allAction] = useActionDone(signOutOtherDevicesAction, ["The sign-out of your other devices", "done"]);
   const others = devices.filter((d) => !d.current).length;
   return (
     <div className="space-y-4">

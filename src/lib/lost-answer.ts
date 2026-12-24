@@ -1,8 +1,8 @@
 import { unstable_rethrow } from "next/navigation";
-import { knownActionFailure } from "@/lib/action-failure";
-import { formValues, type FormState } from "@/lib/form";
+import { knownActionFailure } from "./action-failure";
+import { formValues, refusalText, type FormState } from "./form";
 
-/** The answer never came: the entry may be stored all the same. */
+/** The answer never came: what was sent may be stored all the same. */
 export const LOST_MESSAGE =
   "No confirmation from the server: this may or may not have been saved. Check before you try again.";
 
@@ -20,22 +20,20 @@ export function withLostAnswer<S extends FormState>(
       return await action(prev, formData);
     } catch (err) {
       unstable_rethrow(err);
-      return { message: knownActionFailure(err) ?? LOST_MESSAGE, values: formValues(formData) } as S;
+      const secrets = [...formData.keys()].filter((name) => /password/i.test(name));
+      return { message: knownActionFailure(err) ?? LOST_MESSAGE, values: formValues(formData, secrets) } as S;
     }
   };
 }
 
-/**
- * What is said of a refused save when the form has gone on to another entry, or is closed: it names the one it is
- * about, as it was sent. `state` is the answer, with the values that were sent.
- */
-export function refusalOf({ message, fieldErrors, values = {} }: FormState): string {
-  // Only the form that edits a transfer posts no kind.
-  const entry = `The ${values.kind ?? "transfer"}${values.amount ? ` of ${values.amount}` : ""}`;
-  if (message === LOST_MESSAGE) {
-    return `${entry} may or may not have been saved: there was no confirmation from the server. Check before you try again.`;
-  }
-  return `${entry} was not saved. ${Object.values(fieldErrors ?? {}).join(" ") || message}`;
+/** What a form changes, and how: `["The wallet “Cash”", "archived"]`. */
+export type About = readonly [subject: string, done: string];
+
+/** What is said of a refused or unanswered change where its form cannot say it any more. */
+export function refusalOf([subject, done]: About, state: FormState): string {
+  return state.message === LOST_MESSAGE
+    ? `${subject} may or may not have been ${done}: there was no confirmation from the server. Check before you try again.`
+    : `${subject} was not ${done}. ${refusalText(state)}`;
 }
 
 const ASK_AGAIN_MS = 5_000;

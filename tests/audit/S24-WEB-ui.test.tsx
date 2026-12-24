@@ -72,7 +72,7 @@ beforeEach(async () => {
 
 describe("S24-WEB: a refused action says why", () => {
   it("WEB-3: the one-click buttons of a wallet or a group, the group's Edit form and the budget form show the refusal", async () => {
-    const button = <ActionButton action={noop} label="Archive" />;
+    const button = <ActionButton action={noop} label="Archive" about={["The wallet “Cash”", "archived"]} />;
 
     // Two groups on the page; the other one was archived in another tab, so this is the last one.
     await archiveWalletGroup(user.id, business);

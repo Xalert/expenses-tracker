@@ -207,7 +207,9 @@ function DialogPanel({ title, description, onClose, className, children }: Dialo
             </button>
           </div>
         </div>
-        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 pt-2 pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:px-7 sm:pb-7">
+        {/* `relative`: the visually hidden labels inside are absolute, and would otherwise hang from the panel and make it
+            taller than it is. Safari's search on the page then scrolled the header away, with no way back. */}
+        <div className="relative min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 pt-2 pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:px-7 sm:pb-7">
           <CloseContext value={() => onCloseRef.current()}>{children}</CloseContext>
         </div>
       </div>

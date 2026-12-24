@@ -181,6 +181,7 @@ export function ArchivedWallets({ wallets }: { wallets: WalletWithBalance[] }) {
               label="Unarchive"
               pendingLabel="Unarchiving…"
               buttonClassName="max-sm:h-11!"
+              about={[`The wallet “${w.name}”`, "unarchived"]}
             />
           </li>
         ))}

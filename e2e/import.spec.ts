@@ -2,10 +2,12 @@ import { utimesSync, writeFileSync } from "node:fs";
 import { strToU8, zipSync } from "fflate";
 import { archiveCategory, createCategory } from "@/server/categories";
 import { buildTransactionsCsv } from "@/server/export";
-import { listWalletGroups, renameWalletGroup } from "@/server/wallet-groups";
+import { listTransactions } from "@/server/transactions";
+import { archiveWalletGroup, listWalletGroups, renameWalletGroup } from "@/server/wallet-groups";
 import { listWallets } from "@/server/wallets";
+import { holdAnswers, holdPosts } from "./support/entry-form";
 import { expect, expectNoHorizontalOverflow, hydrated, outdatePage, test } from "./support/fixtures";
-import { categoryByName, seedEntry, seedGroup, seedUser, seedWallet } from "./support/seed";
+import { categoryByName, seedEntry, seedGroup, seedUser, seedWallet, todayISO } from "./support/seed";
 
 type Page = import("@playwright/test").Page;
 const fileInput = (page: Page) => page.locator("#import-file");
@@ -247,6 +249,79 @@ test.describe("after an update of the app", () => {
     await expect(page.getByRole("main").getByRole("alert")).toHaveText(
       "The app has been updated since this page was opened, so nothing was saved. Reload the page and try again.",
     );
+  });
+});
+
+test.describe("an import whose answer is lost or comes late", () => {
+  test.use({ allowConsoleErrors: [/Failed to load resource|due to access control checks/] });
+  const LOST =
+    "No confirmation from the server: the import may or may not have been saved. " +
+    "Preview it again with “Skip transactions that already exist” ticked to see what is missing.";
+  const csv = () =>
+    `date,type,wallet,currency,amount,category,note\n${todayISO()},expense,Till,EUR,1.00,Food,first\n${todayISO()},expense,Till,EUR,2.00,Food,second\n`;
+
+  async function previewed(page: Page) {
+    await fileInput(page).setInputFiles({ name: "till.csv", mimeType: "text/csv", buffer: Buffer.from(csv()) });
+    await page.getByRole("button", { name: "Preview import" }).click();
+    const button = page.getByRole("button", { name: "Import 2 entries" });
+    await expect(button).toBeVisible();
+    return button;
+  }
+  const leave = (page: Page) => page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Transactions" }).click();
+  const said = (page: Page) => page.getByRole("alert").filter({ hasText: /import/ });
+  const NO_FILE = "Playwright's WebKit leaves the file's content out of a request that is sent on by the test";
+
+  test("R4-16: it is not called failed, since trying again could add everything twice", async ({ signedIn: page, user, browserName }) => {
+    test.skip(browserName === "webkit", NO_FILE);
+    await page.goto("/data");
+    await hydrated(page);
+    const button = await previewed(page);
+    const { lose, received } = await holdAnswers(page);
+    await button.click();
+    await received();
+    lose();
+    await expect(said(page)).toHaveText(LOST);
+    expect((await listTransactions(user.id)).items).toHaveLength(2);
+    await page.unroute("**/*");
+    await page.getByRole("button", { name: "Preview import" }).click();
+    await expect(page.getByText("Nothing to import: everything in this file is already in your account.")).toBeVisible();
+  });
+
+  test("R4-17: refused after its page was left, it says so over the next one", async ({ signedIn: page, user }) => {
+    const work = await seedGroup(user.id, "Work");
+    await page.goto("/data");
+    await hydrated(page);
+    await page.getByLabel("Group", { exact: true }).selectOption("Work");
+    await expect(page.getByText("Wallets created by an import go into Work")).toBeVisible();
+    const button = await previewed(page);
+    const release = await holdPosts(page);
+    await button.click();
+    await leave(page);
+    await archiveWalletGroup(user.id, work.id); // in another tab
+    release();
+    await expect(page).toHaveURL(/\/transactions/);
+    await expect(said(page)).toHaveText(/^The group for new wallets was archived or deleted after the preview, so nothing was imported\./);
+  });
+
+  test("R4-17: without an answer too, and the list then shows what was stored", async ({ signedIn: page, browserName }) => {
+    test.skip(browserName === "webkit", NO_FILE);
+    await page.goto("/data");
+    await hydrated(page);
+    const button = await previewed(page);
+    // The list is asked for before the server has the import.
+    const release = await holdPosts(page, async (route) => {
+      await route.fetch();
+      await route.abort("connectionreset");
+    });
+    await button.click();
+    const list = page.waitForResponse((r) => new URL(r.url()).pathname === "/transactions");
+    await leave(page);
+    await (await list).finished();
+    release();
+    await expect(page).toHaveURL(/\/transactions/);
+    await expect(said(page)).toHaveText(LOST);
+    await expect(page.getByRole("button", { name: /first/ })).toBeVisible();
+    await expect(page.getByRole("button", { name: /second/ })).toBeVisible();
   });
 });
 

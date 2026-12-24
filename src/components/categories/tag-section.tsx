@@ -1,12 +1,14 @@
 "use client";
 
 import Link from "next/link";
-import { useActionState, useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { deleteTagAction, renameTagAction, type TagRenameState } from "@/app/(app)/categories/actions";
 import { Button, FieldError, FormError, Input, Label, SubmitButton } from "@/components/ui";
 import { ChevronIcon } from "@/components/ui/picker-icons";
 import { ExpandableList, ExpandableRow, useExpandableRow } from "@/components/ui/expandable-row";
-import { initialFormState } from "@/lib/form";
+import { useActionDone } from "@/components/ui/use-action-done";
+import { useNameField } from "@/components/ui/use-name-field";
+import type { FormState } from "@/lib/form";
 import { MAX_TAG_NAME_LENGTH } from "@/lib/tags";
 import type { TagView } from "@/server/tags";
 
@@ -16,6 +18,9 @@ export function tagEntriesHref(tagId: number): string {
 }
 
 const entries = (n: number) => (n === 1 ? "1 entry" : `${n} entries`);
+
+/** What a refusal is about when it has to be said outside the tag's form. */
+const nameOf = (tag: { name: string }) => `The tag “${tag.name}”`;
 
 /**
  * The "Tags" card of /categories: every tag with its entry count, each row opening in place (as the category rows) to
@@ -105,25 +110,24 @@ function TagPanel({
   announce: (message: string | undefined, opts?: { focusHeading?: boolean }) => void;
 }) {
   const row = useExpandableRow();
+  // A deletion takes this row away, and so does a merge (the other tag stays): focus goes to the heading.
+  const left = (message?: string) => announce(message, { focusHeading: row.close({ restoreFocus: false }) });
   return (
     <div className="space-y-4 px-4 pt-1 pb-4 sm:px-[18px]">
       {/* The name first: opening the row focuses the panel's first control (as the category rows). */}
       <TagRenameForm
         tag={tag}
         onCancel={() => row.close()}
-        onDone={(message, merged) => {
-          // A merge takes this row away (the other tag stays): focus goes to the heading, as after a deletion.
-          row.close({ restoreFocus: !merged });
-          announce(message, { focusHeading: merged });
+        onDone={({ message, merged }, open) => {
+          if (merged) return left(message);
+          row.saved(undefined, open);
+          announce(message);
         }}
       />
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 border-t border-border pt-3">
         <TagDeleteButton
           tag={tag}
-          onDeleted={(message) => {
-            row.close({ restoreFocus: false });
-            announce(message, { focusHeading: true });
-          }}
+          onDeleted={({ message }) => left(message)}
         />
         {tag.transactionCount > 0 ? (
           <Link
@@ -149,26 +153,17 @@ function TagRenameForm({
 }: {
   tag: TagView;
   onCancel: () => void;
-  onDone: (message: string | undefined, merged: boolean) => void;
+  /** `open` is false when the row has been closed since. */
+  onDone: (result: TagRenameState, open: boolean) => void;
 }) {
-  const [state, formAction] = useActionState(async (prev: TagRenameState, formData: FormData) => {
-    const next = await renameTagAction(tag.id, prev, formData);
-    if (next.ok) onDone(next.message, next.merged === true);
-    return next;
-  }, initialFormState as TagRenameState);
-  const inputRef = useRef<HTMLInputElement>(null);
+  const [state, formAction] = useActionDone(renameTagAction.bind(null, tag.id), [nameOf(tag), "renamed"], onDone);
+  const inputRef = useNameField(state, tag.name);
   const id = `rename-tag-${tag.id}`;
   const hintId = `${id}-hint`;
   const error = state.fieldErrors?.name;
 
-  // Focus (and select) the name on open; back to the input after a rejected name.
-  useEffect(() => {
-    inputRef.current?.focus();
-    if (!state.fieldErrors?.name) inputRef.current?.select();
-  }, [state]);
-
   return (
-    <form action={formAction} noValidate className="space-y-3">
+    <form action={formAction} onReset={(e) => e.preventDefault()} noValidate className="space-y-3">
       <div className="space-y-1.5">
         <Label htmlFor={id}>New name for “{tag.name}”</Label>
         <Input
@@ -199,12 +194,8 @@ function TagRenameForm({
   );
 }
 
-function TagDeleteButton({ tag, onDeleted }: { tag: TagView; onDeleted: (message?: string) => void }) {
-  const [state, formAction] = useActionState(async () => {
-    const next = await deleteTagAction(tag.id);
-    if (next.ok) onDeleted(next.message);
-    return next;
-  }, initialFormState);
+function TagDeleteButton({ tag, onDeleted }: { tag: TagView; onDeleted: (result: FormState) => void }) {
+  const [state, formAction] = useActionDone(deleteTagAction.bind(null, tag.id), [nameOf(tag), "deleted"], onDeleted);
   const question =
     tag.transactionCount === 0
       ? `Delete the tag “${tag.name}”?`

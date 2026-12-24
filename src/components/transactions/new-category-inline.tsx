@@ -1,11 +1,13 @@
 "use client";
 
+import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, useTransition } from "react";
 import type { NewCategoryState } from "@/app/(app)/transactions/actions";
 import { Button, FieldError, Input } from "@/components/ui";
+import { focusIsFree } from "@/components/ui/focus";
 import { OUTDATED_MESSAGE } from "@/lib/action-failure";
 import { isComposing } from "@/lib/ime";
-import { withLostAnswer } from "./lost-answer";
+import { LOST_MESSAGE, refreshWhenAnswered, withLostAnswer } from "@/lib/lost-answer";
 
 type Kind = "expense" | "income";
 type Created = NonNullable<NewCategoryState["category"]>;
@@ -36,6 +38,7 @@ export function NewCategoryInline({
   /** The look of the closed "+ New category" pill (the form's dashed pill). */
   pillClassName: string;
 }) {
+  const router = useRouter();
   const [open, setOpen] = useState(false);
   const [name, setName] = useState("");
   const [error, setError] = useState<string | undefined>();
@@ -61,6 +64,8 @@ export function NewCategoryInline({
     const current = ++request.current;
     startTransition(async () => {
       const result = await withLostAnswer(action)({}, data);
+      // It may have been added: the refreshed form then offers it.
+      if (result.message === LOST_MESSAGE) void refreshWhenAnswered(router.refresh);
       if (current !== request.current) return;
       if (result.message === OUTDATED_MESSAGE) onOutdated();
       if (result.ok && result.category) {
@@ -71,8 +76,7 @@ export function NewCategoryInline({
       } else {
         setError(result.fieldErrors?.name ?? result.message ?? "Could not add the category.");
         // Back to the name, unless the user has gone on to another field of the form meanwhile.
-        const at = document.activeElement;
-        if (!at || at === document.body || boxRef.current?.contains(at)) inputRef.current?.focus();
+        if (focusIsFree(boxRef.current)) inputRef.current?.focus();
       }
     });
   }

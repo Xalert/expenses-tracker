@@ -13,6 +13,7 @@ const request = vi.hoisted(() => ({ userId: 0, group: null as { id: number } | n
 vi.mock("@/lib/auth", () => ({ requireUser: async () => ({ id: request.userId }) }));
 vi.mock("@/lib/group-scope", () => ({ getGroupScope: async () => ({ selected: request.group }) }));
 vi.mock("next/cache", () => ({ revalidatePath: () => {} }));
+vi.mock("next/navigation", () => ({ useRouter: () => ({ back() {}, refresh() {}, push() {} }) }));
 
 const { previewImportAction, runImportAction } = await import("@/app/(app)/data/actions");
 

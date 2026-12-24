@@ -2,14 +2,15 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useActionState, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { DatePicker, Field, FormError, Input, SubmitButton, buttonClasses } from "@/components/ui";
 import { SignToggle } from "@/components/ui/sign-toggle";
+import { useActionDone } from "@/components/ui/use-action-done";
 import { useFocusInvalid } from "@/components/ui/use-focus-invalid";
 import { isNegativeText } from "@/lib/amount-sign";
 import { cn } from "@/lib/cn";
 import { formatDate, formatMonth, isValidDate } from "@/lib/dates";
-import { initialFormState, type FormState } from "@/lib/form";
+import type { FormState } from "@/lib/form";
 import { currencyDecimals, formatMoney, parseAmount } from "@/lib/money";
 import { adjustmentPreview, balanceOnDate } from "@/lib/reconcile";
 
@@ -68,7 +69,12 @@ function amountHint(currency: string): string {
  */
 export function ReconcileForm(props: ReconcileFormProps) {
   const router = useRouter();
-  const [state, formAction] = useActionState(props.action, props.initialState ?? initialFormState);
+  const [state, formAction] = useActionDone(
+    props.action,
+    [`The wallet “${props.walletName}”`, "reconciled"],
+    undefined,
+    props.initialState,
+  );
 
   useEffect(() => {
     document.getElementById(RECONCILE_INPUT_ID)?.focus();

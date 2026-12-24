@@ -3,12 +3,14 @@
 import { FormError, SubmitButton, type ButtonSize, type ButtonVariant } from "@/components/ui";
 import { useActionDone } from "@/components/ui/use-action-done";
 import type { FormState } from "@/lib/form";
+import type { About } from "@/lib/lost-answer";
 
 /**
  * One-click action (archive, unarchive, delete) as a tiny form. Optional `confirm` message asks first; the message of
- * a refusal, else its first field error, is shown below the button. `onDone` runs once with each `ok` result (the
- * wallet page's "⋯" menu closes itself, the Groups card says what was done); `role="menuitem"` puts the button in such
- * a menu.
+ * a refusal, else its first field error, is shown below the button; when the button is gone by then (its menu or row was
+ * closed), it is said there or over the page, after `about` ("The wallet “Cash” was not archived."). `onDone` runs once with
+ * each `ok` result (the wallet page's "⋯" menu closes itself, the Groups card says what was done); `role="menuitem"` puts the
+ * button in such a menu.
  */
 export function ActionButton({
   action,
@@ -21,6 +23,7 @@ export function ActionButton({
   buttonClassName,
   role,
   onDone,
+  about,
 }: {
   action: (prev: FormState, formData: FormData) => Promise<FormState>;
   label: string;
@@ -31,9 +34,11 @@ export function ActionButton({
   className?: string;
   buttonClassName?: string;
   role?: "menuitem";
-  onDone?: (result: FormState) => void;
+  /** `open` is false when the button is gone by then. */
+  onDone?: (result: FormState, open: boolean) => void;
+  about: About;
 }) {
-  const [state, formAction] = useActionDone(action, onDone);
+  const [state, formAction] = useActionDone(action, about, onDone);
   // The form has no fields of its own, so an error on one (`walletId`: "Wallet not found.") has nowhere else to show.
   const error = state.ok ? undefined : (state.message ?? Object.values(state.fieldErrors ?? {})[0]);
 

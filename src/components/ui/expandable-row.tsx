@@ -2,6 +2,7 @@
 
 import {
   createContext,
+  startTransition,
   useCallback,
   useContext,
   useEffect,
@@ -16,7 +17,10 @@ import {
 } from "react";
 import { cn } from "@/lib/cn";
 import { isComposing } from "@/lib/ime";
+import { focusIsFree } from "./focus";
 import { FormError } from "./form-error";
+import { sayOnPage } from "./page-notice";
+import { useLateAnswer } from "./use-late-answer";
 
 type ListContext = {
   openId: string | null;
@@ -25,14 +29,21 @@ type ListContext = {
 };
 
 type RowContext = {
-  /** Close the row; focus goes back to its button unless `restoreFocus` is false. */
-  close(opts?: { restoreFocus?: boolean }): void;
   /**
-   * Close the row after a successful save and announce `message` in the list's status line. `editorOpen` false: the
-   * editor that was saved has been closed since, so whatever is open now, this row or another, stays as it is.
+   * Close the row; focus goes back to its button, unless `restoreFocus` is false or the user is somewhere else by now (the
+   * next row, the search). Returns whether the focus was free to be placed.
+   */
+  close(opts?: { restoreFocus?: boolean }): boolean;
+  /**
+   * Announce `message` in the list's status line after a successful save, and close the row, unless the user has gone on in
+   * it since the save was sent: what they have typed stays, and the row with it. `editorOpen` false: the editor that was
+   * saved has been closed since, so whatever is open now, this row or another, stays as it is.
    */
   saved(message?: string, editorOpen?: boolean): void;
-  /** The save of an editor that has been closed since was refused: `message` stands under the row until it is opened. */
+  /**
+   * The save of an editor that has been closed since was refused: `message` stands under the row's button until the row is
+   * opened or closed or something is saved in it. With the row gone too, it is said over the page (`sayOnPage`).
+   */
   refused(message: string): void;
   /**
    * The row is about to go away (a confirmed Delete): when it leaves the list, `message` is announced with the
@@ -83,6 +94,11 @@ function firstField(root: HTMLElement): HTMLElement | null {
     if (checked) return checked;
   }
   return first;
+}
+
+/** What the forms in an opened panel hold: compared, it tells whether the user has changed something in between. */
+function contentsOf(panel: HTMLElement | null): string {
+  return JSON.stringify([...(panel?.querySelectorAll("form") ?? [])].map((form) => [...new FormData(form)]));
 }
 
 /** A polite live region outside React, so the message survives the list itself unmounting (an emptied page). */
@@ -156,7 +172,12 @@ function restoreFocusAfterRemoval(
 export function ExpandableList({ children, defaultOpenId = null }: { children: ReactNode; defaultOpenId?: string | null }) {
   const [openId, setOpenId] = useState<string | null>(defaultOpenId);
   const [status, setStatus] = useState("");
-  const value = useMemo<ListContext>(() => ({ openId, setOpenId, announce: setStatus }), [openId]);
+  const announce = useCallback((message: string) => {
+    // Emptied first: the same words once more would be no change, and a screen reader would not read them out.
+    setStatus("");
+    window.setTimeout(() => setStatus(message), 100);
+  }, []);
+  const value = useMemo<ListContext>(() => ({ openId, setOpenId, announce }), [openId, announce]);
   return (
     <ExpandableListContext.Provider value={value}>
       {children}
@@ -205,11 +226,17 @@ export function ExpandableRow({
   const panelId = useId();
   // Set by a click that opens the row: focus moves into the panel once it has rendered.
   const focusOnOpen = useRef(false);
+  // What the panel held when its last form was sent.
+  const sent = useRef<string | null>(null);
   // Read by the unmount cleanup below (it has no fresh props then).
   const openRef = useRef(open);
   const pageRef = useRef({ pathname: "", search: "" });
   const noticeRef = useRef<string | null>(null);
-  const [refusal, setRefusal] = useState<string | null>(null);
+  const [refusal, setRefusal] = useState<{ message: string } | null>(null);
+  const { refused, shown } = useLateAnswer<{ message: string }>(({ message }) => sayOnPage(message));
+  useEffect(() => {
+    if (refusal) shown(refusal);
+  }, [refusal, shown]);
 
   useLayoutEffect(() => {
     openRef.current = open;
@@ -244,8 +271,10 @@ export function ExpandableRow({
 
   const close = useCallback(
     (opts: { restoreFocus?: boolean } = {}) => {
+      const free = focusIsFree(rowRef.current);
       setOpenId((current) => (current === id ? null : current));
-      if (opts.restoreFocus !== false) buttonRef.current?.focus();
+      if (free && opts.restoreFocus !== false) buttonRef.current?.focus();
+      return free;
     },
     [id, setOpenId],
   );
@@ -267,22 +296,25 @@ export function ExpandableRow({
     () => ({
       close,
       saved(message, editorOpen = true) {
-        if (editorOpen) {
-          // The user may be somewhere else by now (the Add dialog, the search): the focus is taken along only from here.
-          const at = document.activeElement;
-          close({ restoreFocus: !at || at === document.body || Boolean(rowRef.current?.contains(at)) });
-        }
+        if (editorOpen && (sent.current === null || sent.current === contentsOf(panelRef.current))) close();
+        setRefusal(null);
         if (message) {
           announce(message);
           noticeRef.current = `${message}. It is no longer in this list.`;
         }
       },
-      refused: setRefusal,
+      refused(message) {
+        const next = { message };
+        refused(next);
+        // In a transition, which waits for the running action like a navigation does: if that takes the row away, the
+        // message goes to the page instead of being shown here for a moment.
+        startTransition(() => setRefusal(next));
+      },
       removing(message) {
         noticeRef.current = message;
       },
     }),
-    [close, announce],
+    [close, announce, refused],
   );
 
   return (
@@ -308,13 +340,20 @@ export function ExpandableRow({
         {summary}
       </button>
       {after}
-      {refusal && !open && (
+      {refusal && (
         <div className="px-4 pb-3 sm:px-[18px]">
-          <FormError message={refusal} />
+          <FormError message={refusal.message} />
         </div>
       )}
       {open && (
-        <div ref={panelRef} id={panelId} role="region" aria-label={panelLabel} data-expandable-open="">
+        <div
+          ref={panelRef}
+          id={panelId}
+          role="region"
+          aria-label={panelLabel}
+          data-expandable-open=""
+          onSubmit={() => (sent.current = contentsOf(panelRef.current))}
+        >
           <ExpandableRowContext.Provider value={row}>{panel}</ExpandableRowContext.Provider>
         </div>
       )}
@@ -327,4 +366,9 @@ export function useExpandableRow(): RowContext {
   const row = useContext(ExpandableRowContext);
   if (!row) throw new Error("useExpandableRow must be used inside an ExpandableRow's panel.");
   return row;
+}
+
+/** Where a form says a refusal that it cannot show any more: under the row it was in, or over the page. */
+export function useSayRefused(): (message: string) => void {
+  return useContext(ExpandableRowContext)?.refused ?? sayOnPage;
 }

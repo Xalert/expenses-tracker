@@ -149,7 +149,6 @@ export function InlineEditPanel({ entry, rowKey }: { entry: InlineEntry; rowKey:
           row.saved(message, open);
           router.refresh();
         }}
-        onRefused={row.refused}
         footerStart={
           <>
             <ConfirmDeleteForm
