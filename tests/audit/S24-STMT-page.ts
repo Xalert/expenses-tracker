@@ -14,15 +14,14 @@ const PAGE = HTML.slice(HTML.indexOf("<script>\n(function () {") + "<script>".le
 const MARKUP = HTML.slice(0, HTML.indexOf('<script id="importer-core">'));
 const STATIC_IDS = new Set([...MARKUP.matchAll(/\sid="([^"]+)"/g)].map((m) => m[1]));
 
-/** Give currencies the decimals another runtime's ICU data has: `{ HUF: 2 }` is Firefox and Safari, `{ HUF: 0 }` Node 24. */
-export function patchDecimals(target: { NumberFormat: Any }, decimals: Record<string, number>): () => void {
+/** Give currencies the decimals another browser's own data has, e.g. `{ HUF: 2 }` for Firefox and Safari. */
+function patchDecimals(target: { NumberFormat: Any }, decimals: Record<string, number>) {
   const real = target.NumberFormat;
   target.NumberFormat = function (locale: string, o: Any) {
     const f = new real(locale, o), resolved = f.resolvedOptions.bind(f);
     f.resolvedOptions = () => ({ ...resolved(), ...(o?.currency in decimals ? { maximumFractionDigits: decimals[o.currency] } : {}) });
     return f;
   };
-  return () => { target.NumberFormat = real; };
 }
 
 /** The page's pure core on its own. */
@@ -50,7 +49,7 @@ export type PageOptions = {
   downloads?: Any;
   /** Timers run this many times faster (the page's 10 s wait for memory). */
   speed?: number;
-  /** Currency decimals as another browser has them (`patchDecimals`). */
+  /** Currency decimals as another browser's `Intl` gives them. */
   decimals?: Record<string, number>;
 };
 

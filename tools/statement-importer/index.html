@@ -441,7 +441,7 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
     <p class="msg" id="export-msg" aria-live="polite"></p>
     <textarea id="export-text" hidden readonly aria-label="CSV text"></textarea>
     <p class="small muted" id="export-how">Rows marked suggested or best guess are exported with the category shown; only rows that need a choice hold the download back. A suggestion Claude was sure of is remembered once you export it.</p>
-    <p class="next muted" id="export-next">Next: in your tracker open Import &amp; export (/data), choose this file, check the preview, then import. Rows you imported before are skipped, so overlapping statements are safe.</p>
+    <p class="next muted" id="export-next">Next: in your tracker open Import &amp; export (/data), choose this file, check the preview, then import. A row the tracker already has (same date, amount, category and note) is skipped. A row that two of these statements share is ticked once: matched by date, amount, balance and text, or by date and amount alone when Claude read one of them. Tick it again if it is a payment of its own.</p>
   </section>
 </div>
 <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
@@ -472,23 +472,23 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
   var supportedCurrencies = (function () {
     try { return new Set(Intl.supportedValuesOf("currency")); } catch (e) { return null; }
   })();
-  var decimalsCache = new Map();
-  /** Decimals of a currency, as the tracker computes them (JPY 0, EUR 2, KWD 3); null for an unknown code. */
+  // Fixed lists, the same as the tracker's (src/lib/money.ts; a test compares them), because `Intl` does not answer alike
+  // everywhere: HUF has 0 decimals in Chrome and 2 in Firefox and Safari, and the tracker refuses an amount with more
+  // decimals than it counts itself.
+  var NO_DECIMALS = new Set(("AFN ALL BIF CLP COP DJF GNF HUF IDR IQD IRR ISK JPY KMF KPW KRW LAK LBP MGA MMK PKR PYG RWF SLL SOS SYP " +
+    "UGX VND VUV XAF XOF XPF YER").split(" "));
+  var THREE_DECIMALS = new Set("BHD JOD KWD LYD OMR TND".split(" "));
+  /** Decimals of a currency, as the tracker counts them (JPY 0, EUR 2, KWD 3); null for anything but a three-letter code. */
   function currencyDecimals(code) {
-    if (decimalsCache.has(code)) return decimalsCache.get(code);
-    var d = null;
-    try { d = new Intl.NumberFormat("en-US", { style: "currency", currency: code }).resolvedOptions().maximumFractionDigits; } catch (e) { d = null; }
-    if (typeof d !== "number") d = null;
-    decimalsCache.set(code, d);
-    return d;
+    if (!/^[A-Z]{3}$/.test(code)) return null;
+    return NO_DECIMALS.has(code) ? 0 : THREE_DECIMALS.has(code) ? 3 : 2;
   }
   /** Upper-case 3-letter ISO code the runtime supports (the tracker's rule), else null. */
   function normCurrency(v) {
     if (typeof v !== "string") return null;
     var c = v.trim().toUpperCase();
     if (!/^[A-Z]{3}$/.test(c)) return null;
-    if (supportedCurrencies && !supportedCurrencies.has(c)) return null;
-    return currencyDecimals(c) === null ? null : c;
+    return supportedCurrencies && !supportedCurrencies.has(c) ? null : c;
   }
 
   function isIsoDate(s) {
@@ -514,11 +514,15 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
     if (/^0+(\.0+)?$/.test(s)) return null;
     return s;
   }
-  /** "1234.5" in EUR → 123450. Null when the string has more (non-zero) decimals than the currency allows. */
+  /**
+   * "1234.5" in EUR → 123450. Null when the string has more (non-zero) decimals than the currency allows, and for "12.000"
+   * in a currency without three decimals: that is twelve thousand as many statements print it, not 12.
+   */
   function decimalToMinor(str, currency) {
     var m = AMOUNT_RE.exec(String(str));
     var d = currencyDecimals(currency);
     if (!m || d === null) return null;
+    if (d < 3 && /^[1-9]\d{0,2}\.\d{3}$/.test(m[0])) return null;
     var frac = (m[2] || "").replace(/0+$/, "");
     if (frac.length > d) return null;
     var minor = Number(m[1]) * Math.pow(10, d) + (d ? Number((frac + "000000").slice(0, d)) : 0);
@@ -856,7 +860,7 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
       var conf = typeof s.confidence === "number" && isFinite(s.confidence) ? Math.max(0, Math.min(1, s.confidence)) : 0;
       var category = null;
       if (kind && typeof s.category === "string") {
-        var want = cleanText(s.category, 60).toLowerCase();
+        var want = cleanName(s.category, LIMITS.categoryName).toLowerCase();
         var hit = categories.find(function (c) { return c.kind === kind && c.name.toLowerCase() === want; });
         category = hit ? hit.name : null;
       }
@@ -1011,7 +1015,8 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
 
   // --- Setup and memory files ----------------------------------------------------------------------------------
 
-  function cleanName(v, max) { var s = cleanText(v, 1000); return s && s.length <= max ? s : ""; }
+  /** A wallet's or category's name by the tracker's own rule (`normalizeName`): nothing but spaces changes, or it would be another name there. */
+  function cleanName(v, max) { var s = typeof v === "string" ? v.trim().replace(/\s+/g, " ") : ""; return s.length <= max ? s : ""; }
   function walletKey(w) { return w ? w.name.toLowerCase() + "|" + w.currency : ""; }
   function readWallet(w) {
     if (!isPlainObject(w) || typeof w.name !== "string") return null;
@@ -1044,7 +1049,8 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
    * A tracker export (text of a file or a paste) → { source: "context" | "backup", wallets, categories, archivedSkipped,
    * archivedCategoriesSkipped, unreadable, exportedAt } or { error }. `kind: "context"` is the small Wallets & categories
    * file; anything else from the tracker with wallets[] and categories[] is read as a backup. Only names, currencies and
-   * kinds are read (unknown fields ignored); archived wallets and categories (`archived: true`) are left out; invalid or
+   * kinds are read (unknown fields ignored); archived wallets and categories (`archived: true`) are left out, and so are
+   * the wallets of a group the backup says is archived (the tracker hides them and refuses entries in them); invalid or
    * repeated entries are counted in `unreadable`.
    */
   function readTrackerExport(text) {
@@ -1058,9 +1064,12 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
     if (!Array.isArray(data.wallets) || !Array.isArray(data.categories)) {
       return { error: source === "context" ? "This Wallets & categories file is incomplete: it has no wallets or categories list. Download or copy it again." : NOT_EXPORT };
     }
-    var archived = data.wallets.filter(function (w) { return isPlainObject(w) && w.archived === true; }).length;
+    var closed = new Set((Array.isArray(data.groups) ? data.groups : []).filter(function (g) { return isPlainObject(g) && g.archived === true; })
+      .map(function (g) { return cleanName(g.name, 1000).toLowerCase(); }));
+    var wallets = data.wallets.map(function (w) { return isPlainObject(w) && w.group && closed.has(cleanName(w.group, 1000).toLowerCase()) ? Object.assign({}, w, { archived: true }) : w; });
+    var archived = wallets.filter(function (w) { return isPlainObject(w) && w.archived === true; }).length;
     var archivedCats = data.categories.filter(function (c) { return isPlainObject(c) && c.archived === true; }).length;
-    var cfg = readConfig({ wallets: data.wallets, categories: data.categories });
+    var cfg = readConfig({ wallets: wallets, categories: data.categories });
     return {
       source: source, wallets: cfg.wallets, categories: cfg.categories, archivedSkipped: archived, archivedCategoriesSkipped: archivedCats,
       unreadable: Math.max(0, data.wallets.length - archived - cfg.wallets.length) + Math.max(0, data.categories.length - archivedCats - cfg.categories.length),
@@ -1192,15 +1201,20 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
     return rows;
   }
   /** "1.746,05" / "-14329,00" / "1,234.56" / "€1,234.56" / "AU$12.50" → "1746.05" (unsigned) or null. */
-  function plainAmount(v, decimalComma) {
+  function plainNumber(v, decimalComma) {
     var s = String(v == null ? "" : v).replace(/[^\d.,]/g, "");
     if (!s) return null;
     if (decimalComma) s = s.replace(/\./g, "").replace(",", ".");
     else s = s.replace(/,/g, "");
     var m = /^(\d+)(?:\.(\d+))?$/.exec(s);
-    if (!m) return null;
-    var out = m[1].replace(/^0+(?=\d)/, "") + (m[2] ? "." + m[2] : "");
-    return readAmount(out);
+    return m ? m[1].replace(/^0+(?=\d)/, "") + (m[2] ? "." + m[2] : "") : null;
+  }
+  /** The same for a row's amount: null for zero as well. */
+  function plainAmount(v, decimalComma) { return readAmount(plainNumber(v, decimalComma)); }
+  /** A printed running balance, with its sign. Zero counts: without it the payment that empties an account has none to compare. */
+  function plainBalance(v, decimalComma) {
+    var n = plainNumber(v, decimalComma);
+    return n && /^\s*-/.test(v) ? "-" + n : n;
   }
   function rowSummary(date, text, amount) { return [date || "?", cleanText(text, 60) || "?", amount || "?"].join(" · "); }
   function dmyToIso(s) {
@@ -1252,7 +1266,7 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
         flush();
         var iso = m[3] + "-" + String(RO_MONTHS[m[2].toLowerCase()]).padStart(2, "0") + "-" + m[1].padStart(2, "0");
         cur = { booked: isIsoDate(iso) ? iso : null, type: cleanText(r[3], 80), debit: plainAmount(r[4], true), credit: plainAmount(r[6], true),
-          balance: plainAmount(r[7], true), details: {} };
+          balance: plainBalance(r[7], true), details: {} };
         if (!cur.booked) { skipped.push({ summary: rowSummary(first, r[3], r[4] || r[6]), reason: "the date is not a real date" }); cur = null; }
         return;
       }
@@ -1291,7 +1305,7 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
       var paid = card ? /Date: (\d{2}-\d{2}-\d{4})/.exec(details || "") : null;   // in another row a "Date:" is part of the message
       var row = { date: (paid && dmyToIso(paid[1])) || booked, booked: booked, merchant: party || type, description: [type, party, details].filter(Boolean).join(" · "),
         amount: amount, direction: /^-/.test(amt) ? "out" : "in", counterparty: (r[col("counterparty's account")] || "").trim() || null,
-        balance: plainAmount(r[col("balance after transaction")], true), card: card };
+        balance: plainBalance(r[col("balance after transaction")], true), card: card };
       if (fx && fx[2] !== currency) { var fa = plainAmount(fx[1], true); if (fa) { row.currency = fx[2]; row.accountAmount = amount; row.amount = fa; } }
       out.push(bankRow(row));
     });
@@ -1548,11 +1562,10 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
           tx = { date: date, section: section, currency: st.currency, desc: "", out: null, in: null, bal: null, details: [] };
           l.cells.slice(1).forEach(function (c) {
             var money = revMoney(c.s);
-            if (money && !money.amount) money = null;
             if (money && c.x > cols.desc + 60) {
               var k = ["out", "in", "bal"].filter(function (n) { return cols[n] != null; })
                 .sort(function (a, b) { return Math.abs(cols[a] - c.x) - Math.abs(cols[b] - c.x); })[0];
-              tx[k] = money;
+              if (money.amount || k === "bal") tx[k] = money;   // a zero is a balance, not an amount
             } else if (Math.abs(c.x - cols.desc) < 12 || (!tx.desc && c.x < (cols.out || 1e9) - 20)) tx.desc = tx.desc ? tx.desc + " " + c.s : c.s;
           });
           return;
@@ -1609,7 +1622,7 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
         var nameless = REV_NAMELESS.test(t.desc) || /^(Transfer (to|from)|To |From |Payment from)/.test(t.desc);
         var merchant = nameless && (party || ref) ? (party || ref) : t.desc;
         var row = { date: t.date, merchant: merchant, description: [t.desc, party, ref].filter(Boolean).filter(function (v, k, a) { return a.indexOf(v) === k; }).join(" · "),
-          amount: amountObj.amount, direction: t.out ? "out" : "in", balance: t.bal ? t.bal.amount : null, card: !!get("Card:"),
+          amount: amountObj.amount, direction: t.out ? "out" : "in", balance: t.bal ? t.bal.amount || "0.00" : null, card: !!get("Card:"),
           counterparty: (/([A-Z]{2}\d{2}[A-Z0-9]{8,30})$/.exec(get("To:") || get("From:") || "") || [])[1] || null };
         var other = t.otherMoney && t.otherMoney.currency && t.otherMoney.currency !== s.currency ? t.otherMoney : null;
         if (/^Exchanged to [A-Z]{3}$/.test(t.desc) || /^Exchanged to/.test(t.desc)) {
@@ -1629,9 +1642,19 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
     return { format: "revolut", label: "Revolut (PDF)", statements: statements, notes: notes };
   }
 
-  /** The key two exports of the same account share for the same row (dates, amount, balance, text). */
-  function overlapKey(sigId, r) {
-    return r.balance == null ? null : [sigId, r.booked || r.date, r.date, r.direction, r.minor, r.balance, r.description].join("|");
+  /**
+   * What two statements of one account share for the same row, for each of `rows` (one statement's, in order): `exact`
+   * (dates, amount, balance, text) when the row prints the balance after it, and `nth`: it is the n-th row of that day,
+   * direction and amount. A statement Claude read has no balances and words the same line differently from one time to
+   * the next, so there only the second can match; two equal payments on one day are the first and the second.
+   */
+  function overlapKeys(rows) {
+    var count = new Map();
+    return rows.map(function (r) {
+      var day = [r.booked || r.date, r.direction, r.minor].join("|"), n = (count.get(day) || 0) + 1;
+      count.set(day, n);
+      return { exact: r.balance == null ? null : [day, r.date, r.balance, r.description].join("|"), nth: day + "|" + n };
+    });
   }
 
   root.ImporterCore = {
@@ -1647,7 +1670,7 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
     readTrackerExport: readTrackerExport, compareConfig: compareConfig, readLoaded: readLoaded,
     readRule: readRule, plainRule: plainRule, packDocId: packDocId, buildPacks: buildPacks, readPack: readPack, readAccount: readAccount, buildMemoryFile: buildMemoryFile, readMemoryFile: readMemoryFile,
     parseCsv: parseCsv, accountFromFileName: accountFromFileName, tagWiseRow: tagWiseRow, parseKnownText: parseKnownText, parseIngRo: parseIngRo, parseIngBusiness: parseIngBusiness, parseWise: parseWise,
-    pdfLines: pdfLines, isRevolutPdf: isRevolutPdf, parseRevolut: parseRevolut, isWisePdf: isWisePdf, parseWisePdf: parseWisePdf, overlapKey: overlapKey,
+    pdfLines: pdfLines, isRevolutPdf: isRevolutPdf, parseRevolut: parseRevolut, isWisePdf: isWisePdf, parseWisePdf: parseWisePdf, overlapKeys: overlapKeys,
   };
 })(globalThis);
 </script>
@@ -2123,23 +2146,31 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
     S.files = S.files.filter(function (g) { return g.parentId !== f.id; });
   }
   /**
-   * The same row in two exports of the same account (overlapping periods) is offered once. `others` are the files
-   * to compare with (default: every other finished file of the account). A row left out here is marked
-   * (`offOverlap`) so it can be let back in when the other file goes away; rows the user ticked or unticked are not touched.
+   * The same row in two exports of the same account (overlapping periods) is offered once: rows that both print a balance
+   * match exactly, any others as the n-th of that day, direction and amount (`Core.overlapKeys`). Compares f's rows (or
+   * only the `some` given) with what every other finished file of the account offers. A row left out here keeps that
+   * file's id (`offOverlap`), so it can be let back in when the file goes away; rows the user ticked or unticked are not
+   * touched.
    */
-  function markOverlaps(f, others) {
+  function markOverlaps(f, some) {
     if (!f.sigId) return;
-    var seen = new Map();
-    (others || S.files).forEach(function (g) {
-      if (g === f || g.status !== "done" || g.sigId !== f.sigId) return;
-      rowsOf(g).forEach(function (r) { var k = Core.overlapKey(g.sigId, r); if (k) seen.set(k, g); });
+    var exact = new Map(), nth = new Map(), nthBare = new Map();   // nthBare: the rows without a balance
+    S.files.forEach(function (g) {
+      if (g === f || g.status !== "done" || g.sigId !== f.sigId || g.currency !== f.currency) return;
+      var theirs = rowsOf(g);
+      Core.overlapKeys(theirs).forEach(function (k, i) {
+        if (theirs[i].offOverlap && !theirs[i].userInclude) return;   // a copy itself: another file offers the row
+        nth.set(k.nth, g);
+        if (k.exact) exact.set(k.exact, g); else nthBare.set(k.nth, g);
+      });
     });
-    rowsOf(f).forEach(function (r) {
-      if (r.userInclude || (!r.include && !r.offByDate && !r.offOverlap)) return;   // the user's call, or left out for another reason
-      var k = Core.overlapKey(f.sigId, r), g = k && seen.get(k);
+    var rows = rowsOf(f), keys = Core.overlapKeys(rows);
+    rows.forEach(function (r, i) {
+      if (r.userInclude || (!r.include && !r.offByDate) || (some && some.indexOf(r) < 0)) return;   // the user's call, or left out for another reason
+      var k = keys[i], same = k.exact && exact.get(k.exact), g = same || (k.exact ? nthBare : nth).get(k.nth);
       if (!g) return;
-      if (r.pair) unpair(r, false);
-      r.include = false; r.offReason = "also in " + (g.displayName || g.name); r.offOverlap = true; r.offByDate = false;
+      r.include = false; r.offOverlap = g.id; r.offByDate = false;
+      r.offReason = (same ? "also in " : "a row with the same date and amount is in ") + (g.displayName || g.name);
     });
   }
   /** Rows the page itself left out come back in (still subject to "Only from"). */
@@ -2147,15 +2178,22 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
     r.include = true; r.offReason = null;
     if (S.fromDate && r.date < S.fromDate) { r.include = false; r.offReason = "before " + S.fromDate; r.offByDate = true; }
   }
-  /** After a file of these accounts is removed or read again: undo the overlap marks and mark again in file order. */
+  /**
+   * After a file of these accounts is removed or read again: the copies of its rows come back in, each once (in the first
+   * file that has it). Other marks stay: the row they are a copy of may be half of a transfer, or carry the user's choice.
+   */
   function remarkOverlaps(sigIds) {
     sigIds.forEach(function (sid) {
       if (!sid) return;
       var files = S.files.filter(function (g) { return g.status === "done" && g.sigId === sid; });
-      files.forEach(function (g) {
-        rowsOf(g).forEach(function (r) { if (r.offOverlap && !r.userInclude) { r.offOverlap = false; letBackIn(r); } });
+      var back = files.map(function (g) {
+        return rowsOf(g).filter(function (r) {
+          if (!r.offOverlap || r.userInclude || files.some(function (x) { return x.id === r.offOverlap; })) return false;
+          r.offOverlap = null; letBackIn(r);
+          return true;
+        });
       });
-      files.forEach(function (g, i) { markOverlaps(g, files.slice(0, i)); });
+      for (var i = files.length - 1; i >= 0; i--) markOverlaps(files[i], back[i]);
     });
   }
   /** The account signatures of a file and the statements split from it. */
@@ -2215,6 +2253,7 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
     f.account = account; f.currency = settled.currency; f.dropped = dropped.concat(settled.dropped);
     f.signature = Core.accountSignature(account); f.sigId = Core.signatureId(f.signature); f.label = Core.accountLabel(account);
     createRows(f, settled.rows);
+    markOverlaps(f);
     assignRememberedWallet(f);
     applyFromDate();   // "Only from" also holds for a statement Claude read
     runPairing();
@@ -3269,11 +3308,11 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
         remarkOverlaps(removedSigs);
         runPairing(); renderAll();
       } else if (act === "add-wallet") {
-        var name = (f.newWalletName || "").trim();
-        var err = addWalletFromSetup(name, f.currency);
+        var added = Core.readWallet({ name: f.newWalletName, currency: f.currency });
+        var err = addWalletFromSetup(f.newWalletName, f.currency);
         if (err && err !== "That wallet is already in the list.") { toast(err); return; }
         f.newWalletOpen = false; f.newWalletName = "";
-        setFileWallet(f, wkey({ name: Core.cleanText(name, 60), currency: f.currency }), "chosen");
+        setFileWallet(f, wkey(added), "chosen");
       }
     });
     $("files").addEventListener("change", function (e) {

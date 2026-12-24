@@ -62,19 +62,22 @@ their titles once statements are added, and each says "done" when it is.
 exportedAt, wallets: [{ name, currency, archived, group }], categories: [{ name, kind, archived }] }`). The panel takes it three
 ways: a file picker, drag-and-drop anywhere on the panel, or a paste box ("Copy to clipboard" on the tracker's /data page puts
 the same JSON on the clipboard, for phones and for when downloads are awkward). A full backup JSON
-(`/api/export/backup`) is still accepted — only `wallets[]` and `categories[]` are read from it — but the page
-steers to the context file, which carries no history. Archived wallets and categories (`archived: true`) are left out. A preview says how many
-wallets and categories were found, which are new and which are already known, and "Use these" replaces the lists;
-the panel then shows when the context was last loaded and from which kind of file. The file is never stored. Wallets (name +
-currency) and categories (name + kind) can also be typed or removed. Stored in `data/users/<id>/config`. Without a
-config the page still works: "New wallet…" on a statement and "New category…" in a row's category picker add to it.
+(`/api/export/backup`) is still accepted — only `wallets[]`, `categories[]` and which `groups[]` are archived are read
+from it — but the page steers to the context file, which carries no history. Archived wallets and categories
+(`archived: true`) are left out, and so are the wallets of a group the backup marks as archived: the tracker refuses
+entries in them. A preview says how many wallets and categories were found, which are new and which are already known,
+and "Use these" replaces the lists; the panel then shows when the context was last loaded and from which kind of file.
+The file is never stored. Wallets (name + currency) and categories (name + kind) can also be typed or removed. Stored
+in `data/users/<id>/config`. Without a config the page still works: "New wallet…" on a statement and "New category…"
+in a row's category picker add to it.
 
 As built (`readTrackerExport` in the core): the text must be JSON with `app: "expenses-tracker"`; `kind: "context"`
 reads it as a context file (only `version: 1`; a newer version is refused with a message), anything else with
 `wallets[]` and `categories[]` as a backup; otherwise "This is not a tracker export…" with where to find the right
 file (a paste that isn't JSON also says to copy again). Entries go through the same readers as memory: a wallet
 needs a string name of 1–60 characters and a known 3-letter currency, a category a string name of 1–40 characters
-and kind `expense`/`income`; duplicates (name ignoring case + currency, kind + name ignoring case) and invalid
+and kind `expense`/`income`. A name is read by the app's own rule (`normalizeName`: trimmed, spaces collapsed, nothing
+else changed, so a joined emoji stays one) wherever names are read or compared, Claude's answers included; duplicates (name ignoring case + currency, kind + name ignoring case) and invalid
 entries are left out and counted in the preview; unknown fields are ignored; files over 20 MB are refused. The
 preview lists the counts, the new names (first eight, then "and N more"), archived wallets and categories left out, entries left
 out, and the current wallets and categories the file lacks ("removed from the lists here"). The file picker, a
@@ -142,12 +145,20 @@ reader (`src/lib/csv.ts`): a lone quote in a payment's text is text.
   statement of that currency with the same date and amount (an old account emptied into a new one is no such copy).
   "Exchanged to …" rows are "Revolut exchange" with `fx`.
 
-The same row in two exports of one account (overlapping periods, same dates, amount, balance and text) is offered
-once: the later file's copy starts unticked ("also in <file>"). When a file of that account is removed or read again
-("Try again"), those marks are undone and made again among the files that remain, so no copy stays unticked pointing
-at a file that is gone; a row the user ticked or unticked keeps the user's choice. **"Only from"** (a date above the drop zone) leaves
-out every row dated earlier, in every statement, and hides those rows from the review table; ticking a row by hand
-keeps it.
+The same row in two statements of one account in one currency (overlapping periods) is offered once: in the file read
+later the copy starts unticked, with the reason under it. What is matched (`overlapKeys`) depends on whether the rows
+print the balance after them. When both do (the CSV exports, the Revolut and Wise PDFs), they are the same row if the
+dates, amount, balance and text are ("also in <file>"). A statement Claude read has no balances, and its texts differ a
+little from one reading to the next, so there the n-th row of a day with one direction and amount is the n-th such row
+of the other statement ("a row with the same date and amount is in <file>"): two equal payments on one day stay two.
+The price is that two photos of one statement whose pages share a day lose a payment that both pages have for the same
+amount: the row says why it is unticked, and ticking it brings it back. When a file of that account is removed or read
+again ("Try again"), the copies of its rows come back in, each in the first remaining file that has it, so no copy
+stays unticked pointing at a file that is gone; the other marks stay, and a row the user ticked or unticked keeps the
+user's choice.
+
+**"Only from"** (a date above the drop zone) leaves out every row dated earlier, in every statement, and hides those
+rows from the review table; ticking a row by hand keeps it.
 
 **3. Extraction prompt (Haiku, one call per text piece or image batch).** In order: one instruction line ("Extract
 the transactions from this bank or card statement text." / "The attached images are pages of one bank or card
@@ -174,7 +185,11 @@ ISO currency or none, and a valid `accountAmount` when present; at most 2000 row
 currency is `account.currency`, else the most common row currency. A row with an `accountAmount` is booked with it,
 whatever currency Claude names for the row. A row in another currency gets the original amount in its note (e.g.
 "(25.00 USD)"), and is dropped without an `accountAmount`; an amount with more decimals than the currency has is
-dropped. Dropped rows are counted on the card and listed under "N rows dropped as unreadable" with the reason.
+dropped, and so is "12.000" in a currency without three decimals, which is as likely to be twelve thousand
+(`decimalToMinor`; the amount typed for the other side of a transfer goes through the same check, and the app refuses
+both too). The decimals of a currency come from a fixed table, the same as in the app's `src/lib/money.ts`: browsers
+disagree about some (HUF). Dropped rows are counted on the card and listed under "N rows dropped as unreadable" with
+the reason.
 
 **4. Wallet for each statement.** Account signature = `id:` + the identifier (IBAN, account number or card last
 digits), lower-case alphanumerics, when it has at least 4 characters; else `bn:` + bank + name; else none. The
