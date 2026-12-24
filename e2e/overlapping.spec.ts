@@ -275,3 +275,24 @@ test("R2-SRV-9: a wallet is reconciled while it moves to another group: it is st
   );
   expect(reconciled).toMatchObject({ status: "fulfilled", value: { differenceMinor: 500 } });
 });
+
+test.describe("reconciling a wallet adds the category Balance adjustment", () => {
+  const start = async () => {
+    const user = await seedUser();
+    const cash = await seedWallet(user.id, { name: "Cash", currency: "EUR", initialBalanceMinor: 10_000 });
+    return { user, reconcile: () => reconcileWallet(user.id, cash.id, { actualBalanceMinor: 9_000, date: "2026-01-01" }, { today: "2026-01-02" }) };
+  };
+
+  test("R3-4: while an import that names it runs: the import uses it", async () => {
+    const { user, reconcile } = await start();
+    const csv = "date,type,wallet,currency,amount,category,note\n2026-03-01,expense,Cash,EUR,5.00,Balance adjustment,from a file";
+    expect(await overlap(reconcile, () => runImport(user.id, csv))).toMatchObject({ status: "fulfilled" });
+    expect((await listTransactions(user.id)).total).toBe(2);
+  });
+
+  test("R3-4: while it is added by hand in another spelling: it is there once", async () => {
+    const { user, reconcile } = await start();
+    await overlap(reconcile, () => createCategory(user.id, { name: "balance adjustment", kind: "expense" }));
+    expect((await listCategories(user.id)).filter((c) => c.kind === "expense" && /^balance adjustment$/i.test(c.name))).toHaveLength(1);
+  });
+});

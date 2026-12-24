@@ -4,6 +4,7 @@ import { getDb, type DBOrTx } from "@/db";
 import { categories, transactions, walletGroups, wallets, type CategoryKind } from "@/db/schema";
 import { ServiceError } from "@/lib/errors";
 import { MAX_AMOUNT_MINOR } from "@/lib/money";
+import { lockAccount } from "./_lock";
 import { assertDate, isPgId } from "./_validate";
 import { getTransaction, type TransactionView } from "./transactions";
 import { closedWalletMessage, signedAmountSql } from "./wallets";
@@ -144,6 +145,8 @@ export async function reconcileWallet(
 
   const db = await getDb();
   const outcome = await db.transaction(async (tx) => {
+    // It may add a category (adjustmentCategory), so it waits its turn like every category change.
+    await lockAccount(tx, userId);
     // The lock on its own, then the wallet with its group: a joined query that waited for the lock while the wallet moved
     // to another group finds no row, as Postgres compares the moved wallet with the group it had read before.
     const own = and(eq(wallets.id, walletId), eq(wallets.userId, userId));
