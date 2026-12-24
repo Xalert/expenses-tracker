@@ -17,6 +17,7 @@ function preview(over: Partial<ImportPreview> = {}): ImportPreview {
     duplicateTransactions: 3,
     duplicateTransfers: 1,
     walletsToCreate: [],
+    targetGroupId: 1,
     groupsToCreate: [],
     categoriesToCreate: [],
     manualRatesToAdd: 0,

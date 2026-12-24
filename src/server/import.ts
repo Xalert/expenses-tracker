@@ -117,6 +117,11 @@ export type ImportPreview = {
    */
   walletsToCreate: { name: string; currency: string; archived: boolean; group: string; described: boolean }[];
   /**
+   * The group a created wallet goes into when the file names none (`ImportOptions.groupId`, else the default group). The
+   * confirmation sends it back, so the wallets land where the preview said; null when the file could not be read.
+   */
+  targetGroupId: number | null;
+  /**
    * Groups named by a backup (its `groups` list, then its wallets' `group`) or by a CSV's `group` cells that the account does not have yet;
    * created by the import, last in the order, with the list's colour and archived state.
    */
@@ -471,6 +476,7 @@ type Plan = {
   /** Per file category: true when it matched an archived category of the account. */
   categoryArchived: boolean[];
   categoriesToCreate: number[];
+  targetGroupId: number;
   manualRatesToAdd: ManualRateSpec[];
   /** Per file repeating entry: the account's identical rule (skipped, entries link to it), or null → created. */
   recurringTargets: (number | null)[];
@@ -818,6 +824,7 @@ async function planImport(tx: DBOrTx, userId: number, parsed: ParsedFile, opts: 
     categoryTargets,
     categoryArchived,
     categoriesToCreate,
+    targetGroupId,
     manualRatesToAdd,
     recurringTargets,
     recurringToCreate,
@@ -862,6 +869,7 @@ function summarize({ file: parsed, files }: ParsedSelection, plan: Plan | null):
         described: w.detailsLoc !== undefined,
       };
     }),
+    targetGroupId: plan?.targetGroupId ?? null,
     groupsToCreate: plan?.groupsToCreate ?? [],
     categoriesToCreate: (plan?.categoriesToCreate ?? []).map((i) => ({
       name: parsed.categories[i].name,

@@ -45,10 +45,29 @@ function browserTimeZone(): string {
 }
 
 /**
- * Two-step import: the chosen Files stay in state, and each step uploads them again with a fresh FormData (the
- * server re-validates on confirm; a preview is never trusted). Changing the files or an option discards the
- * preview, also one still being prepared, and nothing can be changed while an import is being written, so what is
- * confirmed is always what was previewed. Several files are one import. Files come from the
+ * The contents of the chosen files as they are now, or why one cannot be read: a browser may refuse a file that was
+ * saved again after it was chosen (or, sent as it is, cut it off at its old size), and a dropped folder looks like a
+ * file.
+ */
+async function readFiles(files: File[]): Promise<{ contents: File[] } | { error: string }> {
+  const contents: File[] = [];
+  for (const f of files) {
+    try {
+      contents.push(new File([await f.arrayBuffer()], f.name));
+    } catch {
+      return {
+        error: `“${f.name}” cannot be read. If it changed after you chose it, choose it again; a folder cannot be imported, only the files in it.`,
+      };
+    }
+  }
+  return { contents };
+}
+
+/**
+ * Two-step import: the chosen Files stay in state, a preview reads them, and each step uploads what it read with a
+ * fresh FormData (the server re-validates on confirm; a preview is never trusted). Changing the files or an option
+ * discards the preview, also one still being prepared, and nothing can be changed while an import is being written, so
+ * what is confirmed is always what was previewed. Several files are one import. Files come from the
  * (visually hidden, label-wrapped) file input or are dropped on the drop area; both just replace the selection.
  */
 export function ImportPanel({
@@ -72,6 +91,8 @@ export function ImportPanel({
   const importing = pending && step === "import";
   /** Counts the selections and requests: an answer that is no longer about the current one is dropped. */
   const current = useRef(0);
+  /** What the preview read from the files; the confirmation sends it again, whatever became of them since. */
+  const previewedFiles = useRef<File[]>([]);
   const inputRef = useRef<HTMLInputElement>(null);
   const resultRef = useRef<HTMLDivElement>(null);
 
@@ -113,15 +134,23 @@ export function ImportPanel({
       });
       return;
     }
-    const fd = new FormData();
-    for (const f of files) fd.append("file", f);
-    fd.set("skipDuplicates", skipDuplicates ? "on" : "off");
-    fd.set("unpairedTransfers", unpaired ? "on" : "off");
-    fd.set("timeZone", browserTimeZone());
+    const confirmed = kind === "import" ? (state?.preview ?? null) : null;
     const request = ++current.current;
     setStep(kind);
-    setPreviewed(kind === "import" ? (state?.preview ?? null) : null);
+    setPreviewed(confirmed);
     startTransition(async () => {
+      if (kind === "preview") {
+        const read = await readFiles(files);
+        if (request !== current.current) return;
+        if ("error" in read) return setState(read);
+        previewedFiles.current = read.contents;
+      }
+      const fd = new FormData();
+      for (const f of previewedFiles.current) fd.append("file", f);
+      fd.set("skipDuplicates", skipDuplicates ? "on" : "off");
+      fd.set("unpairedTransfers", unpaired ? "on" : "off");
+      fd.set("timeZone", browserTimeZone());
+      if (confirmed) fd.set("groupId", String(confirmed.targetGroupId));
       try {
         const next = await (kind === "preview" ? previewImportAction(fd) : runImportAction(fd));
         if (request !== current.current) return;
@@ -219,6 +248,10 @@ export function ImportPanel({
             aria-describedby="import-file-hint"
             aria-invalid={tooBig || tooMany || undefined}
             disabled={importing}
+            // Emptied when the picker opens: choosing the file the input still holds (a corrected one) is no change.
+            onClick={(e) => {
+              e.currentTarget.value = "";
+            }}
             onChange={(e) => reset({ files: Array.from(e.currentTarget.files ?? []) })}
             className="sr-only"
           />
@@ -274,9 +307,9 @@ export function ImportPanel({
             <p>
               Leaving Spendee? Select <strong className="font-semibold text-foreground">all</strong> of its per-wallet
               CSV files together, or one .zip of them: a transfer&rsquo;s two sides are in different wallets&rsquo;
-              files and are paired into one transfer. Dates are taken as written in the files, labels are added to the
-              note, amounts are rounded to the currency&rsquo;s decimals, and missing wallets (starting at a balance of
-              0) and categories are created.
+              files and are paired into one transfer. Entries are dated in your account&rsquo;s time zone (Spendee writes
+              UTC times), labels are added to the note, amounts are rounded to the currency&rsquo;s decimals, and
+              missing wallets (starting at a balance of 0) and categories are created.
             </p>
             <p>
               <a
@@ -314,7 +347,7 @@ export function ImportPanel({
         </div>
 
         {groupCount >= 2 && targetGroup && (
-          <p className="text-xs text-muted-foreground">
+          <p className="text-xs wrap-anywhere text-muted-foreground">
             Wallets created by an import go into{" "}
             <strong className="font-semibold text-foreground">{targetGroup}</strong>; choose another group in the top
             bar first to change that. A backup can name its own groups.

@@ -2197,10 +2197,11 @@ Date,Wallet,Type,Category name,Amount,Currency,Note,Labels,Author
   format, limit and Spendee text moved into a closed "What can be imported" `<details>`. "Preview import" stays (the
   preview is still an explicit step). The preview card's footer has Cancel (clears the preview **and** the chosen
   files, focus returns to the file input) and, when there is anything to import, "Import N entries" ("Import" when
-  only wallets / categories would be created); with nothing to import the card says so and offers only Cancel. A
+  only wallets / categories would be created); with nothing to import the card says so (everything is already in the
+  account, or the files have no rows below the header) and offers only Cancel. A
   category created under both kinds (Spendee's unpaired "Transfer") is listed with its kind. Problems use the same
   card shape with a `bg-danger-soft` band (heading in the text colour) and the line labels in `text-danger` on the
-  surface; problems have no Cancel (choosing other files or "Preview import" again is the way on). Rendering is
+  surface; problems have no Cancel ("Fix the file, choose it again and preview" is the way on). Rendering is
   covered by `tests/import-preview.test.tsx`.
 - Module layout: pure, dependency-free code for the formats in `src/lib/csv.ts` (parse / serialise) and
   `src/lib/backup-format.ts` / `src/lib/context-format.ts` (schema + types); `src/server/export.ts` and
@@ -2248,6 +2249,7 @@ type ImportPreview = { format: 'backup' | 'csv' | 'spendee' | null /* null also 
   formatLabel: string | null /* "Spendee export"; "Spendee export + Transactions (CSV)" */; files: ImportFileSummary[];
   ok; transactionsToAdd; transfersToAdd; duplicateTransactions; duplicateTransfers;
   walletsToCreate: { name; currency; archived; group; described /* the file gives its balance + archived state */ }[];
+  targetGroupId: number | null /* where a created wallet goes when the file names no group; null when nothing was planned */;
   groupsToCreate: string[]; categoriesToCreate: { name; kind; archived?: true }[]; manualRatesToAdd: number /* backup */;
   budgetsToAdd: number /* backup */; recurringToAdd: number; duplicateRecurring: number /* backup */;
   tagsToCreate: string[] /* tags the account lacks that added entries carry, plus a backup's listed ones */;
@@ -2303,9 +2305,14 @@ type BrokenTransferRow = { direction; walletKey | null; currency | null; amountM
   `runImportAction(formData)` → `ImportActionState = { error?; fileNames?; preview?; result? }`). The FormData has
   one `file` entry per selected file, `skipDuplicates` (`off` turns it off), `unpairedTransfers` (`on` turns it on)
   and `timeZone` (`Intl.DateTimeFormat().resolvedOptions().timeZone`); both steps send all of them and the service
-  re-validates everything. The panel (`<input type="file" multiple>`) keeps the chosen `File`s in state, lists them
+  re-validates everything. The confirmation also sends `groupId`, the preview's `targetGroupId` (see "Wallet groups").
+  The panel (`<input type="file" multiple>`) keeps the chosen `File`s in state, lists them
   with their sizes, and sends a fresh `FormData` for each step (a `<form action>` would reset the file input after
-  the preview). The preview lists the files with their detected format and row count (several files), shows
+  the preview). A preview reads the files, and the confirmation sends the contents it read, whatever became of the files
+  since. A file that was saved again after it was chosen may be unreadable (Chromium always refuses it, WebKit when its
+  size changed, Firefox reads the new contents), and a dropped folder is: the panel then names it and says to choose it
+  again. The input is emptied when its picker opens, or choosing the same, corrected file would be no `change`. The
+  preview lists the files with their detected format and row count (several files), shows
   `notices` under "Good to know" (also next to problems) and after a successful import, prefixes problems with their
   file, and shows the "Import unpaired transfers as income / expense" checkbox whenever `unpairedTransfers > 0` or
   it is on; toggling it re-runs the preview, choosing other files turns it off. Choosing other files or changing an
@@ -2828,7 +2835,10 @@ As built (step 2, interface):
   wallets to X." / "Those wallets are already in X.". The ticked ids are parsed with zod (`walletIdsField`; a value
   that is not an id is "Choose at least one wallet." on `walletIds`) and echoed back in `values.walletIds`
   (comma-separated) after an error. No new route, so no new `@modal` page.
-- Import: `previewImportAction` / `runImportAction` set `opts.groupId` from the scope. `ImportPanel` takes `groupCount`
+- Import: `previewImportAction` sets `opts.groupId` from the scope; `runImportAction` takes the group the confirmed
+  preview resolved (`groupId`, its `targetGroupId`), because another tab may have switched the scope since. When that
+  group is no longer one of the user's open groups nothing is imported and the message asks for a new preview.
+  `ImportPanel` takes `groupCount`
   and `targetGroup` (the selected group, else the oldest) and, from two groups, says where created wallets go.
   `PreviewCard` takes `groupCount`: a created wallet is shown "Till · EUR in Business" from two groups or when a group
   is created; "New groups: …" is listed whenever `groupsToCreate` is non-empty and counts as something to import.

@@ -1,9 +1,11 @@
-import { writeFileSync } from "node:fs";
+import { utimesSync, writeFileSync } from "node:fs";
 import { strToU8, zipSync } from "fflate";
 import { archiveCategory, createCategory } from "@/server/categories";
 import { buildTransactionsCsv } from "@/server/export";
-import { expect, hydrated, test } from "./support/fixtures";
-import { categoryByName, seedEntry, seedUser, seedWallet } from "./support/seed";
+import { listWalletGroups, renameWalletGroup } from "@/server/wallet-groups";
+import { listWallets } from "@/server/wallets";
+import { expect, expectNoHorizontalOverflow, hydrated, test } from "./support/fixtures";
+import { categoryByName, seedEntry, seedGroup, seedUser, seedWallet } from "./support/seed";
 
 const fileInput = (page: import("@playwright/test").Page) => page.locator("#import-file");
 
@@ -112,6 +114,91 @@ test("RACE-4: a selection or option changed while its preview is being prepared 
   await page.getByRole("button", { name: "Preview import" }).click();
   await page.getByRole("button", { name: "Import 3 entries" }).click();
   await expect(page.getByRole("heading", { name: "Import complete" })).toBeVisible();
+});
+
+test.describe(() => {
+  // WebKit logs its own failure to read the changed file.
+  test.use({ allowConsoleErrors: [/WebKitBlobResource error/] });
+  test("IMP-6: a file corrected after it was chosen can be chosen again, and what was previewed is what is imported", async ({ user, signedIn: page }, testInfo) => {
+    await seedWallet(user.id, { name: "Cash", currency: "EUR" });
+    const file = testInfo.outputPath("march.csv");
+    let time = Date.now() / 1000;
+    const save = (amount: string, note: string) => {
+      writeFileSync(file, `date,type,wallet,currency,amount,category,note\n2026-02-03,expense,Cash,EUR,${amount},Food,${note}\n`);
+      // Browsers tell a changed file by its time, in whole seconds.
+      utimesSync(file, (time += 10), time);
+    };
+    const choose = async () => {
+      const opened = page.waitForEvent("filechooser");
+      await page.getByText("choose files").click();
+      // Still holding the file, the input would not report the same one as chosen (Playwright always does).
+      await expect(fileInput(page)).toHaveValue("");
+      await (await opened).setFiles(file);
+    };
+    const preview = page.getByRole("button", { name: "Preview import" });
+    const ready = page.getByRole("heading", { name: /^Ready to import/ });
+
+    await page.goto("/data");
+    await hydrated(page);
+    save("12.505", "typo");
+    await choose();
+    await preview.click();
+    await expect(page.getByRole("heading", { name: /^1 problem found/ })).toBeVisible();
+
+    // Previewed again without choosing it again: Firefox reads the new contents, the others no longer can.
+    save("12.50", "corrected");
+    await preview.click();
+    await expect(ready.or(page.getByText(/“march\.csv” cannot be read\. If it changed after you chose it, choose it again/))).toBeVisible();
+    await choose();
+    await preview.click();
+    await expect(ready).toBeVisible();
+
+    save("99", "saved after the preview");
+    await page.getByRole("button", { name: "Import 1 entry" }).click();
+    await expect(page.getByRole("heading", { name: "Import complete" })).toBeVisible();
+    await page.goto("/transactions?month=2026-02");
+    await expect(page.getByRole("button", { name: /^Food corrected · Cash/ })).toBeVisible();
+  });
+});
+
+test("PAGE-14: new wallets go into the group the preview named, also when another tab chose another one since", async ({ user, signedIn: page }) => {
+  const work = await seedGroup(user.id, "Work");
+  const csv = "date,type,wallet,currency,amount,category,note\n2026-02-03,expense,Till,EUR,1.00,Food,x\n";
+  await page.goto("/data");
+  await hydrated(page);
+  await fileInput(page).setInputFiles({ name: "till.csv", mimeType: "text/csv", buffer: Buffer.from(csv) });
+  await page.getByRole("button", { name: "Preview import" }).click();
+  await expect(page.getByText("Till · EUR in Personal")).toBeVisible();
+
+  const other = await page.context().newPage();
+  await other.goto("/data");
+  await hydrated(other);
+  await other.getByLabel("Group", { exact: true }).selectOption("Work");
+  await expect(other.getByText("Wallets created by an import go into Work")).toBeVisible();
+
+  await page.getByRole("button", { name: "Import 1 entry" }).click();
+  await expect(page.getByRole("heading", { name: "Import complete" })).toBeVisible();
+  const [till] = await listWallets(user.id);
+  expect(till.name).toBe("Till");
+  expect(till.groupId).not.toBe(work.id);
+});
+
+test("PAGE-15: long names without a space do not push /data wider than a phone @phone-only", async ({ user, signedIn: page }) => {
+  const [personal] = await listWalletGroups(user.id);
+  await renameWalletGroup(user.id, personal.id, { name: "W".repeat(40) });
+  await seedGroup(user.id, "Work");
+  const csv = `date,type,wallet,currency,amount,category,note,tags\n2026-02-03,expense,${"M".repeat(60)},EUR,1.00,${"W".repeat(40)},x,${"M".repeat(40)}\n`;
+  await page.goto("/data");
+  await hydrated(page);
+  await expect(page.getByText(/Wallets created by an import go into W+;/)).toBeVisible();
+  await expectNoHorizontalOverflow(page);
+  await fileInput(page).setInputFiles({ name: `${"M".repeat(80)}.csv`, mimeType: "text/csv", buffer: Buffer.from(csv) });
+  await page.getByRole("button", { name: "Preview import" }).click();
+  await expect(page.getByRole("heading", { name: /^Ready to import/ })).toBeVisible();
+  await expectNoHorizontalOverflow(page);
+  await page.getByRole("button", { name: "Import 1 entry" }).click();
+  await expect(page.getByRole("heading", { name: "Import complete" })).toBeVisible();
+  await expectNoHorizontalOverflow(page);
 });
 
 test.describe("oversized uploads", () => {

@@ -8,8 +8,8 @@ rules it follows. The exact contract for developers is in [`SPEC.md`](SPEC.md#im
 - **Importing only ever adds.** Nothing in your account is changed or deleted, and nothing is saved until you
   confirm the preview. The whole import is saved in one step, or not at all.
 - **Re-importing is safe.** Entries that are already in your account are skipped (see [Duplicates](#duplicates)).
-- **Any problem blocks the import.** The preview lists every problem with its file and line; fix the file and preview
-  again.
+- **Any problem blocks the import.** The preview lists every problem with its file and line; fix the file, choose it
+  again and preview.
 
 ## What you can export
 
@@ -36,7 +36,9 @@ The format is recognised from the content, not the file name.
 - **5 MB in total** for one import (for a zip: also once unpacked), **50 000 rows** and **50 files**. Split larger
   CSV data into several imports, one after the other: each import skips the entries the earlier ones added (see
   [Duplicates](#duplicates)), so files that overlap are harmless when they are imported **separately**. Files chosen
-  together in one import are not compared with each other, so do not select overlapping files together.
+  together in one import are not compared with each other, so do not select overlapping files together. A wallet or
+  category that one part creates as archived takes nothing from the parts after it: unarchive it before you import the
+  next part, and archive it again after the last one.
 - **A backup** of this app has its own limit: **64 MB** (plain or as the only file in a zip, counted unpacked). A
   backup cannot be split, and every backup the app writes is far below that (about 10 MB for 50 000 entries). A larger
   one is refused with its size and the limit.
@@ -96,7 +98,7 @@ active wallet). Leave `date`, `category`, `note` and the `to_` columns empty.
 - A wallet without a wallet row starts at a balance of 0, active. The preview says when that happens.
 - The `group` cell on any other row names the group of that row's `wallet` (the sending wallet for a transfer). A
   group that does not exist yet is created. Without a `group`, new wallets go into the group selected in the top bar
-  (or your default group). To sort them afterwards, open a group under Groups on the Wallets page and move several
+  (or your default group) when you preview the import. To sort them afterwards, open a group under Groups on the Wallets page and move several
   wallets into it at once.
 - A wallet has one group: giving the same wallet two different groups, or two wallet rows, is a problem.
 - A wallet created archived still gets its history from the file (it is a restore), but nothing new can be imported
@@ -174,7 +176,7 @@ a budget for a category (or the overall one) you already have is kept as it is. 
 backup only when the import creates that category. A repeating entry you already have (same wallet, category,
 amount, note and schedule) is skipped; a new one is added as it was, paused or not, and the entries it should have
 made since the backup are added the next time you open a page. Budgets, colours and repeating entries are not in
-the CSV. **Import** re-checks everything against your
+the CSV. **Import** takes the files as the preview read them and re-checks everything against your
 account as it is at that moment. If something changed in between (another tab, another device), the confirmation says
 so and lists the numbers that differ from the preview.
 

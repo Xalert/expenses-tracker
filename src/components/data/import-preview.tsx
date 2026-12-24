@@ -113,7 +113,8 @@ export function PreviewCard({
   const showGroups = groupCount >= 2 || p.groupsToCreate.length > 0;
   const duplicates = p.duplicateTransactions + p.duplicateTransfers;
   const undescribed = p.walletsToCreate.filter((w) => !w.described).length;
-  const formats = new Set(p.files.filter((f) => !f.duplicateOf).map((f) => f.format));
+  const used = p.files.filter((f) => f.duplicateOf === undefined);
+  const formats = new Set(used.map((f) => f.format));
   const categoryKinds = new Map<string, Set<string>>();
   for (const c of p.categoriesToCreate) {
     const key = c.name.toLowerCase();
@@ -226,8 +227,10 @@ export function PreviewCard({
         )}
         {!hasSomethingToImport(p) && (
           <p className="text-sm text-foreground">
-            Nothing to import: everything in {p.files.length > 1 ? "these files" : "this file"} is already in your
-            account.
+            Nothing to import:{" "}
+            {used.every((f) => f.format !== "backup" && f.rows === 0)
+              ? `${p.files.length > 1 ? "these files have" : "this file has"} no rows below the header.`
+              : `everything in ${p.files.length > 1 ? "these files" : "this file"} is already in your account.`}
           </p>
         )}
       </div>
@@ -262,7 +265,7 @@ function ProblemCard({ preview: p, option, note }: { preview: ImportPreview; opt
           {p.files.length === 1 && p.files[0].name && p.formatLabel && " · "}
           {p.files.length === 1 && p.formatLabel}
           {p.files.length === 1 && p.formatLabel && ". "}
-          Fix the {p.files.length > 1 ? "files" : "file"} and preview again.
+          Fix the {p.files.length > 1 ? "files, choose them" : "file, choose it"} again and preview.
         </p>
       </div>
       <div className="space-y-3 px-4 py-4 sm:px-5">
