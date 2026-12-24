@@ -56,7 +56,7 @@ async function readFiles(files: File[]): Promise<{ contents: File[] } | { error:
       contents.push(new File([await f.arrayBuffer()], f.name));
     } catch {
       return {
-        error: `“${f.name}” cannot be read. If it changed after you chose it, choose it again; a folder cannot be imported, only the files in it.`,
+        error: `“${f.name}” cannot be read. If it changed after you chose it, choose ${files.length > 1 ? "all the files" : "it"} again; a folder cannot be imported, only the files in it.`,
       };
     }
   }
@@ -346,7 +346,8 @@ export function ImportPanel({
           </div>
         </div>
 
-        {groupCount >= 2 && targetGroup && (
+        {/* Not beside a preview: it names each wallet's group, which stays when another tab chooses another group. */}
+        {groupCount >= 2 && targetGroup && !preview?.ok && (
           <p className="text-xs wrap-anywhere text-muted-foreground">
             Wallets created by an import go into{" "}
             <strong className="font-semibold text-foreground">{targetGroup}</strong>; choose another group in the top

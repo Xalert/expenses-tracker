@@ -177,6 +177,19 @@ test.describe(() => {
     await page.goto("/transactions?month=2026-02");
     await expect(page.getByRole("button", { name: /^Food corrected · Cash/ })).toBeVisible();
   });
+
+  test("R2-IMP-2: one of several files changed: all have to be chosen again, or the others are left out", async ({ signedIn: page, browserName }, testInfo) => {
+    test.skip(browserName === "firefox", "reads the file as it is now");
+    const files = ["january", "february"].map((name) => testInfo.outputPath(`${name}.csv`));
+    for (const file of files) writeFileSync(file, "date,type,wallet,currency,amount,category\n2026-01-03,expense,Cash,EUR,1.00,Food\n");
+    await page.goto("/data");
+    await hydrated(page);
+    await fileInput(page).setInputFiles(files);
+    const later = Date.now() / 1000 + 10;
+    utimesSync(files[1], later, later);
+    await page.getByRole("button", { name: "Preview import" }).click();
+    await expect(page.getByText(/“february\.csv” cannot be read\. If it changed after you chose it, choose all the files again/)).toBeVisible();
+  });
 });
 
 test("PAGE-14: new wallets go into the group the preview named, also when another tab chose another one since", async ({ user, signedIn: page }) => {
@@ -199,6 +212,27 @@ test("PAGE-14: new wallets go into the group the preview named, also when anothe
   const [till] = await listWallets(user.id);
   expect(till.name).toBe("Till");
   expect(till.groupId).not.toBe(work.id);
+});
+
+test("R2-IMP-3: the panel does not name another group than the preview beside it", async ({ user, signedIn: page }) => {
+  await seedGroup(user.id, "Work");
+  const csv = "date,type,wallet,currency,amount,category\n2026-02-03,expense,Till,EUR,1.00,Food\n";
+  await page.goto("/data");
+  await hydrated(page);
+  const target = page.getByText(/Wallets created by an import go into/);
+  await expect(target).toContainText("Personal");
+  await fileInput(page).setInputFiles({ name: "till.csv", mimeType: "text/csv", buffer: Buffer.from(csv) });
+  await page.getByRole("button", { name: "Preview import" }).click();
+  await expect(page.getByText("Till · EUR in Personal")).toBeVisible();
+
+  // The top bar follows a choice in another tab (PAGE-7), the preview keeps its group (PAGE-14).
+  const other = await page.context().newPage();
+  await other.goto("/data");
+  await hydrated(other);
+  await other.getByLabel("Group", { exact: true }).selectOption("Work");
+  await expect(page.getByLabel("Group", { exact: true }).locator("option:checked")).toHaveText("Work");
+  await expect(page.getByText("Till · EUR in Personal")).toBeVisible();
+  await expect(target).toHaveCount(0);
 });
 
 test("PAGE-15: long names without a space do not push /data wider than a phone @phone-only", async ({ user, signedIn: page }) => {

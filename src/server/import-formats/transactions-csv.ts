@@ -2,7 +2,7 @@ import "server-only";
 import type { CategoryKind } from "@/db/schema";
 import { unescapeFormula } from "@/lib/csv";
 import { isValidDate } from "@/lib/dates";
-import { amountTooLargeMessage, parseAmount } from "@/lib/money";
+import { amountTooLargeMessage, currencyDecimals, parseAmount } from "@/lib/money";
 import { splitTagInput } from "@/lib/tags";
 import { normalizeName, normalizeNote } from "../_validate";
 import { MAX_GROUP_NAME_LENGTH } from "../wallet-groups";
@@ -50,6 +50,25 @@ export function parseImportDate(value: string): string | null {
   return isValidDate(iso) ? iso : null;
 }
 
+/**
+ * The message for an amount that a comma without quotes cut in two (12,50 in a comma-separated file: 12, and 50 in the
+ * next cell), or null. Every cell after it has moved one column over, but where the header has a column to spare the row
+ * is no longer than it, and 50 would be the category. The app's own files write an amount with its currency's decimals,
+ * so a whole one before a number is suspicious; in a currency without decimals it is not, and only a thousands group in
+ * a row shorter than the header is (`short`; the app's own rows are not).
+ */
+function cutAmount(amount: string, next: string, currency: string, short: boolean): string | null {
+  const decimals = currencyDecimals(currency);
+  const rest = decimals > 0 ? /^\d{1,3}(\.\d+)?$/ : /^\d{3}$/;
+  if (!/^[-−]?\d+$/.test(amount) || !rest.test(next) || (decimals === 0 && !short)) return null;
+  return (
+    `“${amount}” is followed by “${next}” in the next column, like ${amount},${next} without quotes. ` +
+    (decimals > 0
+      ? `Put such an amount in double quotes ("${amount},${next}"), or write a whole one with its decimals (${amount}.${"0".repeat(decimals)}).`
+      : `Write such an amount without the comma (${amount}${next}); if it is ${amount}, give the row as many cells as the header has.`)
+  );
+}
+
 function parseTransactionsCsv(fileText: string): ParsedFile {
   const out = emptyParsed("csv");
   const table = readCsvTable<Column>(fileText, out, {
@@ -61,6 +80,8 @@ function parseTransactionsCsv(fileText: string): ParsedFile {
   });
   if (!table) return out;
   const { walletFor, categoryFor, tagFor } = specBuilder(out);
+  /** The column after the amount, when it is one the import reads: the second half of a cut amount is in it. */
+  const afterAmount = [...table.col].find(([, i]) => i === table.col.get("amount")! + 1)?.[0];
   const walletLabel = (i: number) => `“${out.wallets[i].name}” (${out.wallets[i].currency})`;
 
   /** The `group` cell names the group of the row's wallet (used when the import creates it); one group per wallet. */
@@ -96,8 +117,9 @@ function parseTransactionsCsv(fileText: string): ParsedFile {
     const problem = (column: string, message: string) => out.problems.push({ line, message: `${column}: ${message}` });
     const get = cellReader(table.col, cells);
     const textCell = (c: Column) => unescapeFormula(get(c));
+    const rawType = get("type").trim().toLowerCase();
 
-    if (get("type").trim().toLowerCase() === "category") {
+    if (rawType === "category") {
       // A category row: the category's kind and archived date. Only used when the import creates the category; the
       // `date` cell is ignored.
       const name = check(() => normalizeCategoryName(textCell("category")), (m) => problem("category", m === "Enter a name." ? "Required: the category's name." : m));
@@ -121,6 +143,14 @@ function parseTransactionsCsv(fileText: string): ParsedFile {
       c.detailsLoc = { line };
       continue;
     }
+    // A transfer may have two amounts side by side.
+    if (table.delimiter === "," && afterAmount && !(rawType === "transfer" && afterAmount === "to_amount")) {
+      const cut = cutAmount(get("amount").trim(), get(afterAmount).trim(), get("currency").trim(), cells.length < table.width);
+      if (cut) {
+        problem("amount", cut);
+        continue; // the only problem reported for it: its other cells are under the wrong columns
+      }
+    }
     if (get("kind").trim()) problem("kind", "Only category rows (type category) have a kind.");
 
     const rawGroup = textCell("group").trim();
@@ -128,7 +158,7 @@ function parseTransactionsCsv(fileText: string): ParsedFile {
       ? check(() => normalizeName(rawGroup, "group", MAX_GROUP_NAME_LENGTH), (m) => problem("group", m))
       : undefined;
 
-    if (get("type").trim().toLowerCase() === "wallet") {
+    if (rawType === "wallet") {
       // A wallet row: the wallet's initial balance (`amount`, may be negative or empty = 0), group and archived date.
       // Only used when the import creates the wallet; the `date` cell is ignored.
       const walletName = check(() => normalizeWalletName(textCell("wallet")), (m) => problem("wallet", m));
@@ -176,7 +206,6 @@ function parseTransactionsCsv(fileText: string): ParsedFile {
       );
     }
 
-    const rawType = get("type").trim().toLowerCase();
     const type = rawType === "expense" || rawType === "income" || rawType === "transfer" ? rawType : null;
     if (!type) {
       problem(
@@ -244,8 +273,8 @@ function parseTransactionsCsv(fileText: string): ParsedFile {
       continue;
     }
 
-    // Not ignored: such a row is a transfer with the wrong type, or its cells moved over (a comma without quotes in a row
-    // that is still shorter than the header).
+    // Not ignored: such a row is a transfer with the wrong type, or its cells moved over (a comma without quotes in a
+    // name, say, in a row that is still shorter than the header).
     const filled = type ? NOT_ON_ENTRY_ROWS.filter((c) => get(c).trim() !== "") : [];
     if (filled.length) problem(filled[0], `Only a transfer has a receiving wallet; leave ${filled.join(", ")} empty.`);
 

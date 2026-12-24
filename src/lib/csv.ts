@@ -84,8 +84,9 @@ export function parseCsv(
         break;
       }
       const ch = text[i];
-      if (ch === '"' && cell === "") {
-        // Quoted cell: runs to the next lone quote; `""` is an escaped quote.
+      if (ch === '"' && cell.trim() === "") {
+        // Quoted cell: runs to the next lone quote; `""` is an escaped quote. Spaces before it (`, "12,50"`) do not count.
+        cell = "";
         const quoteStart = i;
         i++;
         const quoteLine = line;

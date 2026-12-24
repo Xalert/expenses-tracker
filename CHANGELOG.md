@@ -11,8 +11,9 @@ the last tag are used instead) and starts a new one. See [`docs/DEVELOPMENT.md`]
   - Import: starting the same import twice (a second tab, or trying again while the server was still working on the
     first) no longer adds every entry twice; the second run skips what the first added.
   - Import: choosing other files while a preview is being prepared no longer shows the old preview for the new files.
-  - Import: a CSV row with more cells than the header is refused instead of being read one column over (an amount
-    written `12,50` without quotes was stored as 12.00 in a category "50").
+  - Import: a CSV row whose cells have moved one column over is refused, with what to do about it: one with more cells
+    than the header, one with an amount written `12,50` without quotes (it was stored as 12.00 in a category "50"), and an
+    expense or income with a receiving wallet. A cell in quotes may follow a space.
   - Import: a CSV in an old encoding (Excel's plain "CSV" on Windows) is refused with what to do about it; its accented
     letters used to be destroyed. Excel's "Unicode Text" can be read.
   - Import: a file you corrected can be chosen again without reloading the page, and the confirmed import is the one
@@ -20,7 +21,7 @@ the last tag are used instead) and starts a new one. See [`docs/DEVELOPMENT.md`]
   - Import: a NUL character or half an emoji no longer passes the preview and then fails the import; a blank first row is
     skipped; a large file in a wrong layout lists its problems instead of failing; a file with nothing but its header row is
     no longer called "already in your account".
-  - Export: the CSVs of single months keep the whole starting balance of wallets that share a name. The wallets &
+  - Export: the CSVs of single months give the same starting balance for wallets that share a name. The wallets &
     categories file no longer offers the Statement Importer wallets of an archived group.
   - `deploy/pg-major-upgrade.sh`: after a second major upgrade, the printed way back returns to the version before it, not
     to the database of before the first upgrade. If you have upgraded twice already: the line printed by the second run
@@ -31,7 +32,7 @@ the last tag are used instead) and starts a new one. See [`docs/DEVELOPMENT.md`]
   - Two changes at the same moment (a category removed while a repeating entry falls due, two tags merged into each
     other, an entry saved while its wallet is deleted) no longer end in a server error for one of them. A category that is
     turned into an income category while an import, or the removal of another category, puts expenses into it no longer
-    ends up with them.
+    ends up with them, and one name in two spellings can no longer be added twice at once.
   - Budgets and the reconcile preview show the right amount in every browser: in HUF, IDR, PKR and 14 other currencies
     Firefox and Safari showed a hundredth of it, and in Chrome an RSD budget saved unchanged was stored 100 times as
     large. Upgrade note: Docker installations need nothing. If you run the app without Docker on Node 24.13 or older and

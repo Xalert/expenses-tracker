@@ -42,7 +42,7 @@ describe("S24 IMP", () => {
 
   it("IMP-2: cells for a receiving wallet on an expense or income row are refused, not ignored", async () => {
     // The guide's full header over a hand-written row without the separators at its end, and a transfer typed as an expense.
-    const rows = ["2026-03-01,expense,Main,EUR,12,50,Food,Lunch", "2026-03-01,income,Main,EUR,12.50,Salary,,Savings,EUR,12.50"];
+    const rows = ["2026-03-01,expense,Main,EUR,12.50,Food,Lunch, with Bob", "2026-03-01,income,Main,EUR,12.50,Salary,,Savings,EUR,12.50"];
     const p = await previewImport(user.id, [FULL_HEAD, ...rows].join("\n"));
     expect(p.problems.map((x) => [x.line, x.message])).toEqual([
       [2, "to_wallet: Only a transfer has a receiving wallet; leave to_wallet empty."],
@@ -85,7 +85,7 @@ describe("S24 IMP", () => {
 
   it("IMP-9: the import announces and keeps apart the tags the database does, not those JavaScript would", async () => {
     // İ lower-cases to i in Postgres only; a Σ at the end of a word lower-cases to ς in JavaScript only.
-    const names = ["İZİN", "izin", "ΦΟΡΟΣ", "φορος", "Trip", "TRIP"];
+    const names = ["İZİN", '"izin, İZİN"', "ΦΟΡΟΣ", "φορος", "Trip", "TRIP"];
     const rows = names.map((tag, i) => `2026-01-0${i + 1},expense,Cash,EUR,1,Food,x,,,,,,,${tag}`);
     const r = await runImport(user.id, [FULL_HEAD, ...rows].join("\n"));
     expect(r.tagsToCreate).toEqual(["İZİN", "ΦΟΡΟΣ", "φορος", "Trip"]);

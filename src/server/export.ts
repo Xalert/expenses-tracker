@@ -381,12 +381,14 @@ export async function buildTransactionsCsv(userId: number, filters: CsvExportFil
       filters.walletId !== undefined ? w.id === filters.walletId : filters.groupId === undefined || w.groupId === filters.groupId;
     // In a CSV a wallet *is* its name + currency, so same-named wallets of one currency share one wallet row: the
     // initial balances are summed (the merged wallet keeps the total) and it is archived only when all of them are (on
-    // the latest date). All of them in the scope count, also those without a row here: an import takes a wallet's
-    // balance from the first file that names it, so the exports of two months must describe it alike.
+    // the latest date). An import takes a wallet's balance from the first file that names it, so the exports of two months
+    // must describe it alike: all of them in the scope count, also those without a row here, and none outside it; when a
+    // transfer names one and there is none in the scope, all of that name do.
     const described = new Set(walletRows.filter((w) => usedWallets.has(w.id) || (scopeOnly && inScope(w))).map(keyOf));
+    const scoped = new Set(walletRows.filter(inScope).map(keyOf));
     const byKey = new Map<string, (typeof walletRows)[number][]>();
     for (const w of walletRows) {
-      if (!described.has(keyOf(w)) || !(usedWallets.has(w.id) || inScope(w))) continue;
+      if (!described.has(keyOf(w)) || (scoped.has(keyOf(w)) && !inScope(w))) continue;
       byKey.set(keyOf(w), [...(byKey.get(keyOf(w)) ?? []), w]);
     }
     const walletLines = [...byKey.values()].map((same) => {

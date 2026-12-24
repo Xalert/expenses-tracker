@@ -581,15 +581,16 @@ seedDefaultCategories(userId, tx?)                                             /
 DEFAULT_CATEGORIES: Record<'expense' | 'income', string[]>
 type CategoryWithUsage = CategoryView & { transactionCount: number }
 listCategoriesWithUsage(userId, opts?): CategoryWithMonthUsage[]               // archived included; same order as listCategories
-createCategory(userId, { name, kind }): CategoryView                           // VALIDATION (field name | kind), CONFLICT (field name) on duplicate
+createCategory(userId, { name, kind }): CategoryView                           // VALIDATION (field name | kind), CONFLICT (field name) on duplicate. Adding,
+                                                                               // renaming, turning and removing one hold the account's row (`lockAccount`), as an
+                                                                               // import does: one after the other, each with the others' changes in view
 renameCategory(userId, categoryId, { name, color? }): CategoryView             // NOT_FOUND; same rules; changing only the letter case of its own name is allowed;
                                                                                // color omitted → unchanged, null / "" → none, outside GROUP_COLORS → VALIDATION (field color)
 changeCategoryKind(userId, categoryId, { kind }): CategoryView & { budgetRemoved: boolean }   // NOT_FOUND; same kind → no-op; in use → CONFLICT (field kind);
                                                                                // expense → income removes the category's budget in the same DB transaction;
                                                                                // name taken in the new kind → CONFLICT (field kind); the category row is locked
                                                                                // FOR UPDATE, and whatever files entries under a category (createTransaction, a
-                                                                               // removal's replacement, …) reads it FOR SHARE, so no entry slips in between; an
-                                                                               // import is waited for with `lockAccount`
+                                                                               // removal's replacement, …) reads it FOR SHARE, so no entry slips in between
 archiveCategory(userId, categoryId): CategoryView / unarchiveCategory(userId, categoryId): CategoryView   // NOT_FOUND; idempotent (first archive date kept)
 deleteCategory(userId, categoryId, opts?: { moveToCategoryId?: number | null; moveToNewCategoryName?: string | null }):
   { movedTransactions: number; movedTo: CategoryView | null }
@@ -1954,8 +1955,9 @@ per-bank presets) is **out of scope** for the app; the separate Statement Import
   `wallet` / `group` is given, for every wallet in that scope (unused ones too). Same-named wallets of one currency
   share one wallet row (a CSV merges them): initial balances summed, archived only when all are (latest date), the
   group of the wallet an import would send rows to (oldest active, else oldest); every row's `group` cell uses that
-  group too. All of them in the `wallet` / `group` scope count, also those none of the exported rows use, so exports
-  of single months describe the wallet alike. `/transactions` gets an "Export CSV" action that carries
+  group too. All of them in the `wallet` / `group` scope count, also those none of the exported rows use, and none outside
+  it (of a name that only a transfer out of the scope brings in, all), so exports of single months describe the wallet
+  alike. `/transactions` gets an "Export CSV" action that carries
   its current filters. Since step 4 it also takes `month=YYYY-MM`; unlike the list, a missing `month` (or
   `month=all`) means all time, so the list's link always writes out the month it shows (`exportCsvHref`) and a bare
   `/api/export/transactions` still exports everything.
@@ -1996,7 +1998,12 @@ per-bank presets) is **out of scope** for the app; the separate Statement Import
   any order, unknown columns ignored, blank rows (nothing but empty cells or spaces, above the header too) skipped, cells
   missing at the end of a row read as empty. A row with **more** cells than the header is a problem at that line, and the
   only one reported for it: a separator in a cell without quotes (`12,50` in a comma-separated file) has moved its other
-  cells over. A blank extra cell counts too, since that is how such a row ends when its last column is empty. Broken quoting (a quote never closed, text after a closing
+  cells over. A blank extra cell counts too, since that is how such a row ends when its last column is empty. Where the
+  header has a column to spare the row is no longer than it, so in a comma-separated file a whole amount followed by one
+  to three digits (and maybe decimals: `12` + `50`, `1` + `234.50`) in the next column, when that is one of ours, is the
+  row's only problem too: it asks for quotes or for the decimals of a whole amount (`12.00`, as the export writes it). In
+  a currency without decimals only three digits count, and only in a row shorter than the header (the export's rows are
+  not). Spaces before an opening quote are ignored. Broken quoting (a quote never closed, text after a closing
   quote) is a problem at that line; the reader then drops that record and resyncs on the next physical line, so the
   rows after it are still checked and every problem shows in one preview (a broken header stops there). Amounts go through `parseAmount` with the wallet's
   currency (so `12,50` works and too many decimals is an error). Dates: `YYYY-MM-DD` or `DD.MM.YYYY`; anything
@@ -2349,7 +2356,7 @@ type BrokenTransferRow = { direction; walletKey | null; currency | null; amountM
   the same DB transaction it writes in; with any problem it writes nothing and returns `imported: false`. It first locks
   the account's `users` row (`FOR NO KEY UPDATE`, which does not hold up entries being saved), so overlapping imports of
   one account run one after the other and the second skips the entries of the first; a category's kind change waits for it
-  too. `previewImport` plans in a
+  too, like whatever else adds, renames or removes one. `previewImport` plans in a
   repeatable-read, read-only transaction.
   Inserts are chunked multi-row `INSERT`s (≤ 1000 rows); transfer ids come back from `RETURNING`, sorted (assigned
   in VALUES order). Measured on SQLite before the move to Postgres: 50 000 CSV rows (45 000 entries + 5 000 transfers, 2.5 MB) into a
@@ -2904,7 +2911,8 @@ As built (step 2, interface):
   preview resolved (`groupId`, its `targetGroupId`), because another tab may have switched the scope since. When that
   group is no longer one of the user's open groups nothing is imported and the message asks for a new preview.
   `ImportPanel` takes `groupCount`
-  and `targetGroup` (the selected group, else the oldest) and, from two groups, says where created wallets go.
+  and `targetGroup` (the selected group, else the oldest) and, from two groups, says where created wallets go; not beside
+  a preview, which names each wallet's group and keeps it when another tab switches the scope.
   `PreviewCard` takes `groupCount`: a created wallet is shown "Till · EUR in Business" from two groups or when a group
   is created; "New groups: …" is listed whenever `groupsToCreate` is non-empty and counts as something to import.
 

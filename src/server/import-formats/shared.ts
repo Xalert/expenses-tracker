@@ -1,6 +1,6 @@
 import "server-only";
 import type { CategoryKind } from "@/db/schema";
-import { parseCsv, type CsvRecord } from "@/lib/csv";
+import { parseCsv, type CsvDelimiter, type CsvRecord } from "@/lib/csv";
 import { isValidCurrency } from "@/lib/currencies";
 import { IMPORT_MAX_ROWS } from "@/lib/constants";
 import { isServiceError } from "@/lib/errors";
@@ -351,13 +351,14 @@ const DELIMITER_NAME = { ",": "comma", ";": "semicolon", "\t": "tab" } as const;
  * Read a CSV file with a header row: quoting errors, an empty file, missing required columns, the row limit and rows
  * with more cells than the header become problems on `out` (and `null` is returned, except for quoting errors after the
  * header and rows that are too long: those are left out and the rest is returned, so their problems are reported too).
- * Otherwise returns the column positions (by lower-cased header name; the first occurrence wins) and the data rows.
+ * Otherwise returns the column positions (by lower-cased header name; the first occurrence wins), the number of cells in
+ * the header (`width`), the separator and the data rows.
  */
 export function readCsvTable<C extends string>(
   text: string,
   out: ParsedFile,
   columns: { required: readonly C[]; optional: readonly C[]; describe: (missing: C[]) => string },
-): { col: Map<C, number>; rows: CsvRecord[] } | null {
+): { col: Map<C, number>; width: number; delimiter: CsvDelimiter; rows: CsvRecord[] } | null {
   const { delimiter, records, errors } = parseCsv(text);
   // Quoting errors are problems, but the reader resyncs after each one, so the other rows are still checked (and
   // their problems reported in the same preview). A broken header, though, leaves nothing to read the rows with.
@@ -399,7 +400,7 @@ export function readCsvTable<C extends string>(
     });
     return false;
   });
-  return { col, rows: fitting };
+  return { col, width: header.cells.length, delimiter, rows: fitting };
 }
 
 /** Cell accessor for one row: an absent column or a short row reads as "". */

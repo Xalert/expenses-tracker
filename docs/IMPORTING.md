@@ -62,7 +62,9 @@ date,type,wallet,currency,amount,category,note,to_wallet,to_currency,to_amount,g
   case-sensitive, columns can be in any order and unknown columns are ignored.
 - **Separators**: comma, semicolon or tab (detected from the header). Decimal commas are fine, but a cell that contains
   the file's separator needs double quotes: in a comma-separated file write `"12,50"` (spreadsheets do this themselves).
-  Without them the rest of the row moves one column over, so a row with more cells than the header is refused.
+  Without them the rest of the row moves one column over, so a row with more cells than the header is refused, and so is
+  a whole amount followed by a short number (`12,50`), which could be either. If you do mean 12 in a category "50",
+  write `12.00`.
 - **Encoding**: UTF-8, or UTF-16 as in Excel's "Unicode Text". A file in an older encoding is refused when it has
   letters such as é or ü, because they could not be read for certain: in Excel, save it as "CSV UTF-8", not as plain
   "CSV".
@@ -80,7 +82,9 @@ date,type,wallet,currency,amount,category,note,to_wallet,to_currency,to_amount,g
   created. Two wallets of yours with the same name and currency count as one in a CSV. So a transfer **between**
   two such wallets cannot be written in a CSV: its row names the same wallet twice, and an import refuses the file
   ("A transfer needs two different wallets…"). To move an account that has one, use the full backup (JSON), which
-  keeps such wallets apart; or rename one of the wallets before exporting the CSV.
+  keeps such wallets apart; or rename one of the wallets before exporting the CSV. Start with the backup, then: a CSV
+  imported before it has made one wallet of the two, with both starting balances, and the backup would add the second
+  one with its balance again.
 - **Tags** (optional column `tags`): an expense's or income's tags, separated by commas inside the cell
   (`"holiday 2026, reimbursable"`; quote the cell when the file is comma-separated). Each tag is 1–40 characters, at
   most 10 per entry; a tag you already have is used (matched ignoring case), a missing one is created. Tags are not
