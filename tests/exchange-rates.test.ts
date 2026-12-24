@@ -35,8 +35,8 @@ function provider() {
 
 const failing = () => vi.fn<(url: string) => Promise<Response>>(async () => new Response("down", { status: 503 }));
 
-/** Local noon on a day of November 2026 (todayISO is the server's local date). */
-const nov = (day: number, hour = 12) => new Date(2026, 10, day, hour).getTime();
+/** Noon in UTC on a day of November 2026: the provider's days are UTC days, wherever the server is. */
+const nov = (day: number, hour = 12) => Date.UTC(2026, 10, day, hour);
 const HOUR = 60 * 60 * 1000;
 
 beforeEach(async () => {

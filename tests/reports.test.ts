@@ -419,7 +419,7 @@ describe("rates for a year", () => {
     vi.stubEnv("EXCHANGE_RATES", "true");
     const fetchMock = provider();
     vi.stubGlobal("fetch", fetchMock);
-    const now = new Date(2026, 10, 25, 12).getTime();
+    const now = Date.UTC(2026, 10, 25, 12);
     const conv = await getConversion(alice.id, "2025-01-01", "2026-12-31", now);
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(fetchMock.mock.calls[0][0]).toMatch(/\/v1\/2024-12-25\.\.2026-11-25\?base=EUR$/);
