@@ -42,6 +42,14 @@ the last tag are used instead) and starts a new one. See [`docs/DEVELOPMENT.md`]
   - Reports: a category or a wallet group shows the same converted amount as the Categories page and the group's own
     report; a month compared so far says "nothing by 2 Nov 2026" instead of "nothing in November".
   - Wallets and currencies in an archived wallet group no longer decide which currency a page opens in.
+  - Sign-in: one browser can stay signed in over HTTPS and over plain HTTP on the same host name; before, the plain address
+    sent you back to the sign-in page at the next click. Open sessions stay open.
+  - A sign-in with the old password at the moment it is changed no longer stays signed in.
+  - Deleting an account while another tab is saving no longer fails, and saving an entry that is being deleted no longer
+    ends in an error page.
+  - Archiving or deleting a wallet or a group, editing a group and setting a budget say why when they are refused.
+  - A `returnTo` link can no longer lead to another site; a NUL character in a search, a name or the sign-in field no longer
+    ends in an error page.
 - Fixes from a review of the whole project ([report](docs/audits/2026-12-09-project-sweep.md)):
   - Import: a full backup (JSON) can be imported up to 64 MB, plain or zipped, so the backup of a large account (over
     about 25,000 entries) can be read back; other imports keep the 5 MB limit. Upgrade note: behind a reverse proxy,
