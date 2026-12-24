@@ -144,6 +144,10 @@ export async function reconcileWallet(
 
   const db = await getDb();
   const outcome = await db.transaction(async (tx) => {
+    // The lock on its own, then the wallet with its group: a joined query that waited for the lock while the wallet moved
+    // to another group finds no row, as Postgres compares the moved wallet with the group it had read before.
+    const own = and(eq(wallets.id, walletId), eq(wallets.userId, userId));
+    await tx.select({ id: wallets.id }).from(wallets).where(own).for("update");
     const [wallet] = await tx
       .select({
         archivedAt: wallets.archivedAt,
@@ -152,8 +156,7 @@ export async function reconcileWallet(
       })
       .from(wallets)
       .innerJoin(walletGroups, eq(walletGroups.id, wallets.groupId))
-      .where(and(eq(wallets.id, walletId), eq(wallets.userId, userId)))
-      .for("update", { of: wallets });
+      .where(own);
     if (!wallet) throw new ServiceError("NOT_FOUND", "Wallet not found.");
     const closed = closedWalletMessage(wallet, "This wallet");
     if (closed) throw new ServiceError("VALIDATION", closed);

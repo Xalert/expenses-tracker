@@ -29,13 +29,16 @@ the last tag are used instead) and starts a new one. See [`docs/DEVELOPMENT.md`]
     never worked. Building without Docker needs Node 22.12 or later.
   - The log says "Could not connect to the database" when it cannot be reached, instead of "Database migration failed".
   - Two changes at the same moment (a category removed while a repeating entry falls due, two tags merged into each
-    other, an entry saved while its wallet is deleted) no longer end in a server error for one of them.
+    other, an entry saved while its wallet is deleted) no longer end in a server error for one of them. A category that is
+    turned into an income category while an import, or the removal of another category, puts expenses into it no longer
+    ends up with them.
   - Budgets and the reconcile preview show the right amount in every browser: in HUF, IDR, PKR and 14 other currencies
     Firefox and Safari showed a hundredth of it, and in Chrome an RSD budget saved unchanged was stored 100 times as
     large. Upgrade note: Docker installations need nothing. If you run the app without Docker on Node 24.13 or older and
     have a wallet in HUF, COP, IDR, PKR or RSD, see "Amounts entered on an older Node" in the self-hosting guide.
   - Repeating entries: changing the amount on the day an entry falls due no longer adds that day's entry a second time;
-    a rule that was paused when it ended runs again after you give it a next date; a cleared "Until" date stays cleared
+    a rule that was paused when it ended runs again after you give it a next date; the rhythm of a paused one can be
+    changed without choosing a new date; a cleared "Until" date stays cleared
     when the form comes back with an error.
   - Converted totals: a rate of your own that starts inside the month no longer reads as "no exchange rate"; the note
     says from which day on it counts. Months ahead are converted at the latest rates. "Exchange rates could not be

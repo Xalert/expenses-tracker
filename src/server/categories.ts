@@ -8,6 +8,7 @@ import { isGroupColor, type GroupColor } from "@/lib/group-colors";
 import { isValidMonth, monthRange } from "@/lib/dates";
 import { ServiceError } from "@/lib/errors";
 import { usageText } from "@/lib/usage-text";
+import { lockAccount } from "./_lock";
 import { MAX_ID, assertId, isPgId, isUniqueViolation, normalizeName } from "./_validate";
 
 /**
@@ -299,6 +300,8 @@ export async function changeCategoryKind(
   try {
     const db = await getDb();
     return await db.transaction(async (tx) => {
+      // An import that is running has read the categories and may be about to file expenses under this one.
+      await lockAccount(tx, userId);
       const current = await ownedCategory(tx, userId, categoryId, true);
       name = current.name;
       if (current.kind === kind) return { ...current, budgetRemoved: false };
@@ -428,11 +431,13 @@ export async function deleteCategory(
               "moveToCategoryId",
             );
           }
+          // FOR SHARE, as `validateTransactionInput`: a concurrent kind change waits for this transaction.
           const [row] = isId(moveTo)
             ? await tx
                 .select(viewColumns)
                 .from(categories)
                 .where(and(eq(categories.id, moveTo), eq(categories.userId, userId)))
+                .for("share")
             : [];
           if (!row || row.kind !== category.kind) {
             throw new ServiceError(

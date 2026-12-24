@@ -137,7 +137,11 @@ export async function setEntryTags(userId: number, transactionId: number, names:
   const ids = await resolveTagIds(userId, names, tx);
   await tx.delete(transactionTags).where(eq(transactionTags.transactionId, transactionId));
   if (ids.length > 0) {
-    await tx.insert(transactionTags).values(ids.map((tagId) => ({ transactionId, tagId })));
+    // A merge of two of them, committed since the delete above, has already given the entry the one that is left.
+    await tx
+      .insert(transactionTags)
+      .values(ids.map((tagId) => ({ transactionId, tagId })))
+      .onConflictDoNothing();
   }
 }
 

@@ -92,7 +92,7 @@ this file in the same change and call the deviation out in your final report.
 ## Domain rules
 
 - **Money** is stored as integer **minor units** (`amountMinor`), never floats. The number of decimals comes
-  from the currency: `currencyDecimals` in `src/lib/money.ts`, a **fixed table** (`OTHER_DECIMALS`: JPY and 33 others 0,
+  from the currency: `currencyDecimals` in `src/lib/money.ts`, a **fixed table** (`OTHER_DECIMALS`: JPY and 32 others 0,
   KWD and 5 others 3; every other currency 2). Never `Intl`, whose digits differ between the server, Chrome, Firefox and
   Safari and change with their ICU version (HUF 0 or 2, RSD 0 or 2). Changing an entry of the table takes a migration
   that rescales the amounts stored in that currency. Stored amounts are always **positive**; the sign comes from the
@@ -469,7 +469,7 @@ development default is `postgres://expenses:expenses@localhost:5433/expenses`). 
 (max 10, `connectionTimeoutMillis` 10 000: a host that drops packets fails the connection, and so the first
 `getDb()`, after 10 s instead of the OS TCP timeout; a request waiting for a free client gives up after the same 10 s). `db.transaction` runs its callback again, at most
 five times in all, when it lost to an overlapping request with nothing written (`retryOverlaps`): Postgres cancelled it
-to end a deadlock (40P01), or a foreign key's row was deleted or put to use after the service had checked it (23503).
+to end a deadlock (40P01), or a foreign key's row was deleted or put to use after the service had checked it (23503, or 23001 from PostgreSQL 18 on).
 The second run sees what the other request did, so it works or the service's own check answers. A callback must
 therefore do database work only and start from nothing each time. Migrations folder: `MIGRATIONS_DIR` or `<cwd>/drizzle`; `next.config.ts` traces `drizzle/**` into
 `.next/standalone`, so `node server.js` run from `.next/standalone` auto-migrates without extra copying. `src/db/test.ts` (not
@@ -587,7 +587,9 @@ renameCategory(userId, categoryId, { name, color? }): CategoryView             /
 changeCategoryKind(userId, categoryId, { kind }): CategoryView & { budgetRemoved: boolean }   // NOT_FOUND; same kind → no-op; in use → CONFLICT (field kind);
                                                                                // expense → income removes the category's budget in the same DB transaction;
                                                                                // name taken in the new kind → CONFLICT (field kind); the category row is locked
-                                                                               // FOR UPDATE and createTransaction reads it FOR SHARE, so no entry slips in between
+                                                                               // FOR UPDATE, and whatever files entries under a category (createTransaction, a
+                                                                               // removal's replacement, …) reads it FOR SHARE, so no entry slips in between; an
+                                                                               // import is waited for with `lockAccount`
 archiveCategory(userId, categoryId): CategoryView / unarchiveCategory(userId, categoryId): CategoryView   // NOT_FOUND; idempotent (first archive date kept)
 deleteCategory(userId, categoryId, opts?: { moveToCategoryId?: number | null; moveToNewCategoryName?: string | null }):
   { movedTransactions: number; movedTo: CategoryView | null }
@@ -2343,7 +2345,8 @@ type BrokenTransferRow = { direction; walletKey | null; currency | null; amountM
   multiset is a `Map<key, count>` consumed per file entry) → `writePlan`. `runImport` re-parses and re-plans inside
   the same DB transaction it writes in; with any problem it writes nothing and returns `imported: false`. It first locks
   the account's `users` row (`FOR NO KEY UPDATE`, which does not hold up entries being saved), so overlapping imports of
-  one account run one after the other and the second skips the entries of the first. `previewImport` plans in a
+  one account run one after the other and the second skips the entries of the first; a category's kind change waits for it
+  too. `previewImport` plans in a
   repeatable-read, read-only transaction.
   Inserts are chunked multi-row `INSERT`s (≤ 1000 rows); transfer ids come back from `RETURNING`, sorted (assigned
   in VALUES order). Measured on SQLite before the move to Postgres: 50 000 CSV rows (45 000 entries + 5 000 transfers, 2.5 MB) into a
@@ -2562,9 +2565,9 @@ ordinary entry on each of its dates. Built 2026-11-25 (decisions in DECISIONS "R
   nextDate`), which must then be today or later. An end date before the next date ends the rule; one before the
   anchor is refused. An ended rule continues when given a next date, also when it was paused before it ended.
   A next date the user **left as the form showed it** is not a change, even when the rule has moved on since (on that
-  day every request, the save included, first makes the entry): the form posts the date it was opened with
-  (`shownNextDate`), and the rule then keeps its own next date, or with a new rhythm continues after today. A date the
-  user did pick is taken, today included.
+  day every request, the save included, first makes the entry) or is paused with a next date that has passed: the form
+  posts the date it was opened with (`shownNextDate`), and the rule then keeps its own next date, or with a new rhythm
+  continues after today. A date the user did pick is taken, today included.
 - **Paused rules create nothing and do not backfill.** Resuming continues from the first occurrence on or after the
   later of today and the stored next date (so pause + resume on one day never repeats today's entry); an occurrence
   on the day of resuming is created at once.

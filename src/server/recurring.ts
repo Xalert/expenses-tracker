@@ -472,9 +472,12 @@ export async function updateRecurring(
     }
 
     const sameRepeat = frequency === rule.frequency && interval === rule.interval;
-    // Every request runs the rule first, so on the day a form shows as the next date that entry is already made and the
-    // rule has moved on. Restarting from the date the form still holds would make the entry twice.
-    const movedOn = input.nextDate !== rule.nextDate && input.nextDate === input.shownNextDate;
+    // The date as the form showed it is no choice of the user's, and it may be over by now. The rule has moved on: every
+    // request runs it first, so on the day shown that entry is already made, and restarting from it would make it twice.
+    // Or it is paused, and its next date stays where it was.
+    const movedOn =
+      input.nextDate === input.shownNextDate &&
+      (input.nextDate !== rule.nextDate || (rule.pausedAt !== null && input.nextDate < today));
     const sameSchedule = sameRepeat && (movedOn || input.nextDate === rule.nextDate);
     if (!sameSchedule && !movedOn && input.nextDate < today) {
       throw new ServiceError(

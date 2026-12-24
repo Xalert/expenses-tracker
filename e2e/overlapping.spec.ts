@@ -1,14 +1,15 @@
 import { sql } from "drizzle-orm";
 import { getDb, type DB } from "@/db";
-import { deleteCategory, listCategories } from "@/server/categories";
+import { changeCategoryKind, deleteCategory, listCategories } from "@/server/categories";
 import { runImport } from "@/server/import";
+import { reconcileWallet } from "@/server/reconcile";
 import { createRecurringEntry, materializeDueRecurring } from "@/server/recurring";
 import { listTags, renameTag } from "@/server/tags";
 import { createTransaction, deleteTransaction, listTransactions, updateTransaction } from "@/server/transactions";
 import { createTransfer, deleteTransfer, updateTransfer } from "@/server/transfers";
 import { deleteAccount } from "@/server/users";
 import { createWalletGroup, deleteWalletGroup, listWalletGroups } from "@/server/wallet-groups";
-import { createWallet, deleteWallet, listWallets } from "@/server/wallets";
+import { createWallet, deleteWallet, listWallets, updateWallet } from "@/server/wallets";
 import { expect, test } from "./support/fixtures";
 import { categoryByName, seedEntry, seedUser, seedWallet } from "./support/seed";
 
@@ -22,6 +23,31 @@ const TIMES = 3;
 /** What the losing side of a pair may answer: a message for the user (ServiceError), never a database error. */
 function expectOnlyMessages(runs: PromiseSettledResult<unknown>[], messages: RegExp) {
   for (const r of runs) if (r.status === "rejected") expect(String(r.reason)).toMatch(messages);
+}
+
+/**
+ * Runs `first` and keeps its transaction open, just before the commit, until `second` is done or has had time to run into
+ * it: for what the pairs above would only hit now and then. Returns how `second` ended.
+ */
+async function overlap(first: () => Promise<unknown>, second: () => Promise<unknown>): Promise<PromiseSettledResult<unknown>> {
+  const db = await getDb();
+  const { transaction } = db;
+  let running: Promise<PromiseSettledResult<unknown>[]> | undefined;
+  db.transaction = ((run, config) => {
+    db.transaction = transaction;
+    return transaction(async (tx) => {
+      const result = await run(tx);
+      running ??= Promise.allSettled([second()]);
+      await Promise.race([running, new Promise((done) => setTimeout(done, 300))]);
+      return result;
+    }, config);
+  }) as DB["transaction"];
+  try {
+    await first();
+  } finally {
+    db.transaction = transaction;
+  }
+  return (await running!)[0];
 }
 
 test.beforeEach(async ({ browserName }) => {
@@ -168,4 +194,65 @@ test("WEB-12: the account is deleted while other tabs save entries: at once, not
     db.transaction = transaction;
   }
   expect(runs).toBe(calls);
+});
+
+test.describe("a category turns from expense into income while expenses are put into it", () => {
+  /** Every entry's kind next to its category's: they must agree. */
+  const kinds = async (userId: number) => {
+    const of = new Map((await listCategories(userId)).map((c) => [c.id, c.kind]));
+    return (await listTransactions(userId)).items.map((t) => [t.kind, of.get(t.categoryId!)]);
+  };
+
+  test("R2-SRV-5: by removing another category into it: that is refused", async () => {
+    const user = await seedUser();
+    const cash = await seedWallet(user.id, { name: "Cash", currency: "EUR" });
+    await seedEntry(user.id, { walletId: cash.id, kind: "expense", category: "Food", amountMinor: 100, date: "2026-01-01" });
+    const food = await categoryByName(user.id, "Food");
+    const bills = await categoryByName(user.id, "Bills");
+    const removal = await overlap(
+      () => changeCategoryKind(user.id, bills.id, { kind: "income" }),
+      () => deleteCategory(user.id, food.id, { moveToCategoryId: bills.id }),
+    );
+    expectOnlyMessages([removal], /Choose another expense category/);
+    expect(await kinds(user.id)).toEqual([["expense", "expense"]]);
+  });
+
+  test("RACE-6: by an import: its expenses get an expense category", async () => {
+    const user = await seedUser();
+    await seedWallet(user.id, { name: "Cash", currency: "EUR" });
+    const bills = await categoryByName(user.id, "Bills");
+    const csv = "date,type,wallet,currency,amount,category,note\n2026-01-01,expense,Cash,EUR,1.00,Bills,power";
+    const run = await overlap(() => changeCategoryKind(user.id, bills.id, { kind: "income" }), () => runImport(user.id, csv));
+    expect(run).toMatchObject({ status: "fulfilled", value: { imported: true } });
+    expect(await kinds(user.id)).toEqual([["expense", "expense"]]);
+  });
+});
+
+test("R2-SRV-7: an entry is saved with two tags while one is merged into the other: both finish", async () => {
+  const user = await seedUser();
+  const cash = await seedWallet(user.id, { name: "Cash", currency: "EUR" });
+  const food = (await categoryByName(user.id, "Food")).id;
+  const entry = { walletId: cash.id, kind: "expense" as const, categoryId: food, amountMinor: 100, date: "2026-01-01" };
+  // The merge has to come between two statements of the save, which it does in a third of the pairs or more.
+  for (let i = 0; i < 12; i++) {
+    const tags = [`trip ${i}`, `travel ${i}`];
+    const saved = await createTransaction(user.id, { ...entry, tags: [tags[0]] });
+    await createTransaction(user.id, { ...entry, tags: [tags[1]] });
+    const trip = (await listTags(user.id)).find((t) => t.name === tags[0])!;
+    const save = updateTransaction(user.id, saved.id, { ...entry, tags });
+    if (i % 2) await new Promise((done) => setTimeout(done, 1));
+    const [result] = await Promise.all([save, renameTag(user.id, trip.id, { name: tags[1] })]);
+    expect(result.tags).toContain(tags[1]);
+  }
+});
+
+test("R2-SRV-9: a wallet is reconciled while it moves to another group: it is still found", async () => {
+  const user = await seedUser();
+  const cash = await seedWallet(user.id, { name: "Cash", currency: "EUR" });
+  const side = await createWalletGroup(user.id, { name: "Side" });
+  const reconciled = await overlap(
+    () => updateWallet(user.id, cash.id, { name: "Cash", initialBalanceMinor: 0, groupId: side.id }),
+    () => reconcileWallet(user.id, cash.id, { actualBalanceMinor: 500, date: "2026-01-01" }, { today: "2026-01-02" }),
+  );
+  expect(reconciled).toMatchObject({ status: "fulfilled", value: { differenceMinor: 500 } });
 });

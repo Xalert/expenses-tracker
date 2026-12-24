@@ -89,9 +89,9 @@ export function migrationNotice(status: MigrationStatus): { warn: boolean; text:
 /**
  * SQLSTATEs of a transaction that lost to an overlapping one, with nothing written: a deadlock Postgres ended by
  * cancelling it, and a foreign key whose row changed after the service had checked it (its wallet was deleted, or the
- * row being deleted has just been used).
+ * row being deleted has just been used: 23001 from PostgreSQL 18 on, 23503 before).
  */
-const LOST_TO_ANOTHER = ["40P01", "23503"];
+const LOST_TO_ANOTHER = ["40P01", "23503", "23001"];
 
 /** True when `err`, raw or wrapped by Drizzle (`cause`), has one of `LOST_TO_ANOTHER`. */
 function lostToAnother(err: unknown): boolean {
@@ -136,7 +136,10 @@ export async function createDatabase(url?: string): Promise<DB> {
     (await pool.connect()).release();
   } catch (err) {
     await pool.end().catch(() => {});
-    throw new Error(`Could not connect to the database: ${(err as Error).message}`, { cause: err });
+    // A host with several addresses (localhost) fails with one error per address and no message of its own.
+    const { message, errors } = err as AggregateError;
+    const reason = message || errors?.map((e) => (e as Error).message).join("; ") || String(err);
+    throw new Error(`Could not connect to the database: ${reason}`, { cause: err });
   }
   try {
     const migrationsFolder = resolveMigrationsDir();

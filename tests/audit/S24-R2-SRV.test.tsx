@@ -44,7 +44,7 @@ import CategoriesPage from "@/app/(app)/categories/page";
 import OverviewPage from "@/app/(app)/page";
 import ReportsPage from "@/app/(app)/reports/page";
 import { eq } from "drizzle-orm";
-import { retryOverlaps, type DB } from "@/db";
+import { createDatabase, retryOverlaps, type DB } from "@/db";
 import { walletGroups, wallets } from "@/db/schema";
 import { addDays } from "@/lib/dates";
 import { initials } from "@/lib/user-id";
@@ -204,8 +204,7 @@ describe("a currency whose rates end inside the period (next to CALC-3)", () => 
 });
 
 describe("the next date a form shows, left alone (next to CALC-13)", () => {
-  // Still open: `fails` goes when it is fixed.
-  it.fails("R2-SRV-4: a paused rule's rhythm can be changed without touching its next date", async () => {
+  it("R2-SRV-4: a paused rule's rhythm can be changed without touching its next date", async () => {
     const cash = await wallet("EUR");
     const entry = { walletId: cash.id, kind: "expense" as const, categoryId: u.cat("Food"), amountMinor: 1000 };
     const { rule } = await createRecurringEntry(u.id, { ...entry, date: "2026-10-05" }, { frequency: "monthly" }, "2026-10-05");
@@ -224,8 +223,7 @@ describe("the next date a form shows, left alone (next to CALC-13)", () => {
 });
 
 describe("the loser of a race (next to RACE-3 and RACE-5)", () => {
-  // Shown with real overlapping requests by .sweep/pairs-real.ts, like R2-SRV-5 (a category removed into one that changes
-  // its kind) and the first half of R2-SRV-7 (an entry saved with two tags while they are merged): two connections.
+  // The others need two connections: R2-SRV-5, R2-SRV-9, the tags of R2-SRV-7 and RACE-6 are in e2e/overlapping.spec.ts.
   it("R2-SRV-6: a wallet group deleted twice at once: the second request is told that it is gone", async () => {
     const side = await createWalletGroup(u.id, { name: "Side" });
     meanwhile.run = (tx) => (tx as DB).delete(walletGroups).where(eq(walletGroups.id, side.id));
@@ -234,8 +232,7 @@ describe("the loser of a race (next to RACE-3 and RACE-5)", () => {
 });
 
 describe("a transaction that lost to an overlapping one, on PostgreSQL 18 and later (next to RACE-3)", () => {
-  // Still open: `fails` goes when it is fixed.
-  it.fails("R2-SRV-7: a row that has just been put to use is refused with 23001 there, and runs again too", async () => {
+  it("R2-SRV-7: a row that has just been put to use is refused with 23001 there, and runs again too", async () => {
     // PGlite 0.6 is PostgreSQL 19. Account deletion meets this: an entry saved between its deletes keeps the wallet.
     const cash = await wallet("EUR");
     await spend(cash.id, 100, "2026-12-01");
@@ -245,6 +242,14 @@ describe("a transaction that lost to an overlapping one, on PostgreSQL 18 and la
       return "the second run";
     });
     await expect(again).resolves.toBe("the second run");
+  });
+});
+
+describe("a database that cannot be reached (next to HOST-9)", () => {
+  it("R2-SRV-10: the message says why, also for a host with several addresses", async () => {
+    // localhost is ::1 and 127.0.0.1: Node tries both and fails with one error for the two, without a message of its own.
+    const opened = createDatabase("postgres://expenses:expenses@localhost:1/none");
+    await expect(opened).rejects.toThrow(/^Could not connect to the database: .*ECONNREFUSED/);
   });
 });
 
