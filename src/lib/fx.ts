@@ -2,7 +2,7 @@
 // /categories. Pure (no fetch, no DB), so it is unit-tested directly; the provider's rates come from
 // `src/server/exchange-rates.ts`, the user's own ones from `src/server/manual-rates.ts`.
 
-import { addDays, hasWeekday } from "./dates";
+import { addDays } from "./dates";
 import { currencyDecimals } from "./money";
 
 /** The provider's base: every provider rate is units of a currency for one EUR, cross rates go through it. */
@@ -92,19 +92,21 @@ export function convertedTotal(
 
 /**
  * One rate table per business day, sorted by date (the provider publishes none on weekends and holidays).
- * `incomplete`: the provider could not be reached for some of the days asked for, so the latest stored day stands in
- * for them (its date is the last entry of `days`).
+ * `unanswered`: the weekdays, sorted, that are without rates because the provider could not be asked about them now
+ * (an outage). The latest stored day before such a day stands in for it.
  */
-export type DailyRates = { base: string; days: { date: string; rates: Record<string, number> }[]; incomplete?: boolean };
+export type DailyRates = { base: string; days: { date: string; rates: Record<string, number> }[]; unanswered?: string[] };
 
 /**
  * The rate table that applies on `date`: the latest day on or before it (a Saturday uses Friday's rates); a date
- * before the first day uses the first day, unless the rates are `incomplete` (an outage: the stored days need not
- * reach back to the date, so there is no rate for it and its currencies are left out). Null when there are no days.
+ * before the first day uses the first day, unless days before that one are `unanswered` (an outage: the stored days
+ * need not reach back to the date, so there is no rate for it and its currencies are left out). Null when there are no
+ * days.
  */
 export function tableOn(daily: DailyRates | null, date: string): RateTable | null {
   if (!daily || daily.days.length === 0) return null;
-  if (daily.incomplete && date < daily.days[0].date) return null;
+  const first = daily.days[0].date;
+  if (date < first && daily.unanswered && daily.unanswered[0] < first) return null;
   let lo = 0;
   let hi = daily.days.length - 1;
   let found = 0;
@@ -120,12 +122,18 @@ export function tableOn(daily: DailyRates | null, date: string): RateTable | nul
 }
 
 /**
- * True when an outage left `date` with an older table than it should have: no rates for a weekday after the latest
- * stored day. `incomplete` alone does not say that: the days that failed can be older ones, read for a comparison.
+ * The day whose rates stand in for later days of [from, to] that an outage left without their own: the date of the
+ * table used on the first of them. Null when there is none: the days that failed can be another period's, read for a
+ * comparison, and a day before every stored one has no table at all (`tableOn`).
  */
-export function staleOn(daily: DailyRates | null, date: string): boolean {
-  const table = daily?.incomplete ? tableOn(daily, date) : null;
-  return table !== null && table.date < date && hasWeekday(addDays(table.date, 1), date);
+export function standInDate(daily: DailyRates | null, from: string, to: string): string | null {
+  for (const day of daily?.unanswered ?? []) {
+    if (day > to) break;
+    // A day before the period counts when the period's first day would have used its rates.
+    const table = tableOn(daily, day < from ? from : day);
+    if (table && table.date < day) return table.date;
+  }
+  return null;
 }
 
 /**
@@ -173,19 +181,43 @@ export function tableFor(conv: Conversion | null | undefined, date: string): Rat
   return { base, date: provider?.date ?? "", rates, manual };
 }
 
+/** The one of `target` and `currency` that has no rate on `date` (the target first: nothing converts without it). */
+function lacking(conv: Conversion, target: string, currency: string, date: string): string | null {
+  const table = tableFor(conv, date);
+  return [target, currency].find((c) => c !== RATES_BASE && (!table || rateOf(table, c) === null)) ?? null;
+}
+
 /**
- * The day since when `code` has had a rate without a gap up to `date`: a provider day, or the first date of an own
- * rate. Null when it has none on `date`.
+ * The days on which one currency did not convert into another: from `from` on (null = since the first day known of),
+ * and again from `until` on (null = to the last day). `code` is the one of the two that has no rate then; `outage`
+ * says that it lacks one only because the provider could not be asked.
  */
-export function rateSince(conv: Conversion, code: string, date: string): string | null {
+export type RateGap = { code: string; from: string | null; until: string | null; outage: boolean };
+
+/**
+ * The days up to `lastDate` on which `currency` does not convert into `target` (the latest such stretch), for a view
+ * that had to leave something in it out. Null when it converts on no day at all.
+ */
+export function rateGap(conv: Conversion, currency: string, target: string, lastDate: string): RateGap | null {
+  // A rate changes only on a provider day and on the first date of an own rate; the day before them all counts too.
   const changes = [...(conv.rates?.days ?? []).map((d) => d.date), ...(conv.manual ?? []).map((m) => m.effectiveDate)];
-  let since: string | null = null;
-  for (const day of changes.filter((d) => d <= date).sort().reverse()) {
-    const table = tableFor(conv, day);
-    if (!table || rateOf(table, code) === null) break;
-    since = day;
-  }
-  return since;
+  if (changes.length === 0) return null;
+  changes.sort();
+  const days = [addDays(changes[0], -1), ...new Set(changes)].filter((d) => d <= lastDate);
+  const without = days.map((d) => lacking(conv, target, currency, d));
+  const last = without.findLastIndex((code) => code !== null);
+  if (last === -1) return null;
+  let first = last;
+  while (first > 0 && without[first - 1] !== null) first--;
+  if (first === 0 && last === days.length - 1) return null;
+  // Would the first stored day's rates have done, as they do when the provider simply has none before them?
+  const answered = conv.rates && { ...conv.rates, unanswered: undefined };
+  return {
+    code: without[last]!,
+    from: first === 0 ? null : days[first],
+    until: days[last + 1] ?? null,
+    outage: lacking({ ...conv, rates: answered }, target, currency, days[last]) === null,
+  };
 }
 
 /**

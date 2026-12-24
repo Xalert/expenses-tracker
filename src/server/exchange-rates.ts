@@ -12,9 +12,9 @@ import { manualRatesFor } from "./manual-rates";
 // `exchange_rate_days` each calendar day the provider has been asked about (so a weekend or holiday is not asked
 // about again). A request looks up the database first and fetches only the days it has no current answer for; a
 // day's answer is final once it was fetched after that day ended (UTC), else it is refreshed after REFRESH_MS.
-// When the provider cannot be reached, the most recent stored day on or before each date stands in, the result is
-// marked `incomplete` (the notes say "rates from <date>"), and the next try waits RETRY_MS (in memory, per process),
-// so an outage never slows down every page load. Only rates are stored, never a converted amount.
+// When the provider cannot be reached, the most recent stored day on or before each date stands in, the result names
+// the days that are missing (`unanswered`; the notes say "rates from <date>"), and the next try waits RETRY_MS (in
+// memory, per process), so an outage never slows down every page load. Only rates are stored, never a converted amount.
 
 export const RATES_BASE_URL = "https://api.frankfurter.dev/v1/";
 export const RATES_SOURCE = "European Central Bank, via Frankfurter";
@@ -168,8 +168,8 @@ async function readStored(from: string, to: string): Promise<DailyRates | null> 
 /**
  * The provider's rate table of every business day in [from, to] (plus up to a week before `from`; `to` is capped at
  * today), for converting a day's amounts at that day's rate (`tableOn`). From the database, fetching only what it is
- * missing (never a day before PROVIDER_FIRST_DATE); `incomplete` when part of it could not be fetched now. Null when rates are switched off or nothing is
- * stored. Never throws for a provider failure.
+ * missing (never a day before PROVIDER_FIRST_DATE); `unanswered` names the weekdays without rates that could not be
+ * fetched now. Null when rates are switched off or nothing is stored. Never throws for a provider failure.
  */
 export async function getDailyRates(from: string, to: string, now: number = Date.now()): Promise<DailyRates | null> {
   if (!exchangeRatesEnabled()) return null;
@@ -183,9 +183,9 @@ export async function getDailyRates(from: string, to: string, now: number = Date
   // Nothing to ask the provider for before its first day; those days simply have no rates.
   const fetchFrom = start < PROVIDER_FIRST_DATE ? PROVIDER_FIRST_DATE : start;
   const missing = fetchFrom > end ? [] : await daysToFetch(fetchFrom, end, now);
-  let incomplete = false;
+  let failed = false;
   if (missing.length > 0) {
-    if (now >= lastFailureAt && now - lastFailureAt < RETRY_MS) incomplete = true;
+    if (now >= lastFailureAt && now - lastFailureAt < RETRY_MS) failed = true;
     else {
       const key = `${missing[0]}..${missing.at(-1)}`;
       let pending = inFlight.get(key);
@@ -193,11 +193,14 @@ export async function getDailyRates(from: string, to: string, now: number = Date
         pending = fetchAndStore(missing[0], missing.at(-1)!, now).finally(() => inFlight.delete(key));
         inFlight.set(key, pending);
       }
-      incomplete = !(await pending);
+      failed = !(await pending);
     }
   }
   const daily = await readStored(start, end);
-  return daily && incomplete ? { ...daily, incomplete } : daily;
+  if (!daily || !failed) return daily;
+  const stored = new Set(daily.days.map((d) => d.date));
+  const unanswered = missing.filter((d) => hasWeekday(d, d) && !stored.has(d));
+  return unanswered.length > 0 ? { ...daily, unanswered } : daily;
 }
 
 /**

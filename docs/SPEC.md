@@ -735,7 +735,7 @@ getCategoryMonthAmounts(userId, { month; currency; groupId?; convert? }): { amou
 //   expense + income per category in the month (archived wallets included); with convert every currency converted
 //   per category, date and currency at that date's rate, without it only wallets in `currency` (/categories)
 // exchange-rates.ts (provider rates, in the database; see "Exchange rates")
-getDailyRates(from, to, now?): DailyRates | null      // + `incomplete` when part could not be fetched now
+getDailyRates(from, to, now?): DailyRates | null      // + `unanswered`: the weekdays without rates it could not ask about now
 getConversion(userId, from, to, now?): Conversion     // getDailyRates + the user's manual rates
 getProviderCurrencies(now?): { date; currencies: Set<string> } | null   // the latest stored day's quotes + EUR
 // manual-rates.ts
@@ -1122,10 +1122,13 @@ at a time it has a currency switch (`?currency=XXX`, see `pickDefaultCurrency`).
     with a note naming it (`walletsTotalNotes` / `monthConversionNotes`; `missingCurrencies` from the month
     services) and an "Enter a rate for KWD" link to `/rates?currency=KWD` (`ConversionNotes`, `ratesNeeded`: the target
     currency itself when it is the one without a rate).
-    - **Left out only until some day**: a currency that does convert on the period's last day lacks only its earlier
-      entries (an own rate that starts inside the month), and the note says that: "No exchange rate for KWD before
-      24 Dec 2026. Not included: KWD entries before that day." It names the currency that got its rate last, the target
-      or the one left out (`rateSince`), never EUR. The same note appears when only the period compared with (the
+    - **Left out only on some days** (`rateGap`): a currency that converts on some of the days lacks only its entries on
+      the others, and the note says which: "No exchange rate for KWD before 24 Dec 2026. Not included: KWD entries
+      before that day." (an own rate that starts inside the month), "… for BGN from 2 Jan 2026 on. …" (the provider
+      stopped quoting it) or "… from 2 Jan 2026 to 30 Jun 2026. …" (then an own rate). It names the one of the two
+      without a rate then, the target or the one left out, never EUR. Days before the first stored one in an outage read
+      "Exchange rates before 26 Oct 2026 are not available now. Not included: USD entries before that day.", without
+      the link to enter a rate. The same note appears when only the period compared with (the
       previous month, or year on /reports) left something out; the /transactions strip compares nothing, so
       `getMonthTimeline` names only what the shown month left out.
     - **Wallets card for a past month**: the balances at the end of that month's last day (`getDashboard` with
@@ -1136,8 +1139,8 @@ at a time it has a currency switch (`?currency=XXX`, see `pickDefaultCurrency`).
       here) and today's (latest) rates. The month change column is the month's in − out either way.
     - **Notes**: "Rates of 6 Nov 2026 · <source>"; during an outage "Exchange rates could not be updated: rates
       from 6 Nov 2026 · <source>" (and for the month figures "…: rates from 6 Nov 2026 stand in for later days."), only
-      when a weekday of the period after that date is without rates (`staleOn`), not when the days that failed are
-      another period's;
+      when a weekday of the shown period, also one in the middle of a year, is without rates because of the outage
+      (`standInDate`), not when the days that failed are another period's;
       "KWD: your own rate." when a wallet was converted with the user's own rate; with no provider table at all but
       own rates, the month line reads "All wallets, converted at your own rates".
     - The same view and controls are on the **/transactions day strip** and **/categories** (below).
@@ -1155,13 +1158,13 @@ at a time it has a currency switch (`?currency=XXX`, see `pickDefaultCurrency`).
   each calendar day asked about in `exchange_rate_days`. The database is looked up first and only the days it has
   no current answer for are fetched (one request for the span from the first to the last such day). A day's answer
   is final once it was fetched after that day ended (UTC); a day fetched on or before itself (today) is fetched
-  again after 6 h, and so is a day whose answer is dated more than a minute after now (stored while the server's clock
+  again after 6 h, and so is a day whose answer is dated more than 5 minutes after now (stored while the server's clock
   ran ahead). A response with no days is accepted for a weekend-only range, else it is a failure. Days before
   the provider's first day (`PROVIDER_FIRST_DATE`, 1999-01-04, the start of the ECB series; Frankfurter answers 404
   for a range entirely before it) are never asked for: the fetch range is clamped to start there, a range entirely
-  before it fetches nothing and is neither a failure nor `incomplete` (those days simply have no provider rate).
+  before it fetches nothing and is no failure and leaves nothing `unanswered` (those days simply have no provider rate).
 - **Outage**: the request fails → the most recent stored day on or before each date is used (the stored days of
-  the range plus the latest stored day before it), the result carries `incomplete: true`, the notes say "rates
+  the range plus the latest stored day before it), the result lists the weekdays it lacks (`unanswered`), the notes say "rates
   from <date>", and the next try waits 10 min (in memory, per process). A date before every stored day then has no
   rate (`tableOn` returns null for it): its currencies are left out and named, as with no rates at all. With complete
   rates a date before the first day uses the first day (only before the provider's first published day, since the

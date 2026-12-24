@@ -172,7 +172,16 @@ export default async function ReportsPage({ searchParams }: Props) {
 
   const missing = report.missingCurrencies ?? [];
   const notes = convert
-    ? monthConversionNotes({ currency, conv: convert, lastDate, held, missing, ratesOn: exchangeRatesEnabled(), source: RATES_SOURCE })
+    ? monthConversionNotes({
+        currency,
+        conv: convert,
+        firstDate: from,
+        lastDate,
+        held,
+        missing,
+        ratesOn: exchangeRatesEnabled(),
+        source: RATES_SOURCE,
+      })
     : [];
   const need = convert ? ratesNeeded(currency, missing, convert, lastDate) : [];
   const isEmpty = report.expenseCategories.length === 0 && report.incomeCategories.length === 0;

@@ -71,6 +71,7 @@ export default async function CategoriesPage({ searchParams }: Props) {
       ? monthConversionNotes({
           currency,
           conv: convert,
+          firstDate: monthRange(month).from,
           lastDate,
           held,
           missing,

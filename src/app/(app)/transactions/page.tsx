@@ -144,6 +144,7 @@ export default async function TransactionsPage({
         ? monthConversionNotes({
             currency,
             conv: convert,
+            firstDate: monthRange(strip.month).from,
             lastDate,
             held,
             missing,

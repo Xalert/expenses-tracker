@@ -12,7 +12,7 @@ import { budgetsNeedConversion } from "@/lib/budgets";
 import { exchangeRatesEnabled } from "@/lib/config";
 import { getGroupScope } from "@/lib/group-scope";
 import { formatMonth, isValidPeriodMonth, monthRange, shiftMonth, todayInZone } from "@/lib/dates";
-import { convertedTotal, staleOn, tableFor, tableOn } from "@/lib/fx";
+import { convertedTotal, standInDate, tableFor, tableOn } from "@/lib/fx";
 import { formatMoney } from "@/lib/money";
 import {
   monthConversionNotes,
@@ -129,7 +129,16 @@ export default async function OverviewPage({ searchParams }: Props) {
   const returnHere = overviewHref(month, explicit ? currency : null, maxMonth, "/", view);
   const toRates = ratesHref(returnHere);
   const monthNotes = convert
-    ? monthConversionNotes({ currency, conv: convert, lastDate, held, missing: monthMissing, ratesOn, source: RATES_SOURCE })
+    ? monthConversionNotes({
+        currency,
+        conv: convert,
+        firstDate: monthRange(month).from,
+        lastDate,
+        held,
+        missing: monthMissing,
+        ratesOn,
+        source: RATES_SOURCE,
+      })
     : [];
   const monthNeed = convert ? ratesNeeded(currency, monthMissing, convert, lastDate) : [];
 
@@ -143,7 +152,7 @@ export default async function OverviewPage({ searchParams }: Props) {
     currency,
     missing: total.missing,
     ratesDate: total.usedRates && providerTable ? providerTable.date : null,
-    stale: staleOn(convert?.rates ?? null, lastDate),
+    stale: standInDate(convert?.rates ?? null, lastDate, lastDate) !== null,
     manual: total.manual,
     source: RATES_SOURCE,
     ratesState: ratesStateOf(ratesOn, providerTable, rates, currency),

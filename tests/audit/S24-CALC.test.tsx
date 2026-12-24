@@ -346,8 +346,8 @@ describe("CALC-15: a server clock in a zone ahead of UTC", () => {
         ? new Response('{"message":"not found"}', { status: 404 })
         : answers(url),
     ));
-    expect((await at("2026-12-23T21:30:00Z"))?.incomplete).toBeUndefined(); // 23:30 on the server
-    expect((await at("2026-12-23T22:30:00Z"))?.incomplete).toBeUndefined(); // 00:30, still the 23rd in UTC
+    expect((await at("2026-12-23T21:30:00Z"))?.unanswered).toBeUndefined(); // 23:30 on the server
+    expect((await at("2026-12-23T22:30:00Z"))?.unanswered).toBeUndefined(); // 00:30, still the 23rd in UTC
   });
 });
 

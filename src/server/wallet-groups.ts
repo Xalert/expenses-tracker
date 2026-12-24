@@ -368,9 +368,9 @@ export async function unarchiveWalletGroup(userId: number, groupId: number): Pro
 export async function deleteWalletGroup(userId: number, groupId: number): Promise<void> {
   const db = await getDb();
   await db.transaction(async (tx) => {
-    await getOwnedGroupRow(userId, groupId, tx);
     const all = await lockGroups(tx, userId);
-    const group = all.find((g) => g.id === groupId)!;
+    // Read after the lock: another request may have deleted the group while this one waited for it.
+    const group = await getOwnedGroupRow(userId, groupId, tx);
     const [used] = await tx.select({ id: wallets.id }).from(wallets).where(eq(wallets.groupId, group.id)).limit(1);
     if (used) {
       throw new ServiceError(

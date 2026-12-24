@@ -39,7 +39,9 @@ the last tag are used instead) and starts a new one. See [`docs/DEVELOPMENT.md`]
     when the form comes back with an error.
   - Converted totals: a rate of your own that starts inside the month no longer reads as "no exchange rate"; the note
     says from which day on it counts. Months ahead are converted at the latest rates. "Exchange rates could not be
-    updated" is shown only for a period that lacks rates, and no longer after midnight on a server east of UTC.
+    updated" is shown only for a period that lacks rates, and no longer after midnight on a server east of UTC. Days
+    without rates in the middle of a year are named too, and for a currency that the provider stopped quoting the note
+    says since when.
   - Reports: a category or a wallet group shows the same converted amount as the Categories page and the group's own
     report; a month compared so far says "nothing by 2 Nov 2026" instead of "nothing in November".
   - Wallets and currencies in an archived wallet group no longer decide which currency a page opens in.
