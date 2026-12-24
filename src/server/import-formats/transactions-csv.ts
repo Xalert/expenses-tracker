@@ -106,7 +106,7 @@ function parseTransactionsCsv(fileText: string): ParsedFile {
     if (table.delimiter !== ",") return null;
     for (const { column, next } of besideAmounts) {
       // Only a transfer has an amount received, and its two amounts may stand side by side.
-      if (type === "transfer" ? next === "to_amount" : column === "to_amount") continue;
+      if (type === "transfer" ? next === "to_amount" || next === "amount" : column === "to_amount") continue;
       // What somebody put in quotes is a cell of its own.
       if ([column, next].some((c) => quoted?.includes(table.col.get(c)!))) continue;
       const currency = (column === "to_amount" && get("to_currency").trim()) || get("currency").trim();

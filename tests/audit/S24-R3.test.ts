@@ -42,6 +42,8 @@ describe("amounts cut in two by a comma without quotes (next to R2-IMP-1)", () =
     ]) {
       expect(await problemsOf(FULL_HEAD, row), row).toEqual([]);
     }
+    const sideBySide = "date,type,wallet,currency,to_wallet,to_currency,to_amount,amount"; // whichever comes first
+    expect(await problemsOf(sideBySide, "2026-03-06,transfer,Main,EUR,Cash,RON,49,10")).toEqual([]);
   });
 
   it("R3-2: with the sign the app itself writes for the currency (lei, kr, zł)", async () => {

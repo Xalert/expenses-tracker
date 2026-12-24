@@ -2041,8 +2041,8 @@ per-bank presets) is **out of scope** for the app; the separate Statement Import
   only one reported for it: a separator in a cell without quotes (`12,50` in a comma-separated file) has moved its other
   cells over. A blank extra cell counts too, since that is how such a row ends when its last column is empty. Where the
   header has a column to spare the row is no longer than it, so in a comma-separated file a whole amount (`amount`, or a
-  transfer's `to_amount`) followed by one to three digits in the next column, when that is one of ours, is the row's only
-  problem too (`12` + `50`, `1 234` + `50 €`, `1` + `234.50`): it asks for quotes or for the decimals of a whole amount
+  transfer's `to_amount`) followed by one to three digits in the next column, when that is one of ours (but not a transfer's
+  other amount), is the row's only problem too (`12` + `50`, `1 234` + `50 €`, `1` + `234.50`): it asks for quotes or for the decimals of a whole amount
   (`12.00`, as the export writes it). Decimals may follow three digits only, and after them the currency's code, the sign
   the app writes for it (`lei`, `kr`) or a sign such as €; a cell that stands in quotes is never the rest of an amount. In
   a currency without decimals only three digits count, and only in a row shorter than the header (the export's rows are
