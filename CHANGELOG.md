@@ -18,7 +18,7 @@ the last tag are used instead) and starts a new one. See [`docs/DEVELOPMENT.md`]
   - Import: a file you corrected can be chosen again without reloading the page, and the confirmed import is the one
     that was previewed, also when the file or the selected wallet group changed since.
   - Import: a NUL character or half an emoji no longer passes the preview and then fails the import; a blank first row is
-    skipped.
+    skipped; a large file in a wrong layout lists its problems instead of failing.
   - Export: the CSVs of single months keep the whole starting balance of wallets that share a name. The wallets &
     categories file no longer offers the Statement Importer wallets of an archived group.
   - `deploy/pg-major-upgrade.sh`: after a second major upgrade, the printed way back returns to the version before it, not
