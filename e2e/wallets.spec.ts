@@ -1,3 +1,4 @@
+import type { Page } from "@playwright/test";
 import { addDays } from "@/lib/dates";
 import { expect, expectNoHorizontalOverflow, hydrated, test } from "./support/fixtures";
 import { seedEntry, seedGroup, seedWallet, todayISO } from "./support/seed";
@@ -233,5 +234,46 @@ test.describe("wallet groups", () => {
     await switcher.selectOption({ label: "Work" });
     await expect(page.getByRole("region", { name: "Wallets" }).getByRole("link", { name: /^Company card/ })).toBeVisible();
     await expect(page.getByRole("region", { name: "Wallets" }).getByRole("link", { name: /^Bank/ })).toHaveCount(0);
+  });
+
+  test("PAGE-7: a group chosen in one tab is the one another tab names and shows, after one refresh", async ({ signedIn: page, context, user }) => {
+    const work = await seedGroup(user.id, "Work");
+    await seedWallet(user.id, { name: "Bank", currency: "EUR" });
+    await seedWallet(user.id, { name: "Company card", currency: "EUR", groupId: work.id });
+    const other = await context.newPage();
+    await page.goto("/wallets");
+    await other.goto("/account");
+    const switcher = (tab: Page) => tab.getByRole("banner").getByRole("combobox");
+    /** The pages a tab has asked the server for from here on, without link prefetches. */
+    const asked = async (tab: Page) => {
+      await hydrated(tab);
+      const paths: string[] = [];
+      tab.on("request", (request) => {
+        const headers = request.headers();
+        if (!headers.rsc || headers["next-router-prefetch"] || headers["next-router-segment-prefetch"]) return;
+        if (request.method() === "GET") paths.push(new URL(request.url()).pathname);
+      });
+      return paths;
+    };
+    const [here, there] = [await asked(page), await asked(other)];
+
+    for (let i = 0; i < 2; i++) {
+      await switcher(other).selectOption({ label: "Work" });
+      await expect(switcher(page)).toHaveValue(String(work.id));
+      await expect(page.getByRole("link", { name: /^Company card/ })).toBeVisible();
+      await expect(page.getByRole("link", { name: /^Bank/ })).toHaveCount(0);
+      await switcher(page).selectOption({ label: "All groups" });
+      await expect(switcher(other)).toHaveValue("");
+    }
+    // One refresh for each change made in the other tab: the tabs do not keep each other busy.
+    expect({ here, there }).toEqual({ here: ["/wallets", "/wallets"], there: ["/account", "/account"] });
+
+    // An entry being typed is left as it is.
+    await page.getByRole("link", { name: "Add transaction" }).click();
+    const note = page.getByRole("dialog", { name: "Add transaction" }).getByRole("textbox", { name: "Note" });
+    await note.fill("half typed");
+    await switcher(other).selectOption({ label: "Work" });
+    await expect(switcher(page)).toHaveValue(String(work.id));
+    await expect(note).toHaveValue("half typed");
   });
 });

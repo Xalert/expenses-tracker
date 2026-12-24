@@ -1,10 +1,11 @@
 "use client";
 
-import { usePathname, useSearchParams } from "next/navigation";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useRef, useSyncExternalStore } from "react";
 import { selectGroupAction } from "@/app/(app)/actions";
 import { Select } from "@/components/ui";
 import { GroupDot } from "@/components/wallets/group-dot";
+import { GROUP_COOKIE } from "@/lib/group-cookie";
 
 export type GroupSwitcherProps = {
   /** The unarchived groups, by position (archived groups are never offered). */
@@ -50,6 +51,10 @@ export function focusSwitcherAfterChange(
  * it works without JavaScript (a visible "Go" button); with JavaScript the select submits on change and the button
  * is not rendered. Renders nothing for fewer than two groups. The current path and query go along as `returnTo`.
  * The selected group's colour shows as a dot in front of the select (an <option> cannot hold one).
+ *
+ * The choice is one cookie for every tab, and a navigation does not render this layout again: without a word from the
+ * tab that changed it, another one would go on naming the old group over pages of the new one. So a switcher tells the
+ * other tabs what it shows, when it opens and when that changes, and one that shows something else refreshes its page.
  */
 export function GroupSwitcher({ groups, selectedId }: GroupSwitcherProps) {
   const pathname = usePathname();
@@ -65,6 +70,25 @@ export function GroupSwitcher({ groups, selectedId }: GroupSwitcherProps) {
   useEffect(() => {
     focusSwitcherAfterChange(selectRef.current, document, selectedValue);
   }, [selectedValue]);
+  const router = useRouter();
+  /** What another tab has said since this page last showed a new selection. */
+  const heard = useRef<string | null>(null);
+  useEffect(() => {
+    if (typeof BroadcastChannel === "undefined") return;
+    const channel = new BroadcastChannel(GROUP_COOKIE);
+    channel.onmessage = ({ data }: MessageEvent<string>) => {
+      // The refresh for an earlier word may still be on its way, and bring what was selected then.
+      const behind = heard.current !== null && heard.current !== selectedValue;
+      heard.current = data;
+      if (data === selectedValue && !behind) return;
+      if (document.activeElement === selectRef.current) noteSwitcherChange(data);
+      router.refresh();
+    };
+    // A tab that has only followed says nothing: one change is one refresh in each other tab, never a round of them.
+    if (heard.current !== selectedValue) channel.postMessage(selectedValue);
+    heard.current = null;
+    return () => channel.close();
+  }, [selectedValue, router]);
   const hydrated = useSyncExternalStore(
     noop,
     () => true,

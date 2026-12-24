@@ -2715,6 +2715,12 @@ Purpose: keep personal and business money apart in one account and look at each 
   `selectGroupAction` (`src/app/(app)/actions.ts`), which then calls `revalidatePath("/", "layout")` and goes back to the page it came from (`returnTo` through
   `safeReturnTo`). Works without JavaScript (a form with a submit button; with JavaScript the select submits on
   change and the button is visually hidden).
+- The cookie is one for every open tab, and a navigation inside the app does not render the top bar again. So the
+  switcher tells the other tabs which group it shows (a `BroadcastChannel`; nothing happens in a browser without one),
+  when it opens and when that changes, and a tab that shows another one refreshes its page, so that the bar names the
+  group the page is about. A tab that has only followed says nothing: a change is one refresh in each other tab. The
+  refresh keeps what is being typed in a form, except in the open row of an entry that is not in the group chosen (it
+  leaves the list); a bulk selection starts over, being about another list.
 - `getGroupScope(): Promise<{ groups: WalletGroupView[]; archivedGroups: WalletGroupView[]; selected:
   WalletGroupView | null }>` in `src/lib/group-scope.ts` (server-only, React `cache`, calls `requireUser()`) is the
   one place that reads the cookie. `groups` are the unarchived groups (what everything that offers a group uses),
