@@ -11,6 +11,16 @@ the last tag are used instead) and starts a new one. See [`docs/DEVELOPMENT.md`]
   - Import: starting the same import twice (a second tab, or trying again while the server was still working on the
     first) no longer adds every entry twice; the second run skips what the first added.
   - Import: choosing other files while a preview is being prepared no longer shows the old preview for the new files.
+  - Import: a CSV row with more cells than the header is refused instead of being read one column over (an amount
+    written `12,50` without quotes was stored as 12.00 in a category "50").
+  - Import: a CSV in an old encoding (Excel's plain "CSV" on Windows) is refused with what to do about it; its accented
+    letters used to be destroyed. Excel's "Unicode Text" can be read.
+  - Import: a file you corrected can be chosen again without reloading the page, and the confirmed import is the one
+    that was previewed, also when the file or the selected wallet group changed since.
+  - Import: a NUL character or half an emoji no longer passes the preview and then fails the import; a blank first row is
+    skipped.
+  - Export: the CSVs of single months keep the whole starting balance of wallets that share a name. The wallets &
+    categories file no longer offers the Statement Importer wallets of an archived group.
   - `deploy/pg-major-upgrade.sh`: after a second major upgrade, the printed way back returns to the version before it, not
     to the database of before the first upgrade. If you have upgraded twice already: the line printed by the second run
     is wrong; your data is on the volume it names as the old one, and in the `before-postgres-…` dump.
