@@ -2,6 +2,7 @@
 // income ("holiday 2026", "reimbursable"); see SPEC "Tags".
 
 import { compareCategoryNames } from "./category-order";
+import { storableText } from "./text";
 
 export const MAX_TAG_NAME_LENGTH = 40;
 export const MAX_TAGS_PER_ENTRY = 10;
@@ -10,7 +11,7 @@ export const TAG_SEPARATOR = ",";
 
 /** Trimmed, inner whitespace collapsed (the way category names are). */
 export function cleanTagName(raw: string): string {
-  return raw.trim().replace(/\s+/g, " ");
+  return storableText(raw).trim().replace(/\s+/g, " ");
 }
 
 /** Why `name` (already cleaned) is not a valid tag name, or null. */

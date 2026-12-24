@@ -1,8 +1,9 @@
 import { strToU8, zipSync } from "fflate";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { DB } from "@/db";
-import { previewImport } from "@/server/import";
+import { previewImport, runImport } from "@/server/import";
 import { expandUploads } from "@/server/import-upload";
+import { listTransactions } from "@/server/transactions";
 import { makeUser, useFreshDb } from "../helpers";
 
 // Bug sweep of 2026-12-24, import and export (docs/audits/2026-12-24-bug-sweep.md). One test per finding, by its ID.
@@ -16,6 +17,7 @@ beforeEach(async () => {
 });
 
 const HEAD = "date,type,wallet,currency,amount,category,note";
+const FULL_HEAD = `${HEAD},to_wallet,to_currency,to_amount,group,archived,kind,tags`;
 
 describe("S24 IMP", () => {
   it("IMP-2: a row with more cells than the header (a comma without quotes) is refused, not read as another amount", async () => {
@@ -36,7 +38,7 @@ describe("S24 IMP", () => {
   it("IMP-2: cells for a receiving wallet on an expense or income row are refused, not ignored", async () => {
     // The guide's full header over a hand-written row without the separators at its end, and a transfer typed as an expense.
     const rows = ["2026-03-01,expense,Main,EUR,12,50,Food,Lunch", "2026-03-01,income,Main,EUR,12.50,Salary,,Savings,EUR,12.50"];
-    const p = await previewImport(user.id, [`${HEAD},to_wallet,to_currency,to_amount,group,archived,kind,tags`, ...rows].join("\n"));
+    const p = await previewImport(user.id, [FULL_HEAD, ...rows].join("\n"));
     expect(p.problems.map((x) => [x.line, x.message])).toEqual([
       [2, "to_wallet: Only a transfer has a receiving wallet; leave to_wallet empty."],
       [3, "to_wallet: Only a transfer has a receiving wallet; leave to_wallet, to_currency, to_amount empty."],
@@ -59,6 +61,16 @@ describe("S24 IMP", () => {
     }
   });
 
+  it("IMP-8: a NUL character, which Postgres cannot store, is dropped from names, notes and tags", async () => {
+    // The preview called such a file ready, and the confirmed import then failed.
+    const row = "2026-01-02,expense,Ca\u0000sh,EUR,1,Fo\u0000od,lu\u0000nch,,,,Trip\u0000s,,,holi\u0000day";
+    const r = await runImport(user.id, `${FULL_HEAD}\n${row}`);
+    expect([r.imported, r.groupsToCreate]).toEqual([true, ["Trips"]]);
+    expect((await listTransactions(user.id, {})).items).toEqual([
+      expect.objectContaining({ walletName: "Cash", categoryId: user.cat("Food"), note: "lunch", tags: ["holiday"] }),
+    ]);
+  });
+
   it("IMP-10: a blank first row is skipped like any other blank row", async () => {
     const row = "2026-01-02;expense;Cash;EUR;1,50;Food;x";
     for (const first of ["", ";;;;;;", "   ", '"";"";""']) {
@@ -68,5 +80,20 @@ describe("S24 IMP", () => {
     // The format is recognised below it too.
     const spendee = await previewImport(user.id, `,,,,,,\nDate,Wallet,Type,Category name,Amount,Currency,Note\n2026-01-02,Cash,Expense,Food,-1,EUR,x`);
     expect([spendee.format, spendee.ok]).toEqual(["spendee", true]);
+  });
+
+  it("IMP-11: half an emoji in a backup is stored as “\ufffd” and found again by a second import", async () => {
+    const entry = { date: "2026-01-02", kind: "expense", walletId: 1, categoryId: 1, amountMinor: 100, note: "lunch \ud83c", tags: ["trip \ud83c"] };
+    const backup = JSON.stringify({
+      app: "expenses-tracker",
+      version: 1,
+      wallets: [{ id: 1, name: "Cash", currency: "EUR", initialBalanceMinor: 0 }],
+      categories: [{ id: 1, name: "Food", kind: "expense" }],
+      transactions: [entry],
+      transfers: [],
+    });
+    expect((await runImport(user.id, backup)).imported).toBe(true);
+    expect((await listTransactions(user.id, {})).items).toEqual([expect.objectContaining({ note: "lunch \ufffd", tags: ["trip \ufffd"] })]);
+    expect((await previewImport(user.id, backup)).transactionsToAdd).toBe(0);
   });
 });

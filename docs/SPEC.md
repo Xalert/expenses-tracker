@@ -149,6 +149,9 @@ this file in the same change and call the deviation out in your final report.
   DB transaction. Same currency → both legs carry the same amount. Different currencies → the user enters both
   the amount sent and the amount received (no exchange-rate service). Legs are only ever edited/deleted through
   the transfer, never individually.
+- **Text** (every name, note and tag, typed or imported) loses NUL characters, and half of a surrogate pair becomes the
+  replacement character, before it is checked, compared or stored (`storableText`, `src/lib/text.ts`): Postgres can hold
+  neither, and an import must find again what it stored.
 - **No currency conversion, except the "All in <currency>" views.** Totals are grouped per currency everywhere
   except, in their default "All in <currency>" view, the Overview, the /transactions day strip, /categories and
   /reports,
@@ -421,6 +424,7 @@ src/
   lib/auth.ts  lib/money.ts  lib/currencies.ts  lib/dates.ts  lib/errors.ts
   lib/form.ts  lib/password.ts  lib/constants.ts  lib/cn.ts  lib/config.ts (env: ALLOW_REGISTRATION, COOKIE_SECURE)
   lib/user-id.ts                                    # user ID rules + displayName (client-safe)
+  lib/text.ts                                       # storableText: text as Postgres can hold it (client-safe)
   lib/calendar.ts                                   # pure calendar helpers for the date / month pickers
   lib/csv.ts  lib/backup-format.ts  lib/context-format.ts  # pure import/export formats
   app/api/health/route.ts                           # GET /api/health
