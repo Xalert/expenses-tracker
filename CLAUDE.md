@@ -157,6 +157,7 @@ the Dockerfile's build stage and may import only what the standalone output ship
 - **"Today" is the account's, not the server's:** `todayInZone(user.timeZone)` (`src/lib/dates.ts`; `CurrentUser`
   carries the zone, and an account without one falls back to the server's date). Pages and actions compute it and
   pass it into services and client components; nothing reads the clock in a service or during a component's render.
+  A form that can stay open past midnight goes on to the next day with `useToday` (`src/components/ui/use-today.ts`).
 - **A wallet's balance needs a day:** `listWallets` / `getWallet` return a balance only with `{ balanceOn }` (entries
   dated later are in `laterChangeMinor`, shown as "projected"); a page that shows a current balance passes today.
 - **Repeating entries have no scheduler:** `getCurrentUser()` (`src/lib/auth.ts`) turns due occurrences into entries
