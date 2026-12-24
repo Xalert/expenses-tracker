@@ -244,7 +244,10 @@ export function EntryForm({
   );
   const [walletId, setWalletId] = useState(() => sentWallet("walletId") ?? String(initial.walletId ?? firstWallet ?? ""));
   const [categoryId, setCategoryId] = useState(() => (sent ? (sent.categoryId ?? "") : String(initial.categoryId ?? "")));
-  const initialFrom = initial.fromWalletId ?? initial.walletId ?? firstWallet;
+  const initialFrom =
+    initial.fromWalletId ??
+    initial.walletId ??
+    (activeWallets.find((w) => w.id !== initial.toWalletId) ?? activeWallets[0] ?? wallets[0])?.id;
   const [fromWalletId, setFromWalletId] = useState(() => sentWallet("fromWalletId") ?? String(initialFrom ?? ""));
   const [toWalletId, setToWalletId] = useState(
     () =>

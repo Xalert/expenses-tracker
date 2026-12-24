@@ -137,8 +137,9 @@ type Initial = EntryInitialValues;
 /**
  * `?from=<id>` ("Duplicate" in an open row): the Add form's starting values copied from that entry of the user's —
  * kind, wallet, category, amount, note and tags, or for a transfer leg its transfer's wallets and amounts — dated
- * `today`. A wallet or category the form does not offer (archived) is left unselected; the repeating rule is never
- * copied. Null for a missing or another user's id (the empty form shows).
+ * `today`. A wallet or category the form does not offer (archived) is left unselected; the form then takes its first
+ * wallet, and an amount is only copied when that one has the same currency (¥1,200 is not €1,200). The repeating rule
+ * is never copied. Null for a missing or another user's id (the empty form shows).
  */
 export async function duplicateInitial(
   userId: number,
@@ -149,16 +150,24 @@ export async function duplicateInitial(
   if (fromId === null) return null;
   const t = await getTransaction(userId, fromId);
   if (!t) return null;
-  const walletOk = (id: number) => offered.wallets.some((w) => w.id === id && !w.archived);
+  const active = offered.wallets.filter((w) => !w.archived);
+  const walletOk = (id: number) => active.some((w) => w.id === id);
+  /** The amount as typed, when the wallet the form shows for it is in its currency. */
+  const amountIn = (wallet: WalletOption | undefined, amountMinor: number, currency: string) =>
+    wallet?.currency === currency ? minorToInputValue(amountMinor, currency) : undefined;
   if (t.transferId !== null) {
     const tr = await getTransfer(userId, t.transferId);
     if (!tr) return null;
+    // As the form chooses them (`EntryForm`): the first wallet that is not on the other side.
+    const from = active.find((w) => w.id === tr.from.walletId) ?? active.find((w) => w.id !== tr.to.walletId);
+    const to = active.find((w) => w.id === tr.to.walletId) ?? active.find((w) => w.id !== from?.id);
     return {
       kind: "transfer",
       fromWalletId: walletOk(tr.from.walletId) ? tr.from.walletId : undefined,
       toWalletId: walletOk(tr.to.walletId) ? tr.to.walletId : undefined,
-      amount: minorToInputValue(tr.from.amountMinor, tr.from.currency),
-      receivedAmount: tr.from.currency !== tr.to.currency ? minorToInputValue(tr.to.amountMinor, tr.to.currency) : undefined,
+      amount: amountIn(from, tr.from.amountMinor, tr.from.currency),
+      receivedAmount:
+        tr.from.currency !== tr.to.currency ? amountIn(to, tr.to.amountMinor, tr.to.currency) : undefined,
       date: today,
       note: tr.note ?? "",
     };
@@ -169,7 +178,7 @@ export async function duplicateInitial(
     kind,
     walletId: walletOk(t.walletId) ? t.walletId : undefined,
     categoryId: categoryOk ? (t.categoryId ?? undefined) : undefined,
-    amount: minorToInputValue(t.amountMinor, t.currency),
+    amount: amountIn(active.find((w) => w.id === t.walletId) ?? active[0], t.amountMinor, t.currency),
     date: today,
     note: t.note ?? "",
     tags: joinTags(t.tags),

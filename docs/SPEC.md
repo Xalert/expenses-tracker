@@ -1620,8 +1620,9 @@ at a time it has a currency switch (`?currency=XXX`, see `pickDefaultCurrency`).
   - `?from=<transaction id>` ("Duplicate", dialog and full page; wins over `kind` / `wallet`): the form starts from that
     entry of the user's — kind, wallet, category, amount, note and tags; for a transfer leg its transfer's From, To, Sent
     and Received — with **today's** date (`duplicateInitial` in `transactions/form-options.ts`). An archived wallet or
-    category is not preselected (the form's usual default applies); Repeat stays Never (the rule is never copied).
-    Another user's or a missing id is ignored: the empty form shows.
+    category is not preselected (the form's usual default applies, From and To never the same wallet), and an amount
+    comes along only when the wallet the form shows instead has its currency (¥1,200 is not €1,200). Repeat stays Never
+    (the rule is never copied). Another user's or a missing id is ignored: the empty form shows.
   Server Actions, field names and services are unchanged; the form still posts `walletId`, `categoryId`, `amount`,
   `date`, `note` (and the transfer fields), so the pills are radio inputs with those names.
   - As built (step 6): one `EntryForm` (`components/transactions/entry-form.tsx`) with `variant: 'page' | 'dialog'`
