@@ -41,6 +41,23 @@ async function countBacks(page: Page): Promise<() => Promise<number>> {
   return () => page.evaluate(() => (window as unknown as { backs: number }).backs);
 }
 
+test("FORM-8: the full Add page has no Add button, and N does not empty its form @phone", async ({ signedIn: page, user }) => {
+  await wallets(user.id);
+  const add = page.getByRole("link", { name: "Add transaction" });
+  await page.goto("/transactions");
+  await expect(add).toBeVisible();
+  await page.goto("/transactions/new");
+  await hydrated(page);
+  await amount(page.locator("main")).fill("42");
+  await expect(add).toBeHidden();
+  // The shortcut marks the key press it acts on as handled.
+  const taken = await page.evaluate(
+    () => !document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "n", bubbles: true, cancelable: true })),
+  );
+  expect(taken).toBe(false);
+  await expect(amount(page.locator("main"))).toHaveValue("42");
+});
+
 test.describe("the calendar and the dialog", () => {
   test("FORM-4: where the calendar does not fit, its month switch is in reach and the keyboard's day in view", async ({ signedIn: page, user }) => {
     const { bank, cash } = await wallets(user.id);

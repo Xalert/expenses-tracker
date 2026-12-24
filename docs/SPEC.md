@@ -1009,7 +1009,9 @@ All primitives are exported from `@/components/ui`. They take normal HTML props 
     `NewEntryShortcut` (client, renders nothing) pushes the `href` of whichever Add button is shown when
     `isNewEntryShortcut(event)` (`lib/shortcuts.ts`) is true: key `n`/`N`, no Ctrl/Alt/Meta, not auto-repeat or IME
     composition, not already handled, target not an input, textarea, select or contenteditable and not inside an
-    open `aria-modal` dialog — and no modal dialog is open at all.
+    open `aria-modal` dialog — and no modal dialog is open at all. While a row is open for in-place editing
+    (`[data-expandable-open]`) and on the full Add page (`[data-add-page]`, where it would open an empty form over the
+    one being filled in) CSS hides the button and N does nothing.
   - Main menu (`components/shell/nav.tsx`): `NAV_ITEMS` is the single list of destinations; `MainMenu` marks the
     entry for the page in the layout's `children` slot (`useSelectedLayoutSegment()`), not the URL, so while a
     dialog route is intercepted the page behind stays highlighted.
@@ -1049,7 +1051,8 @@ at a time it has a currency switch (`?currency=XXX`, see `pickDefaultCurrency`).
   container (`max-w-[1240px]`, 32px side padding on desktop, 12–16px on phones).
   **Add button:** a floating pill "+ Add" fixed at the bottom-right of every signed-in page (on phones a 60px round
   button), linking to `/transactions/new` (which opens as a dialog, below). Pressing **N** anywhere outside a text
-  field does the same. Pages that preselect a wallet (wallet detail) point it at `?wallet=<id>`.
+  field does the same. Pages that preselect a wallet (wallet detail) point it at `?wallet=<id>`. The full
+  `/transactions/new` page is the form already: no button there, and N does nothing.
 - **Dialogs** — `/transactions/new` opens as a modal dialog over the page it was opened from (Next.js parallel
   route `@modal` + an intercepting route in `(app)`; read
   `node_modules/next/dist/docs/01-app/03-api-reference/03-file-conventions/intercepting-routes.md` and
