@@ -2,6 +2,7 @@
 // /categories. Pure (no fetch, no DB), so it is unit-tested directly; the provider's rates come from
 // `src/server/exchange-rates.ts`, the user's own ones from `src/server/manual-rates.ts`.
 
+import { addDays, hasWeekday } from "./dates";
 import { currencyDecimals } from "./money";
 
 /** The provider's base: every provider rate is units of a currency for one EUR, cross rates go through it. */
@@ -36,7 +37,9 @@ export function convertMinor(minor: number, from: string, to: string, table: Rat
   const shift = currencyDecimals(to) - currencyDecimals(from);
   const ratio = (minor * rTo) / rFrom;
   const scaled = shift >= 0 ? ratio * 10 ** shift : ratio / 10 ** -shift;
-  const rounded = Math.round(Math.abs(scaled));
+  // A rate like 1.134 has no exact binary value, so an exact half (12.50 EUR = 14.175 USD) can still come out a hair
+  // below it: lift the figure by a few units in its last place, far less than any real difference.
+  const rounded = Math.round(Math.abs(scaled) * (1 + 4 * Number.EPSILON));
   // Never -0: a tiny negative amount converts to 0, which formatMoney would print as "-€0.00".
   return scaled < 0 && rounded !== 0 ? -rounded : rounded;
 }
@@ -117,6 +120,15 @@ export function tableOn(daily: DailyRates | null, date: string): RateTable | nul
 }
 
 /**
+ * True when an outage left `date` with an older table than it should have: no rates for a weekday after the latest
+ * stored day. `incomplete` alone does not say that: the days that failed can be older ones, read for a comparison.
+ */
+export function staleOn(daily: DailyRates | null, date: string): boolean {
+  const table = daily?.incomplete ? tableOn(daily, date) : null;
+  return table !== null && table.date < date && hasWeekday(addDays(table.date, 1), date);
+}
+
+/**
  * A user's own rate: 1 `currency` = `rate` `base`, from `effectiveDate` on. The latest one on or before a date
  * applies; before the first one there is none.
  */
@@ -159,6 +171,21 @@ export function tableFor(conv: Conversion | null | undefined, date: string): Rat
   }
   if (!provider && Object.keys(manual).length === 0) return null;
   return { base, date: provider?.date ?? "", rates, manual };
+}
+
+/**
+ * The day since when `code` has had a rate without a gap up to `date`: a provider day, or the first date of an own
+ * rate. Null when it has none on `date`.
+ */
+export function rateSince(conv: Conversion, code: string, date: string): string | null {
+  const changes = [...(conv.rates?.days ?? []).map((d) => d.date), ...(conv.manual ?? []).map((m) => m.effectiveDate)];
+  let since: string | null = null;
+  for (const day of changes.filter((d) => d <= date).sort().reverse()) {
+    const table = tableFor(conv, day);
+    if (!table || rateOf(table, code) === null) break;
+    since = day;
+  }
+  return since;
 }
 
 /**

@@ -4,7 +4,7 @@
 import { MONTH_LABELS } from "./calendar";
 import { isValidCurrency } from "./currencies";
 import { formatDate, isValidMonth, monthRange } from "./dates";
-import { RATES_BASE, tableFor, tableOn, type Conversion, type RateTable } from "./fx";
+import { RATES_BASE, rateSince, staleOn, tableFor, tableOn, type Conversion, type RateTable } from "./fx";
 import { safeReturnTo } from "./return-to";
 
 /** "October" for "2026-10". */
@@ -174,11 +174,38 @@ export function walletsTotalNotes(opts: {
 }
 
 /**
+ * The `missing` currencies that do convert on `lastDate`: only their entries before `since` were left out, because
+ * `code` (the left-out currency, or the target) had no rate until then. Typically an own rate that starts inside the
+ * month shown, or inside the period it is compared with. Grouped by that day.
+ */
+function leftOutEarlier(
+  currency: string,
+  missing: readonly string[],
+  conv: Conversion,
+  lastDate: string,
+): { code: string; since: string; leftOut: string[] }[] {
+  const target = missing.length > 0 ? rateSince(conv, currency, lastDate) : null;
+  if (target === null) return [];
+  const groups = new Map<string, { code: string; since: string; leftOut: string[] }>();
+  for (const c of missing) {
+    const own = rateSince(conv, c, lastDate);
+    if (own === null) continue;
+    const since = own > target ? own : target;
+    // The one that got its rate last; never the provider's base, which needs none.
+    const code = (own === since && c !== RATES_BASE) || currency === RATES_BASE ? c : currency;
+    const group = groups.get(`${code} ${since}`);
+    if (group) group.leftOut.push(c);
+    else groups.set(`${code} ${since}`, { code, since, leftOut: [c] });
+  }
+  return [...groups.values()];
+}
+
+/**
  * The lines under a converted month figure (Overview heading, /transactions day strip, /categories). `lastDate` is
  * the last day the figures cover (the month's end, today for the current month); `held` the currencies in view.
  * Says what the figures were converted with ("· <source>", the user's own rates), that the provider could not be
  * reached ("rates from <date>" — the latest stored day, which then stands in for the later days), and what was
- * left out.
+ * left out: a currency without a rate, or only its entries before the day it got one.
  */
 export function monthConversionNotes(opts: {
   currency: string;
@@ -197,13 +224,17 @@ export function monthConversionNotes(opts: {
   const notes: string[] = [];
   if (provider) notes.push(`All wallets, converted at each day's rate · ${opts.source}`);
   else if (manual.length > 0) notes.push("All wallets, converted at your own rates");
-  if (provider && opts.conv.rates?.incomplete) {
+  if (provider && staleOn(opts.conv.rates, opts.lastDate)) {
     notes.push(`Exchange rates could not be updated: rates from ${formatDate(provider.date)} stand in for later days.`);
+  }
+  const earlier = leftOutEarlier(opts.currency, opts.missing, opts.conv, opts.lastDate);
+  for (const { code, since, leftOut } of earlier) {
+    notes.push(`No exchange rate for ${code} before ${formatDate(since)}. Not included: ${leftOut.join(", ")} entries before that day.`);
   }
   notes.push(
     ...walletsTotalNotes({
       currency: opts.currency,
-      missing: opts.missing,
+      missing: opts.missing.filter((c) => !earlier.some((e) => e.leftOut.includes(c))),
       ratesDate: null,
       source: opts.source,
       ratesState: ratesStateOf(opts.ratesOn, provider, table, opts.currency),
@@ -215,18 +246,28 @@ export function monthConversionNotes(opts: {
 
 /**
  * The currencies to offer a rate for on /rates when `missing` were left out of a view in `currency`: `currency`
- * itself when it has no rate on `date` (every other currency is then missing because of it), else the missing ones.
- * Never the provider's base, which needs no rate.
+ * itself when it has no rate on `date` (every other currency is then missing because of it) or got one later than the
+ * left-out one (`leftOutEarlier`), else the missing ones. Never the provider's base, which needs no rate.
  */
 export function ratesNeeded(currency: string, missing: readonly string[], conv: Conversion | null, date: string): string[] {
   if (missing.length === 0) return [];
   const table = tableFor(conv, date);
   const targetKnown = currency === RATES_BASE || (table !== null && (table.base === currency || table.rates[currency] !== undefined));
-  return (targetKnown ? missing : [currency]).filter((c) => c !== RATES_BASE);
+  if (!targetKnown) return [currency];
+  const earlier = conv ? leftOutEarlier(currency, missing, conv, date) : [];
+  const need = missing.map((c) => earlier.find((e) => e.leftOut.includes(c))?.code ?? c);
+  return [...new Set(need)].filter((c) => c !== RATES_BASE);
 }
 
-/** `/rates`, coming back to `returnTo` (a same-site path; anything else is dropped). */
-export function ratesHref(returnTo?: string): string {
+/**
+ * `/rates`, coming back to `returnTo` (a same-site path; anything else is dropped). `need`: the currencies the link
+ * offers a rate for (`ratesNeeded`); the page then lists them even when the provider quotes them today.
+ */
+export function ratesHref(returnTo?: string, need: readonly string[] = []): string {
   const safe = safeReturnTo(returnTo, "");
-  return safe ? `/rates?returnTo=${encodeURIComponent(safe)}` : "/rates";
+  const params = new URLSearchParams();
+  if (safe) params.set("returnTo", safe);
+  if (need.length > 0) params.set("currency", need.join(","));
+  const qs = params.toString();
+  return qs ? `/rates?${qs}` : "/rates";
 }

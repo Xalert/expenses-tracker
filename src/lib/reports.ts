@@ -117,8 +117,9 @@ export function percentChange(current: number, previous: number): number | null 
 
 /**
  * The line under a year or month total: "vs €9,100.00 in 2025 · +12%" (net: "vs +€900.00 in 2025", no percentage, a
- * change of a net amount reads badly), "nothing in 2025" when the previous figure is 0. `previousLabel` names the
- * previous period ("2025", "October"). `current` is the figure compared (through the same date for the current
+ * change of a net amount reads badly), "nothing in 2025" when the previous figure is 0 ("nothing by 25 Nov 2025" when
+ * only that part of the period was compared: there may be something later). `previousLabel` names the previous period
+ * ("2025", "October"). `current` is the figure compared (through the same date for the current
  * period); when it differs from the shown `total` (entries dated after today) the line says so:
  * "€8,800.00 by 25 Nov vs …".
  */
@@ -130,8 +131,8 @@ export function comparisonSub(opts: {
   /** The previous period as the line names it: "2025" (year view), "October" (month view). */
   previousLabel: string;
   currency: string;
-  /** The compared period's last day (the current year or month), else null. */
-  through: string | null;
+  /** The last day compared in each period (the current year or month), else null. */
+  through: { current: string; previous: string } | null;
   /** The previous period had no income and no expense at all (the net then reads "nothing in 2025" too). */
   previousEmpty?: boolean;
 }): string {
@@ -139,9 +140,12 @@ export function comparisonSub(opts: {
   const money = (m: number) => formatMoney(m, opts.currency, { signed });
   const head =
     opts.through && opts.current !== opts.total
-      ? `${money(opts.current)} by ${formatDate(opts.through).replace(/ \d{4}$/, "")} `
+      ? `${money(opts.current)} by ${formatDate(opts.through.current).replace(/ \d{4}$/, "")} `
       : "";
-  if (opts.previous === 0 && (opts.measure !== "net" || opts.previousEmpty)) return `${head}${head ? "· " : ""}nothing in ${opts.previousLabel}`;
+  if (opts.previous === 0 && (opts.measure !== "net" || opts.previousEmpty)) {
+    const when = opts.through ? `by ${formatDate(opts.through.previous)}` : `in ${opts.previousLabel}`;
+    return `${head}${head ? "· " : ""}nothing ${when}`;
+  }
   const pct = signed ? null : percentChange(opts.current, opts.previous);
   const pctText = pct === null ? "" : ` · ${pct > 0 ? "+" : pct < 0 ? "−" : "±"}${Math.abs(pct)}%`;
   return `${head}vs ${money(opts.previous)} in ${opts.previousLabel}${pctText}`;

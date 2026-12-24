@@ -12,7 +12,7 @@ import { budgetsNeedConversion } from "@/lib/budgets";
 import { exchangeRatesEnabled } from "@/lib/config";
 import { getGroupScope } from "@/lib/group-scope";
 import { formatMonth, isValidPeriodMonth, monthRange, shiftMonth, todayInZone } from "@/lib/dates";
-import { convertedTotal, tableFor, tableOn } from "@/lib/fx";
+import { convertedTotal, staleOn, tableFor, tableOn } from "@/lib/fx";
 import { formatMoney } from "@/lib/money";
 import {
   monthConversionNotes,
@@ -143,11 +143,12 @@ export default async function OverviewPage({ searchParams }: Props) {
     currency,
     missing: total.missing,
     ratesDate: total.usedRates && providerTable ? providerTable.date : null,
-    stale: convert?.rates?.incomplete,
+    stale: staleOn(convert?.rates ?? null, lastDate),
     manual: total.manual,
     source: RATES_SOURCE,
     ratesState: ratesStateOf(ratesOn, providerTable, rates, currency),
   });
+  const totalNeed = ratesNeeded(currency, total.missing, convert ?? null, lastDate);
   const viewParam: Record<string, string> = view === "only" ? { view } : {};
   const href = (code: string) => overviewHref(month, code, maxMonth, "/", view);
 
@@ -229,7 +230,7 @@ export default async function OverviewPage({ searchParams }: Props) {
             )}
           </div>
         </div>
-        <ConversionNotes notes={monthNotes} need={monthNeed} ratesHref={toRates} className="-mt-2" />
+        <ConversionNotes notes={monthNotes} need={monthNeed} ratesHref={ratesHref(returnHere, monthNeed)} className="-mt-2" />
 
         <MonthChart
           month={month}
@@ -282,8 +283,8 @@ export default async function OverviewPage({ searchParams }: Props) {
             totalMinor: total.totalMinor,
             notes: totalNotes,
             approximate: total.usedRates,
-            need: ratesNeeded(currency, total.missing, convert ?? null, lastDate),
-            ratesHref: toRates,
+            need: totalNeed,
+            ratesHref: ratesHref(returnHere, totalNeed),
           }}
           asOf={isCurrentMonth ? undefined : lastDate}
           converted={total.converted}

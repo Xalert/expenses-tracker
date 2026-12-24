@@ -14,7 +14,7 @@ import { DeleteRateButton, RateForm } from "./rate-forms";
 
 export const metadata: Metadata = { title: "Exchange rates" };
 
-type Props = { searchParams: Promise<{ returnTo?: string | string[] }> };
+type Props = { searchParams: Promise<{ returnTo?: string | string[]; currency?: string | string[] }> };
 
 /**
  * The user's own exchange rates, for the currencies the provider does not quote (not in the main menu: linked from
@@ -29,11 +29,13 @@ export default async function RatesPage({ searchParams }: Props) {
   const provider = await getProviderCurrencies();
   const held = [...new Set((await listWallets(user.id, { includeArchived: true })).map((w) => w.currency))].sort();
   const manual = await listManualRates(user.id);
-  const currencies = currenciesNeedingRates(
-    held,
-    provider?.currencies ?? new Set(),
-    manual.map((r) => r.currency),
-  );
+  // `?currency=`: the ones a conversion note asks a rate for. The provider may quote them now, but not on the days the
+  // note was about.
+  const asked = String(params.currency ?? "").split(",");
+  const currencies = currenciesNeedingRates(held, provider?.currencies ?? new Set(), [
+    ...manual.map((r) => r.currency),
+    ...held.filter((c) => asked.includes(c)),
+  ]);
 
   const status = !ratesOn
     ? "Exchange rates from the provider are switched off on this server (EXCHANGE_RATES=false), so only your own rates are used."
@@ -77,7 +79,7 @@ export default async function RatesPage({ searchParams }: Props) {
                   title={`${code} · ${currencyName(code)}`}
                   description={
                     quoted
-                      ? "The provider now quotes this currency, so these rates are only used on days it has none."
+                      ? "The provider now quotes this currency, so a rate of your own is only used on days it has none."
                       : own.length === 0
                         ? `No rate yet: wallets in ${code} are left out of the converted views.`
                         : undefined

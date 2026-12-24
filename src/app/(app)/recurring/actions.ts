@@ -79,8 +79,8 @@ export async function deleteRecurringAction(formData: FormData): Promise<void> {
 
 /**
  * The edit form (`/recurring/<id>/edit`): `walletId`, `categoryId`, `amount` (in the chosen wallet's currency, looked
- * up server-side), `note`, `frequency`, `interval`, `nextDate`, `endDate` (empty = no end). Errors land on those
- * names; on success back to the list.
+ * up server-side), `note`, `frequency`, `interval`, `nextDate`, `shownNextDate` (hidden: the next date the form was
+ * opened with), `endDate` (empty = no end). Errors land on those names; on success back to the list.
  */
 export async function updateRecurringAction(ruleId: number, _prev: FormState, formData: FormData): Promise<FormState> {
   const user = await requireUser();
@@ -145,6 +145,7 @@ export async function updateRecurringAction(ruleId: number, _prev: FormState, fo
         frequency,
         interval,
         nextDate,
+        shownNextDate: str("shownNextDate"),
         endDate: endDate || null,
       },
       todayInZone(user.timeZone),

@@ -150,6 +150,7 @@ export default async function TransactionsPage({
             source: RATES_SOURCE,
           })
         : [];
+      const need = convert ? ratesNeeded(currency, missing, convert, lastDate) : [];
       stripNode = (
         <DayStrip
           month={strip.month}
@@ -184,8 +185,8 @@ export default async function TransactionsPage({
           notes={
             <ConversionNotes
               notes={notes}
-              need={convert ? ratesNeeded(currency, missing, convert, lastDate) : []}
-              ratesHref={toRates}
+              need={need}
+              ratesHref={ratesHref(currentHref, need)}
               className="mt-1"
             />
           }

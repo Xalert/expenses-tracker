@@ -92,8 +92,11 @@ this file in the same change and call the deviation out in your final report.
 ## Domain rules
 
 - **Money** is stored as integer **minor units** (`amountMinor`), never floats. The number of decimals comes
-  from the currency (`Intl.NumberFormat(..., {style:'currency', currency}).resolvedOptions().maximumFractionDigits`
-  — JPY 0, EUR 2, KWD 3). Stored amounts are always **positive**; the sign comes from the transaction kind.
+  from the currency: `currencyDecimals` in `src/lib/money.ts`, a **fixed table** (`OTHER_DECIMALS`: JPY and 33 others 0,
+  KWD and 5 others 3; every other currency 2). Never `Intl`, whose digits differ between the server, Chrome, Firefox and
+  Safari and change with their ICU version (HUF 0 or 2, RSD 0 or 2). Changing an entry of the table takes a migration
+  that rescales the amounts stored in that currency. Stored amounts are always **positive**; the sign comes from the
+  transaction kind.
   **Cap:** an amount (an entry's, a transfer's received amount, a budget) and the absolute value of an initial
   balance or a reconciled balance are at most `MAX_AMOUNT_MINOR` = 10^13 minor units (`src/lib/money.ts`; e.g.
   €100,000,000,000.00, ¥10,000,000,000,000, KWD 10,000,000,000.000), so formatting stays exact and sums keep their
@@ -671,6 +674,7 @@ pickDefaultCurrency(userId, month): string | null
 //   none → the currency of the active wallet with the most transactions overall (then by code); no active wallets
 //   → null. A `?currency=` the user has no wallet in is ignored (falls back to this).
 listUserCurrencies(userId): string[]                                         // currencies of active wallets, by code
+                                                                             // (a wallet in an archived group is not active)
 getMonthTimeline(userId, { month; currency; walletId?; groupId?; categoryId?; tagId?; categoryIds?; tagIds?;
                            minAmount?; maxAmount?; convert? }): {          // the /transactions filters that narrow the strip;
                                                                             // walletId/categoryId not a positive
@@ -1088,8 +1092,14 @@ at a time it has a currency switch (`?currency=XXX`, see `pickDefaultCurrency`).
     converted. The month switcher and the currency switch keep `view=only`. A currency with no rate (not quoted by
     the provider and no own rate, rates switched off, or the provider unreachable with nothing stored) is left out,
     with a note naming it (`walletsTotalNotes` / `monthConversionNotes`; `missingCurrencies` from the month
-    services) and an "Enter a rate for KWD" link to `/rates` (`ConversionNotes`, `ratesNeeded`: the target currency
-    itself when it is the one without a rate).
+    services) and an "Enter a rate for KWD" link to `/rates?currency=KWD` (`ConversionNotes`, `ratesNeeded`: the target
+    currency itself when it is the one without a rate).
+    - **Left out only until some day**: a currency that does convert on the period's last day lacks only its earlier
+      entries (an own rate that starts inside the month), and the note says that: "No exchange rate for KWD before
+      24 Dec 2026. Not included: KWD entries before that day." It names the currency that got its rate last, the target
+      or the one left out (`rateSince`), never EUR. The same note appears when only the period compared with (the
+      previous month, or year on /reports) left something out; the /transactions strip compares nothing, so
+      `getMonthTimeline` names only what the shown month left out.
     - **Wallets card for a past month**: the balances at the end of that month's last day (`getDashboard` with
       `balanceOn` = that day;
       "Balances at the end of 31 Oct 2026" under the heading) converted at that day's rates (`tableFor(conv,
@@ -1097,7 +1107,9 @@ at a time it has a currency switch (`?currency=XXX`, see `pickDefaultCurrency`).
       today: future-dated entries left out, the same number as /wallets and the wallet page; no "projected" hint
       here) and today's (latest) rates. The month change column is the month's in − out either way.
     - **Notes**: "Rates of 6 Nov 2026 · <source>"; during an outage "Exchange rates could not be updated: rates
-      from 6 Nov 2026 · <source>" (and for the month figures "…: rates from 6 Nov 2026 stand in for later days.");
+      from 6 Nov 2026 · <source>" (and for the month figures "…: rates from 6 Nov 2026 stand in for later days."), only
+      when a weekday of the period after that date is without rates (`staleOn`), not when the days that failed are
+      another period's;
       "KWD: your own rate." when a wallet was converted with the user's own rate; with no provider table at all but
       own rates, the month line reads "All wallets, converted at your own rates".
     - The same view and controls are on the **/transactions day strip** and **/categories** (below).
@@ -1106,13 +1118,17 @@ at a time it has a currency switch (`?currency=XXX`, see `pickDefaultCurrency`).
 
 - **Provider**: Frankfurter (`https://api.frankfurter.dev/v1/<from>..<to>?base=EUR`), ECB reference rates, no API
   key, cross rates through EUR. A converted view asks `getDailyRates(from, to)` for the days from a week before
-  `from` to `min(to, today)` (the Overview and the strip: the previous and the shown month; /categories: the shown
-  month; /reports: the previous and the shown year, or the previous and the shown month, one range). Requests are made only when something needs converting; 4 s timeout; never throws.
+  `from` to `min(to, today)`, where today is the **UTC** date (Frankfurter answers a range that starts later with 404,
+  which would read as an outage); for a range that starts after today, the week before today. The ranges: the Overview
+  and the strip, the previous and the shown month; /categories, the shown month; /reports, the previous and the shown
+  year, or the previous and the shown month, one range. Requests are made only when something needs converting; 4 s
+  timeout; never throws.
 - **Stored in the database, shared by every user and process**: each published day's rates in `exchange_rates`,
   each calendar day asked about in `exchange_rate_days`. The database is looked up first and only the days it has
   no current answer for are fetched (one request for the span from the first to the last such day). A day's answer
   is final once it was fetched after that day ended (UTC); a day fetched on or before itself (today) is fetched
-  again after 6 h. A response with no days is accepted for a weekend-only range, else it is a failure. Days before
+  again after 6 h, and so is a day whose answer is dated more than a minute after now (stored while the server's clock
+  ran ahead). A response with no days is accepted for a weekend-only range, else it is a failure. Days before
   the provider's first day (`PROVIDER_FIRST_DATE`, 1999-01-04, the start of the ECB series; Frankfurter answers 404
   for a range entirely before it) are never asked for: the fetch range is clamped to start there, a range entirely
   before it fetches nothing and is neither a failure nor `incomplete` (those days simply have no provider rate).
@@ -1140,12 +1156,13 @@ at a time it has a currency switch (`?currency=XXX`, see `pickDefaultCurrency`).
   note's "Enter a rate for …" (`?returnTo=` through `safeReturnTo`; a "← Back" link then). A status line (provider
   switched off / "The provider (…) quotes N currencies; its latest rates are of <date>" / not loaded yet). One card
   per currency from `currenciesNeedingRates(held, quoted, withManual)`: the currencies the user holds (archived
-  wallets included) that the provider's latest stored day does not quote, plus any with own rates, never EUR (with
-  nothing quoted — off or never loaded — every held currency but EUR). Each card: "KWD · Kuwaiti Dinar", the
+  wallets included) that the provider's latest stored day does not quote, plus any with own rates, plus the held ones
+  named in `?currency=KWD,ISK` (the link of a conversion note: the provider may quote them now but not in the month the
+  note is about), never EUR (with nothing quoted — off or never loaded — every held currency but EUR). Each card: "KWD · Kuwaiti Dinar", the
   existing rates ("From 1 Nov 2026: 1 KWD = 3.25 EUR", each with Remove), and the form "1 KWD = [rate] [currency ▾]
   From [date]" + "Save rate" (`RateForm`: fields `currency` (hidden), `rate`, `base` (EUR, then the other held
   currencies), `effectiveDate` (today by default); keyed on the action result). A currency the provider now quotes
-  says its own rates are only used on days the provider has none. No currency needing a rate → "The provider
+  says a rate of the user's own is only used on days the provider has none. No currency needing a rate → "The provider
   quotes every currency you hold". Actions `setManualRateAction` / `deleteManualRateAction` (`requireUser`, zod
   shape, service, `serviceErrorState`, `revalidatePath("/", "layout")`; success messages "Saved: from 1 Nov 2026,
   1 KWD = 3.25 EUR." / "Rate removed."). `@modal/rates/page.tsx` returns null. Manual rates travel in the JSON
@@ -2471,7 +2488,11 @@ ordinary entry on each of its dates. Built 2026-11-25 (decisions in DECISIONS "R
 - **Editing a rule changes future entries only.** The kind cannot change. Keeping frequency, interval and next date
   keeps the anchor (`startDate`); changing any of them restarts the schedule at the new next date (`startDate :=
   nextDate`), which must then be today or later. An end date before the next date ends the rule; one before the
-  anchor is refused. An ended rule continues when given a next date.
+  anchor is refused. An ended rule continues when given a next date, also when it was paused before it ended.
+  A next date the user **left as the form showed it** is not a change, even when the rule has moved on since (on that
+  day every request, the save included, first makes the entry): the form posts the date it was opened with
+  (`shownNextDate`), and the rule then keeps its own next date, or with a new rhythm continues after today. A date the
+  user did pick is taken, today included.
 - **Paused rules create nothing and do not backfill.** Resuming continues from the first occurrence on or after the
   later of today and the stored next date (so pause + resume on one day never repeats today's entry); an occurrence
   on the day of resuming is created at once.
@@ -2518,8 +2539,8 @@ transaction with the caller's today (a Server Action's redirect renders in the s
   (`validateTransactionInput`, now exported from `transactions.ts`), inserts the rule (`startDate` = the entry's date,
   `nextDate` = the occurrence after it) and the entry with `recurringId`, then catches up to `today` (`added`), all in
   one DB transaction.
-- `updateRecurring(userId, id, { walletId; categoryId; amountMinor; note?; frequency; interval; nextDate; endDate? },
-  today): RecurringView`; `pauseRecurring(userId, id)` (idempotent; an ended rule is left alone);
+- `updateRecurring(userId, id, { walletId; categoryId; amountMinor; note?; frequency; interval; nextDate;
+  shownNextDate?; endDate? }, today): RecurringView`; `pauseRecurring(userId, id)` (idempotent; an ended rule is left alone);
   `resumeRecurring(userId, id, today)` (VALIDATION with the reason while blocked); `deleteRecurring(userId, id)`.
 - `materializeDueRecurring(userId, today, { limitPerRule? }): { created; paused }` — the hook.
 - Errors use the fields `frequency`, `interval`, `endDate`, `nextDate` plus the entry fields (`walletId`,
@@ -2857,7 +2878,8 @@ by category. The year view was added 2026-11-25, the month view 2026-12-02.
   <currency>" (default when a wallet, archived included, is in another currency) → every currency, each day's sums
   converted at that day's rate (`tableFor`: provider rate, else the user's own). The totals, the months and the
   comparison add sums per date, kind and currency, each rounded once (as the Overview, so the same month has the same
-  converted total on both pages); the category and group rows convert their own sums per category / group, so the
+  converted total on both pages); the category and group rows convert their own sums per category / group
+  (`convertedSums`), so a row equals the category on /categories and the group's own report, and the
   rows may differ from the total by a minor unit. A currency without a rate is left
   out and named (`monthConversionNotes`, `ratesNeeded`, "Enter a rate for …"). One `getConversion(userId,
   <previous year>-01-01, <year>-12-31)` serves the year view (the month view: `getConversion(userId, <first day of
@@ -2945,7 +2967,8 @@ fraction; percent } | null }`: with `limit + 1` or fewer all are shown; with mor
   actions: `PeriodSwitcher`, the `CurrencySwitch` (Overview rule for showing it) and the `ConvertSwitch` (when another
   currency is held), all keeping the period. `ConversionNotes` under the header. No wallets → "Create your first
   wallet" (or "No wallets in <group>"). A period with no counted entry → an empty state "No entries in 2024" / "No
-  entries in March 2024" (no chart, no tables, no cards).
+  entries in March 2024" (no chart, no tables, no cards); when there are entries but their currency has no rate,
+  "Nothing to show for March 2024" and "No income or expense dated in March 2024 could be converted into EUR."
 - **Period dropdown** (`components/reports/period-switcher.tsx`, client; props are plain data: `period`, `maxMonth`,
   `currency` (only when it came from the URL), `view`): a bordered control — previous arrow (plain link, 44px), the
   label button, next arrow (inert at the current year / month). Year view: "2026", the arrows step years (1901 to the
@@ -2960,7 +2983,7 @@ fraction; percent } | null }`: with `limit + 1` or fewer all are shown; with mor
 - **Totals**: a muted `<h2>` "2026 so far, against the same period of 2025 (1 Jan – 25 Nov)" or "The whole of 2025,
   against 2024", then three `InsightCard`s — Income (income tone), Expenses, Net (signed, `toneOf`) — each with
   `comparisonSub`: "vs €9,100.00 in 2025 · +12%" (net: "vs +€900.00 in 2025", no percentage), "nothing in 2025"
-  when there was nothing. Two columns on phones (Net spans both), three from `sm`.
+  when there was nothing ("nothing by 25 Nov 2025" for the current year, compared to that day only). Two columns on phones (Net spans both), three from `sm`.
 - **Month by month** card (`components/reports/year-chart.tsx`): legend (Income · Expenses · Net (own scale)), then
   twelve columns each with two bars from a shared baseline — income `bg-income`, expenses `bg-accent` — on one scale
   (the largest month; its compact amount labels the top-left), 150px tall (220px from `sm`); a month with nothing
@@ -2990,8 +3013,8 @@ fraction; percent } | null }`: with `limit + 1` or fewer all are shown; with mor
 - **Totals**: a muted `<h2>` "The whole of October 2026, against September" or "December 2026 so far, against the
   same days of November (1 – 2 Dec)" ("1 Dec" on the 1st), with a plain link "Day by day on the Overview"
   (`overviewHref(month, currency, …, "/", view)`) at the right of the same line; then the three `InsightCard`s as in
-  the year view, `comparisonSub` naming the previous month ("vs €1,200.00 in October · +12%", "nothing in October",
-  "€88.00 by 2 Dec vs …").
+  the year view, `comparisonSub` naming the previous month ("vs €1,200.00 in October · +12%", "nothing in October" or,
+  for the current month, "nothing by 2 Nov 2026"; "€88.00 by 2 Dec vs …").
 - A grid, one column below `lg`, three from `lg` (`items-start`): **Where it went** spans two, **Income** the third.
 - **Where it went** (`MonthBreakdown`, `components/reports/month-breakdown.tsx`, server; the "Month by month" card
   style): the heading and, right, "All categories" → `/categories` for the same month, currency and view.

@@ -766,6 +766,10 @@ a real Postgres or a browser, tests in `e2e/`. The rows below are the decisions 
 | **Next.js's agent upgrade reminders are off** (`experimental.agentUpgrade: false`) | Since 16.5 `next dev` adds a block to the tracked `AGENTS.md` (a dirty tree, which `make release` refuses) that tells coding agents to follow the upgrade steps the CLI prints, and an agent's `next dev` / `next build` asks npm for advisories and can stop with them (HOST-7). Upgrades here come from Dependabot, a week after a release at the earliest; committing the block instead would have let an agent step around that | planner |
 | **`pg-major-upgrade.sh` keeps the override file it replaces**, and its "Back to …" line puts that file back | After a second upgrade the line deleted the only override, so PostgreSQL 17 started on the volume of before the first upgrade: old data, or none (HOST-1). One small file per upgrade stays next to the Compose file | planner |
 | **An import preview that answers after the selection or an option changed is dropped**; the inputs stay usable while a preview is prepared and are disabled while an import is written | The late preview was shown for the new files, so "Import" wrote files nobody had previewed (RACE-4). Blocking the inputs during a preview would make a wrong choice of a large file wait for its answer | planner |
+| **How many decimals a currency has is a fixed table in the app** (`OTHER_DECIMALS`, `src/lib/money.ts`), not what `Intl` says | Every stored amount is a count of those units, and `Intl` disagrees with itself: HUF has 0 decimals in the Docker image and Chrome, 2 in Firefox, Safari and Node up to 24.13. What the browser formats itself (the budget form, the reconcile preview) was a hundredth of the stored amount in Firefox; in Chrome an RSD budget saved unchanged became 100 times as large; and a Node upgrade rescaled every balance (CALC-1). The values are those of ICU 78, which every published image has had, so no amount in a Docker installation changes. An installation that ran on an older Node by hand must rescale five currencies once (`docs/SELF-HOSTING.md`, "Amounts entered on an older Node") | planner |
+| **A conversion note says until when a currency is left out** ("before 24 Dec 2026") when an own rate starts inside the period, and the outage note is shown only when a weekday of the shown period has no rates | "Enter a rate for KWD" stayed after the rate had been entered, and one failed request for another month put "Exchange rates could not be updated" on months that were complete (CALC-3, CALC-4) | planner |
+| **A next date the user left alone in a rule's edit form is not a change**: the form posts the date it was opened with (`shownNextDate`) | On the day an entry falls due the save itself first makes that entry and moves the rule on; the form's old date then counted as a new schedule and made the entry a second time, or was refused as past (CALC-13). Refusing the save ("the rule changed meanwhile") would have sent the user back for nothing they did | planner |
+| **Dates are written with the app's own month names** ("5 Sep 2026"), not the runtime's | `Intl` writes "Sept" in Node and Firefox and "Sep" in Chrome, which made React discard the server's page in September (CALC-14) | planner |
 
 ### Process
 
@@ -954,8 +958,12 @@ for now, so none of this is queued)
 
 ### Rough edges
 
+- **Two currencies' signs and four names differ between browsers** *(2026-12-24)*: SAR (Safari) and XCG (Chrome) are
+  written with another sign than the server's, and SLE, XCG, ZWG (Chrome) and GYD (Safari) have another name in the
+  currency list. Both come from the runtime's `Intl` data; React replaces the text on load. Amounts are the same
+  everywhere. The app's own table of 162 signs and names would be the fix.
 - **Audit sweep (2026-12-09), left as they are.**
-  - *A lone comma in a three-decimal currency.* "1,500" for KWD, BHD, OMR, JOD, TND, IQD or LYD is read as 1.500,
+  - *A lone comma in a three-decimal currency.* "1,500" for KWD, BHD, OMR, JOD, TND or LYD is read as 1.500,
     because a lone comma is always the decimal separator (SPEC "Money"); meant as a thousands separator it is a
     thousandfold error, saved without a warning. For a two-decimal currency the same text is refused. Refusing it for
     three decimals would also refuse a correct "1,500" (one and a half). `tests/audit/CORE-findings.test.ts` pins it.

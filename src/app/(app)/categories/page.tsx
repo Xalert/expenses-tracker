@@ -64,7 +64,8 @@ export default async function CategoriesPage({ searchParams }: Props) {
   const showSwitch = currency !== null && (activeCurrencies.length > 1 || !activeCurrencies.includes(currency));
   const lastDate = month === maxMonth ? today : monthRange(month).to;
   const missing = converted?.missingCurrencies ?? [];
-  const toRates = ratesHref(overviewHref(month, explicit ? currency : null, maxMonth, "/categories", view));
+  const returnHere = overviewHref(month, explicit ? currency : null, maxMonth, "/categories", view);
+  const need = convert && currency ? ratesNeeded(currency, missing, convert, lastDate) : [];
   const notes =
     convert && currency
       ? monthConversionNotes({
@@ -124,7 +125,7 @@ export default async function CategoriesPage({ searchParams }: Props) {
                 view={view}
                 allHref={overviewHref(month, currency, maxMonth, "/categories")}
                 onlyHref={overviewHref(month, currency, maxMonth, "/categories", "only")}
-                ratesHref={toRates}
+                ratesHref={ratesHref(returnHere)}
               />
             )}
           </div>
@@ -134,8 +135,8 @@ export default async function CategoriesPage({ searchParams }: Props) {
         {currency && (
           <ConversionNotes
             notes={notes}
-            need={convert ? ratesNeeded(currency, missing, convert, lastDate) : []}
-            ratesHref={toRates}
+            need={need}
+            ratesHref={ratesHref(returnHere, need)}
             className="-mt-2"
           />
         )}

@@ -491,6 +491,34 @@ database: …`, in `docker compose logs expenses-tracker`. **The app makes no co
 migrating**; the backup above is your way back. To roll back, run the previous image (set `EXPENSES_TRACKER_VERSION`) and, if the
 new version already migrated, [restore](#restore) the dump taken before the upgrade. Migrations only move forward.
 
+### Amounts entered on an older Node
+
+This is only for an app you run [without Docker](#running-without-docker-standalone-build) that has a wallet or a budget
+in HUF, COP, IDR, PKR or RSD; every published Docker image has stored them the way the app reads them now. A Node whose
+`node -p process.versions.icu` prints 77 or less (24.13 and older) counted these currencies in other units: 12,500 Ft was
+stored as 1,250,000. The number of decimals is now part of the app, so such amounts show 100 times too large (RSD: a
+hundredth).
+
+If your amounts look like that after the upgrade, make a dump, stop the app and run this once. If they look right, do
+not run it.
+
+```sql
+begin;
+create temporary table rescale on commit drop as
+  select * from (values ('HUF', 0.01), ('COP', 0.01), ('IDR', 0.01), ('PKR', 0.01), ('RSD', 100)) as r(currency, factor);
+update transactions t set amount_minor = greatest(1, round(t.amount_minor * r.factor))
+  from wallets w join rescale r using (currency) where w.id = t.wallet_id;
+update recurring_transactions t set amount_minor = greatest(1, round(t.amount_minor * r.factor))
+  from wallets w join rescale r using (currency) where w.id = t.wallet_id;
+update budgets b set amount_minor = greatest(1, round(b.amount_minor * r.factor))
+  from rescale r where r.currency = b.currency;
+update wallets w set initial_balance_minor = round(w.initial_balance_minor * r.factor)
+  from rescale r where r.currency = w.currency;
+commit;
+```
+
+Amounts with fillér or paise are rounded to whole units, since these currencies have none in the app.
+
 ### Upgrading PostgreSQL itself
 
 The Compose files follow `postgres:17-alpine`, so `docker compose pull` never changes the major version, and minor

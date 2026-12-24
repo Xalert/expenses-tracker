@@ -1,4 +1,21 @@
-const decimalsCache = new Map<string, number>();
+/**
+ * The currencies whose amounts do not have 2 decimals, by their number of decimals. A fixed table, not `Intl`: its
+ * answer depends on the engine and its ICU version (HUF has 0 in Node 24.14 and Chrome but 2 in Node 24.13, Firefox and
+ * Safari; RSD has 2 in Node 24.14, 0 in Chrome), while every stored amount is a count of these units, which the server
+ * and the browser must read alike. The values are those of ICU 78, which every published Docker image has had. Changing
+ * one takes a migration that rescales the amounts stored in that currency.
+ */
+export const OTHER_DECIMALS: readonly (readonly [decimals: number, currencies: readonly string[]])[] = [
+  [
+    0,
+    (
+      "AFN ALL BIF CLP COP DJF GNF HUF IDR IQD IRR ISK JPY KMF KPW KRW LAK LBP MGA MMK PKR PYG RWF SLL SOS SYP UGX " +
+      "VND VUV XAF XOF XPF YER"
+    ).split(" "),
+  ],
+  [3, "BHD JOD KWD LYD OMR TND".split(" ")],
+];
+const decimalsOf = new Map(OTHER_DECIMALS.flatMap(([decimals, codes]) => codes.map((code) => [code, decimals] as const)));
 
 /**
  * The largest amount the app stores, in minor units (an entry's amount, a transfer's received amount, a budget, and
@@ -10,16 +27,9 @@ const decimalsCache = new Map<string, number>();
  */
 export const MAX_AMOUNT_MINOR = 10 ** 13;
 
-/** Number of minor-unit digits for an ISO-4217 currency (JPY 0, EUR 2, KWD 3). */
+/** Number of minor-unit digits of a currency (JPY 0, EUR 2, KWD 3). */
 export function currencyDecimals(code: string): number {
-  const key = code.toUpperCase();
-  let d = decimalsCache.get(key);
-  if (d === undefined) {
-    d = new Intl.NumberFormat("en-US", { style: "currency", currency: key }).resolvedOptions()
-      .maximumFractionDigits ?? 2;
-    decimalsCache.set(key, d);
-  }
-  return d;
+  return decimalsOf.get(code.toUpperCase()) ?? 2;
 }
 
 /**

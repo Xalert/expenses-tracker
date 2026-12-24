@@ -305,7 +305,8 @@ describe("conversion notes", () => {
     expect(ratesStateOf(true, provider, provider, "KWD")).toBe("no-target");
     expect(ratesStateOf(true, provider, provider, "USD")).toBe("loaded");
     expect(ratesNeeded("KWD", ["EUR", "USD"], { rates: daily }, "2026-11-18")).toEqual(["KWD"]);
-    expect(ratesNeeded("USD", ["ARS", "EUR"], { rates: daily }, "2026-11-18")).toEqual(["ARS"]);
+    // EUR left out of a USD view: on that day USD had no rate yet. Never the provider's base itself.
+    expect(ratesNeeded("USD", ["ARS", "EUR"], { rates: daily }, "2026-11-18")).toEqual(["ARS", "USD"]);
     expect(ratesNeeded("USD", [], { rates: daily }, "2026-11-18")).toEqual([]);
   });
 
@@ -313,5 +314,6 @@ describe("conversion notes", () => {
     expect(ratesHref("/?month=2026-10")).toBe("/rates?returnTo=%2F%3Fmonth%3D2026-10");
     expect(ratesHref("//evil.example")).toBe("/rates");
     expect(ratesHref()).toBe("/rates");
+    expect(ratesHref("/", ["ISK", "KWD"])).toBe("/rates?returnTo=%2F&currency=ISK%2CKWD");
   });
 });

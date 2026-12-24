@@ -19,6 +19,19 @@ the last tag are used instead) and starts a new one. See [`docs/DEVELOPMENT.md`]
   - The log says "Could not connect to the database" when it cannot be reached, instead of "Database migration failed".
   - Two changes at the same moment (a category removed while a repeating entry falls due, two tags merged into each
     other, an entry saved while its wallet is deleted) no longer end in a server error for one of them.
+  - Budgets and the reconcile preview show the right amount in every browser: in HUF, IDR, PKR and 14 other currencies
+    Firefox and Safari showed a hundredth of it, and in Chrome an RSD budget saved unchanged was stored 100 times as
+    large. Upgrade note: Docker installations need nothing. If you run the app without Docker on Node 24.13 or older and
+    have a wallet in HUF, COP, IDR, PKR or RSD, see "Amounts entered on an older Node" in the self-hosting guide.
+  - Repeating entries: changing the amount on the day an entry falls due no longer adds that day's entry a second time;
+    a rule that was paused when it ended runs again after you give it a next date; a cleared "Until" date stays cleared
+    when the form comes back with an error.
+  - Converted totals: a rate of your own that starts inside the month no longer reads as "no exchange rate"; the note
+    says from which day on it counts. Months ahead are converted at the latest rates. "Exchange rates could not be
+    updated" is shown only for a period that lacks rates, and no longer after midnight on a server east of UTC.
+  - Reports: a category or a wallet group shows the same converted amount as the Categories page and the group's own
+    report; a month compared so far says "nothing by 2 Nov 2026" instead of "nothing in November".
+  - Wallets and currencies in an archived wallet group no longer decide which currency a page opens in.
 - Fixes from a review of the whole project ([report](docs/audits/2026-12-09-project-sweep.md)):
   - Import: a full backup (JSON) can be imported up to 64 MB, plain or zipped, so the backup of a large account (over
     about 25,000 entries) can be read back; other imports keep the 5 MB limit. Upgrade note: behind a reverse proxy,

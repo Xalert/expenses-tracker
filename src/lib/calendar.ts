@@ -3,14 +3,13 @@
 
 import { addDays, addMonths, isValidDate, isValidMonth, shiftMonth } from "./dates";
 
+export { MONTH_LABELS } from "./dates";
+
 /** Column headers of the day grid, Monday first (the app formats everything en-GB). */
 export const WEEKDAY_LABELS = ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"] as const;
 
 /** Full weekday names, Monday first, for the column headers' accessible names. */
 export const WEEKDAY_NAMES = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"] as const;
-
-/** Short month names for the month grid, January first. */
-export const MONTH_LABELS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"] as const;
 
 /** Columns of the month grid (3 × 4). Up/Down in it move by this many months. */
 export const MONTH_GRID_COLUMNS = 3;

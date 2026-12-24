@@ -464,7 +464,7 @@ describe("helpers", () => {
     expect(comparisonSub({ ...base, measure: "net", total: 5, current: 5, previous: 0 })).toBe("vs €0.00 in 2025");
     expect(comparisonSub({ ...base, measure: "net", total: 5, current: 5, previous: 0, previousEmpty: true })).toBe("nothing in 2025");
     expect(
-      comparisonSub({ ...base, through: TODAY, measure: "expense", total: 6000, current: 1000, previous: 1000 }),
+      comparisonSub({ ...base, through: { current: TODAY, previous: "2025-11-25" }, measure: "expense", total: 6000, current: 1000, previous: 1000 }),
     ).toBe("€10.00 by 25 Nov vs €10.00 in 2025 · ±0%");
   });
 
@@ -494,7 +494,7 @@ describe("helpers", () => {
     expect(comparisonSub({ ...base, measure: "expense", total: 11_200, current: 11_200, previous: 10_000 })).toBe("vs €100.00 in October · +12%");
     expect(comparisonSub({ ...base, measure: "income", total: 100, current: 100, previous: 0 })).toBe("nothing in October");
     expect(
-      comparisonSub({ ...base, through: "2026-12-02", measure: "expense", total: 6000, current: 1000, previous: 500 }),
+      comparisonSub({ ...base, through: { current: "2026-12-02", previous: "2026-11-02" }, measure: "expense", total: 6000, current: 1000, previous: 500 }),
     ).toBe("€10.00 by 2 Dec vs €5.00 in October · +100%");
   });
 

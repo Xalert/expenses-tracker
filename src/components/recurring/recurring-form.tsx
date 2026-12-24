@@ -79,6 +79,9 @@ export function RecurringForm({
     RECURRING_FREQUENCY_VALUES.includes(v.frequency as Frequency) ? (v.frequency as Frequency) : defaults.frequency,
   );
   const [every, setEvery] = useState(() => pick("interval").trim());
+  // Kept from the first render: a refresh of the page can bring a later `defaults.nextDate` while the picker below still
+  // holds the old one.
+  const [shownNextDate] = useState(() => v.shownNextDate ?? defaults.nextDate);
   const wallet = wallets.find((w) => String(w.id) === walletId);
   const formRef = useRef<HTMLFormElement>(null);
 
@@ -184,6 +187,7 @@ export function RecurringForm({
             <FieldError id="interval">{err.interval}</FieldError>
           </div>
 
+          <input type="hidden" name="shownNextDate" value={shownNextDate} />
           <div className="grid gap-4 sm:grid-cols-2">
             <div className="space-y-1.5">
               <label htmlFor="nextDate" className={sectionLabel}>
@@ -209,7 +213,8 @@ export function RecurringForm({
                 name="endDate"
                 today={today}
                 allowEmpty
-                defaultValue={pick("endDate")}
+                // An empty date posts nothing: after a refused save, absent means cleared.
+                defaultValue={state.values ? (v.endDate ?? "") : defaults.endDate}
                 error={err.endDate}
                 placeholder="No end date"
               />

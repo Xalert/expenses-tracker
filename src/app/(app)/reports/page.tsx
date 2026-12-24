@@ -61,7 +61,7 @@ function TotalsCards({
   currency,
 }: {
   totals: YearTotals;
-  comparison: { through: { current: string } | null; current: YearTotals; previous: YearTotals };
+  comparison: { through: { current: string; previous: string } | null; current: YearTotals; previous: YearTotals };
   previousLabel: string;
   currency: string;
 }) {
@@ -75,7 +75,7 @@ function TotalsCards({
       previous: comparison.previous[key],
       previousLabel,
       currency,
-      through: comparison.through?.current ?? null,
+      through: comparison.through,
       previousEmpty: comparison.previous.incomeMinor === 0 && comparison.previous.expenseMinor === 0,
     });
   };
@@ -179,12 +179,17 @@ export default async function ReportsPage({ searchParams }: Props) {
 
   let body: ReactNode;
   if (isEmpty) {
+    const dated = `dated in ${label}${selected ? ` in ${selected.name}` : ""}`;
     body = (
       <Card>
         <EmptyState
           icon={<ChartIcon className="size-8" />}
-          title={`No entries in ${label}`}
-          description={`There is no income or expense${currencyOnly ? ` in ${currency}` : ""} dated in ${label}${selected ? ` in ${selected.name}` : ""}. Transfers between wallets are not counted.`}
+          title={missing.length > 0 ? `Nothing to show for ${label}` : `No entries in ${label}`}
+          description={
+            missing.length > 0
+              ? `No income or expense ${dated} could be converted into ${currency}. Transfers between wallets are not counted.`
+              : `There is no income or expense${currencyOnly ? ` in ${currency}` : ""} ${dated}. Transfers between wallets are not counted.`
+          }
         />
       </Card>
     );
@@ -310,7 +315,7 @@ export default async function ReportsPage({ searchParams }: Props) {
         }
       />
       <div className="flex flex-col gap-4 sm:gap-5">
-        <ConversionNotes notes={notes} need={need} ratesHref={toRates} className="-mt-2" />
+        <ConversionNotes notes={notes} need={need} ratesHref={ratesHref(here, need)} className="-mt-2" />
         {body}
       </div>
     </>

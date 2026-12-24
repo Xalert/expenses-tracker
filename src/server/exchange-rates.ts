@@ -3,7 +3,7 @@ import { and, asc, desc, eq, gte, lt, lte, max, sql } from "drizzle-orm";
 import { getDb } from "@/db";
 import { exchangeRateDays, exchangeRates } from "@/db/schema";
 import { exchangeRatesEnabled } from "@/lib/config";
-import { FIRST_DATE, addDays, isValidDate, todayISO } from "@/lib/dates";
+import { FIRST_DATE, addDays, hasWeekday, isValidDate } from "@/lib/dates";
 import { RATES_BASE, type Conversion, type DailyRates, type RateTable } from "@/lib/fx";
 import { manualRatesFor } from "./manual-rates";
 
@@ -65,6 +65,8 @@ export function parseSeriesResponse(body: unknown): DailyRates | null {
   return { base, days };
 }
 
+/** How far ahead of this process's clock another one's may be before a stored answer counts as misdated. */
+const CLOCK_SLACK_MS = 5 * 60 * 1000;
 const utcDay = (ms: number) => new Date(ms).toISOString().slice(0, 10);
 
 /** Every calendar date from `from` to `to`, both included. */
@@ -72,14 +74,6 @@ function datesBetween(from: string, to: string): string[] {
   const out: string[] = [];
   for (let d = from; d <= to; d = addDays(d, 1)) out.push(d);
   return out;
-}
-
-/** True when [from, to] has a Monday–Friday (a range of only weekend days may rightly come back empty). */
-function hasWeekday(from: string, to: string): boolean {
-  return datesBetween(from, to).some((d) => {
-    const wd = new Date(`${d}T00:00:00Z`).getUTCDay();
-    return wd !== 0 && wd !== 6;
-  });
 }
 
 /** Calendar days of [from, to] the database has no current answer for, in order. */
@@ -91,7 +85,8 @@ async function daysToFetch(from: string, to: string, now: number): Promise<strin
   const fetched = new Map(rows.map((r) => [r.date, r.fetchedAt.getTime()]));
   return datesBetween(from, to).filter((d) => {
     const at = fetched.get(d);
-    return at === undefined || (utcDay(at) <= d && now - at >= REFRESH_MS);
+    // An answer dated after now was stored while the server's clock ran ahead: the day may not even have begun then.
+    return at === undefined || at > now + CLOCK_SLACK_MS || (utcDay(at) <= d && now - at >= REFRESH_MS);
   });
 }
 
@@ -107,6 +102,7 @@ async function fetchAndStore(from: string, to: string, now: number): Promise<boo
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const daily = parseSeriesResponse(await res.json());
     if (!daily || daily.base !== RATES_BASE) throw new Error("unexpected response");
+    // A range of only weekend days may rightly come back empty.
     if (daily.days.length === 0 && hasWeekday(from, to)) throw new Error("no rates in the response");
     const fetchedAt = new Date(now);
     const rows = daily.days.flatMap((d) =>
@@ -177,18 +173,19 @@ async function readStored(from: string, to: string): Promise<DailyRates | null> 
  */
 export async function getDailyRates(from: string, to: string, now: number = Date.now()): Promise<DailyRates | null> {
   if (!exchangeRatesEnabled()) return null;
-  const today = todayISO(new Date(now));
+  // The provider's day, not the server's: it answers a range that starts after it (UTC) with a 404, as if it were down.
+  const today = utcDay(now);
   const end = to > today ? today : to;
   // The week before `from` stops at the first supported date (a /reports year view of 1901 reads all of 1900).
-  const lookback = addDays(from, -LOOKBACK_DAYS);
+  // A range that has not begun yet has no days of its own: the latest ones stand in for it.
+  const lookback = addDays(from > end ? end : from, -LOOKBACK_DAYS);
   const start = isValidDate(lookback) ? lookback : FIRST_DATE;
-  if (start > end) return null;
   // Nothing to ask the provider for before its first day; those days simply have no rates.
   const fetchFrom = start < PROVIDER_FIRST_DATE ? PROVIDER_FIRST_DATE : start;
   const missing = fetchFrom > end ? [] : await daysToFetch(fetchFrom, end, now);
   let incomplete = false;
   if (missing.length > 0) {
-    if (now - lastFailureAt < RETRY_MS) incomplete = true;
+    if (now >= lastFailureAt && now - lastFailureAt < RETRY_MS) incomplete = true;
     else {
       const key = `${missing[0]}..${missing.at(-1)}`;
       let pending = inFlight.get(key);
@@ -222,7 +219,7 @@ export async function getConversion(
  */
 export async function getProviderCurrencies(now: number = Date.now()): Promise<{ date: string; currencies: Set<string> } | null> {
   if (!exchangeRatesEnabled()) return null;
-  const today = todayISO(new Date(now));
+  const today = utcDay(now);
   await getDailyRates(today, today, now);
   const db = await getDb();
   const [latest] = await db
