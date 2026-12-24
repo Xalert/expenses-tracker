@@ -32,6 +32,8 @@ export const transactionsCsvFormat: ImportFormat = {
 
 const REQUIRED_COLUMNS = ["date", "type", "wallet", "currency", "amount"] as const;
 const OPTIONAL_COLUMNS = ["category", "note", "to_wallet", "to_currency", "to_amount", "group", "archived", "kind", "tags"] as const;
+/** Cells an `expense` or `income` row must leave empty (only a transfer has a receiving wallet). */
+const NOT_ON_ENTRY_ROWS = ["to_wallet", "to_currency", "to_amount"] as const;
 /** Cells a `wallet` row must leave empty (it describes a wallet, not money moving). */
 const NOT_ON_WALLET_ROWS = ["category", "note", "to_wallet", "to_currency", "to_amount", "tags"] as const;
 /** Cells a `category` row must leave empty (it describes a category). */
@@ -241,6 +243,11 @@ function parseTransactionsCsv(fileText: string): ParsedFile {
       });
       continue;
     }
+
+    // Not ignored: such a row is a transfer with the wrong type, or its cells moved over (a comma without quotes in a row
+    // that is still shorter than the header).
+    const filled = type ? NOT_ON_ENTRY_ROWS.filter((c) => get(c).trim() !== "") : [];
+    if (filled.length) problem(filled[0], `Only a transfer has a receiving wallet; leave ${filled.join(", ")} empty.`);
 
     // Tags: names separated by commas inside the cell (the formula guard applies to the cell as a whole).
     const tagCell = readTagNames(splitTagInput(textCell("tags")));

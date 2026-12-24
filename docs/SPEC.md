@@ -2350,7 +2350,7 @@ type BrokenTransferRow = { direction; walletKey | null; currency | null; amountM
     minor units, otherwise the file is rejected at that path.
   - Transfers: same currency ⇒ the received amount may be omitted (backup `receivedAmountMinor`, CSV `to_amount`) and,
     if given, must equal the amount sent; different currencies ⇒ required. CSV `to_currency` defaults to `currency`.
-    A category on a transfer row is a problem.
+    A category on a transfer row is a problem, and so is a filled `to_*` cell on an expense or income row.
   - CSV header: `date,type,wallet,currency,amount` are required (`category,note,to_wallet,to_currency,to_amount,group,archived,kind,tags`
     optional); `type` and header names are case-insensitive; rows whose cells are all blank are skipped; negative
     amounts are rejected with "amounts are positive; the type says which way the money goes".

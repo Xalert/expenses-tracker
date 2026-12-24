@@ -31,6 +31,16 @@ describe("S24 IMP", () => {
     expect([fine.ok, fine.transactionsToAdd]).toEqual([true, 1]);
   });
 
+  it("IMP-2: cells for a receiving wallet on an expense or income row are refused, not ignored", async () => {
+    // The guide's full header over a hand-written row without the separators at its end, and a transfer typed as an expense.
+    const rows = ["2026-03-01,expense,Main,EUR,12,50,Food,Lunch", "2026-03-01,income,Main,EUR,12.50,Salary,,Savings,EUR,12.50"];
+    const p = await previewImport(user.id, [`${HEAD},to_wallet,to_currency,to_amount,group,archived,kind,tags`, ...rows].join("\n"));
+    expect(p.problems.map((x) => [x.line, x.message])).toEqual([
+      [2, "to_wallet: Only a transfer has a receiving wallet; leave to_wallet empty."],
+      [3, "to_wallet: Only a transfer has a receiving wallet; leave to_wallet, to_currency, to_amount empty."],
+    ]);
+  });
+
   it("IMP-10: a blank first row is skipped like any other blank row", async () => {
     const row = "2026-01-02;expense;Cash;EUR;1,50;Food;x";
     for (const first of ["", ";;;;;;", "   ", '"";"";""']) {

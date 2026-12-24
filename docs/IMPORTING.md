@@ -67,7 +67,8 @@ date,type,wallet,currency,amount,category,note,to_wallet,to_currency,to_amount,g
   KWD 3). The type says which way the money goes. The largest amount (and initial balance, either way) is 10^13 minor
   units: 100,000,000,000.00 EUR, 10,000,000,000,000 JPY; the same cap applies to Spendee files and backups.
 - **Transfers** are one row: from `wallet` to `to_wallet`. `to_currency` defaults to the same currency; when the
-  currencies differ, `to_amount` (the amount received) is required.
+  currencies differ, `to_amount` (the amount received) is required. Only transfers use the `to_` columns: on an expense
+  or income row a filled one is a problem.
 - **Categories** are needed for expenses and income and are created if missing (matched ignoring case). Transfers
   have none.
 - **Wallets** are identified by name and currency (ignoring case): an existing wallet is used, a missing one is
