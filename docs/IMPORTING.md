@@ -63,8 +63,8 @@ date,type,wallet,currency,amount,category,note,to_wallet,to_currency,to_amount,g
 - **Separators**: comma, semicolon or tab (detected from the header). Decimal commas are fine, but a cell that contains
   the file's separator needs double quotes: in a comma-separated file write `"12,50"` (spreadsheets do this themselves).
   Without them the rest of the row moves one column over, so a row with more cells than the header is refused, and so is
-  a whole amount followed by a short number (`12,50`), which could be either. If you do mean 12 in a category "50",
-  write `12.00`.
+  a whole amount, sent or received, followed by a short number (`12,50`), which could be either. If you do mean 12 in a
+  category "50", write `12.00`, or put the 50 in quotes.
 - **Encoding**: UTF-8, or UTF-16 as in Excel's "Unicode Text". A file in an older encoding is refused when it has
   letters such as é or ü, because they could not be read for certain: in Excel, save it as "CSV UTF-8", not as plain
   "CSV".

@@ -11,6 +11,8 @@ export type CsvRecord = {
   /** 1-based physical line the record starts on (the header is usually line 1). */
   line: number;
   cells: string[];
+  /** The indexes of the cells that stand in double quotes; left out when none does. */
+  quoted?: number[];
 };
 
 export type CsvParseError = { line: number; message: string };
@@ -74,6 +76,7 @@ export function parseCsv(
   while (i < n) {
     const startLine = line;
     const cells: string[] = [];
+    const quoted: number[] = [];
     let cell = "";
     let endOfRecord = false;
     let broken = false;
@@ -85,7 +88,14 @@ export function parseCsv(
       }
       const ch = text[i];
       if (ch === '"' && cell.trim() === "") {
-        // Quoted cell: runs to the next lone quote; `""` is an escaped quote. Spaces before it (`, "12,50"`) do not count.
+        // Quoted cell: runs to the next lone quote; `""` is an escaped quote. Spaces before it (`, "12,50"`) do not count,
+        // unless the quotes do not hold the whole cell (`, "Lunch" with Bob`): then they are characters like any other.
+        const spaces = cell;
+        const asText = () => {
+          cell = `${spaces}"`;
+          i = quoteStart + 1;
+          line = quoteLine;
+        };
         cell = "";
         const quoteStart = i;
         i++;
@@ -115,6 +125,10 @@ export function parseCsv(
           i++;
         }
         if (!closed) {
+          if (spaces) {
+            asText();
+            continue;
+          }
           errors.push({ line: quoteLine, message: "A quoted cell is never closed (missing closing quote)." });
           // Resync: drop this record and carry on with the line after the one the quote opened on.
           i = nextLineStart(text, quoteStart);
@@ -125,12 +139,17 @@ export function parseCsv(
         // After the closing quote only a delimiter, a line break or the end of the file may follow.
         const next = text[i];
         if (i < n && next !== delimiter && next !== "\n" && next !== "\r") {
+          if (spaces) {
+            asText();
+            continue;
+          }
           errors.push({ line, message: "Unexpected text after a closing quote. Quotes inside a cell must be doubled (\"\")." });
           i = nextLineStart(text, i);
           line++;
           broken = true;
           break;
         }
+        quoted.push(cells.length);
         continue;
       }
       if (ch === delimiter) {
@@ -153,7 +172,7 @@ export function parseCsv(
 
     if (broken) continue;
     if (cells.every((c) => c.trim() === "")) continue; // a blank row, above the header too
-    records.push({ line: startLine, cells });
+    records.push({ line: startLine, cells, ...(quoted.length > 0 && { quoted }) });
     if (records.length > maxRecords) break;
   }
 

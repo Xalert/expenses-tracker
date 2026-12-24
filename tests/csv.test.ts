@@ -80,6 +80,21 @@ describe("parseCsv", () => {
     expect(r.errors[0].message).toMatch(/closing quote/);
   });
 
+  it("after a space, quotes hold a cell only when they end it; else they are text", () => {
+    const { errors, records } = parseCsv('a, "b, c",d\n1, "x" y,2\n3, "open,4\n5, "two\nlines",6');
+    expect(errors).toEqual([]);
+    expect(records.map((r) => [r.line, r.cells])).toEqual([
+      [1, ["a", "b, c", "d"]],
+      [2, ["1", ' "x" y', "2"]],
+      [3, ["3", ' "open', "4"]],
+      [4, ["5", "two\nlines", "6"]],
+    ]);
+  });
+
+  it("says which cells stand in quotes", () => {
+    expect(parseCsv('1,"2", "3",4\n5,6\n7, "8" 9').records.map((r) => r.quoted)).toEqual([[1, 2], undefined, undefined]);
+  });
+
   it("detects , ; and tab from the header line, ignoring delimiters inside quotes", () => {
     expect(detectDelimiter("date;type;wallet\n1,2,3,4,5")).toBe(";");
     expect(detectDelimiter("date\ttype\twallet")).toBe("\t");

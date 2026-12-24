@@ -1,8 +1,9 @@
 import "server-only";
 import type { CategoryKind } from "@/db/schema";
-import { unescapeFormula } from "@/lib/csv";
+import { unescapeFormula, type CsvRecord } from "@/lib/csv";
+import { isValidCurrency } from "@/lib/currencies";
 import { isValidDate } from "@/lib/dates";
-import { amountTooLargeMessage, currencyDecimals, parseAmount, splitDecimalInput } from "@/lib/money";
+import { amountTooLargeMessage, currencyDecimals, formatMoney, parseAmount, splitDecimalInput } from "@/lib/money";
 import { splitTagInput } from "@/lib/tags";
 import { normalizeName, normalizeNote } from "../_validate";
 import { MAX_GROUP_NAME_LENGTH } from "../wallet-groups";
@@ -50,6 +51,13 @@ export function parseImportDate(value: string): string | null {
   return isValidDate(iso) ? iso : null;
 }
 
+const signs = new Map<string, string>();
+/** The sign the app itself writes for `currency` (€, lei, kr, zł, or the code where it has none), in lower case. */
+function signOf(currency: string): string {
+  if (!signs.has(currency)) signs.set(currency, formatMoney(0, currency).replace(/[\d.\s]/g, "").toLowerCase());
+  return signs.get(currency)!;
+}
+
 /**
  * The message for an amount that a comma without quotes cut in two (12,50 in a comma-separated file: 12, and 50 in the
  * next cell), or null. Every cell after it has moved one column over, but where the header has a column to spare the row
@@ -60,9 +68,14 @@ export function parseImportDate(value: string): string | null {
 function cutAmount(amount: string, next: string, currency: string, short: boolean): string | null {
   const first = splitDecimalInput(amount);
   if (!first || first.frac) return null;
+  // Decimals only after a full group of three: 1,234.50 is one amount, 12,14.30 is 12 and a note. The currency may follow,
+  // as its code or as a sign: 12,50 EUR, 12,50 €, 12,50 lei.
+  const [, second = "", unit = ""] = /^([\d.]+)\s*(\D*)$/.exec(next) ?? [];
   const decimals = currencyDecimals(currency);
-  const second = next.replace(/\s*(?:\p{Sc}|[A-Z]{3})$/u, ""); // 12,50 € and 12,50 EUR
-  if (!(decimals > 0 ? /^\d{1,3}(\.\d+)?$/ : /^\d{3}$/).test(second) || (decimals === 0 && !short)) return null;
+  if (!(decimals > 0 ? /^(\d{1,3}|\d{3}\.\d+)$/ : /^\d{3}$/).test(second) || (decimals === 0 && !short)) return null;
+  if (unit && !/^\p{Sc}$/u.test(unit) && unit.toUpperCase() !== currency) {
+    if (!isValidCurrency(currency) || unit.toLowerCase() !== signOf(currency)) return null;
+  }
   const whole = `${first.negative ? "-" : ""}${first.whole}`;
   return (
     `“${amount}” is followed by “${next}” in the next column, like ${amount},${second} without quotes. ` +
@@ -83,8 +96,25 @@ function parseTransactionsCsv(fileText: string): ParsedFile {
   });
   if (!table) return out;
   const { walletFor, categoryFor, tagFor } = specBuilder(out);
-  /** The column after the amount, when it is one the import reads: the second half of a cut amount is in it. */
-  const afterAmount = [...table.col].find(([, i]) => i === table.col.get("amount")! + 1)?.[0];
+  /** The amounts with the column after each, where that is one the import reads: the rest of a cut amount is in it. */
+  const besideAmounts = (["amount", "to_amount"] as const).flatMap((column) => {
+    const next = [...table.col].find(([, i]) => i - 1 === table.col.get(column))?.[0];
+    return next ? [{ column, next }] : [];
+  });
+  /** Whether a comma without quotes cut an amount of this row in two: its column, and the message for it. */
+  const findCut = (type: string, { cells, quoted }: CsvRecord, get: (c: Column) => string) => {
+    if (table.delimiter !== ",") return null;
+    for (const { column, next } of besideAmounts) {
+      // Only a transfer has an amount received, and its two amounts may stand side by side.
+      if (type === "transfer" ? next === "to_amount" : column === "to_amount") continue;
+      // What somebody put in quotes is a cell of its own.
+      if ([column, next].some((c) => quoted?.includes(table.col.get(c)!))) continue;
+      const currency = (column === "to_amount" && get("to_currency").trim()) || get("currency").trim();
+      const message = cutAmount(get(column).trim(), get(next).trim(), currency.toUpperCase(), cells.length < table.width);
+      if (message) return { column, message };
+    }
+    return null;
+  };
   const walletLabel = (i: number) => `“${out.wallets[i].name}” (${out.wallets[i].currency})`;
 
   /** The `group` cell names the group of the row's wallet (used when the import creates it); one group per wallet. */
@@ -115,7 +145,8 @@ function parseTransactionsCsv(fileText: string): ParsedFile {
     return date;
   };
 
-  for (const { line, cells } of table.rows) {
+  for (const row of table.rows) {
+    const { line, cells } = row;
     const problemsBefore = out.problems.length;
     const problem = (column: string, message: string) => out.problems.push({ line, message: `${column}: ${message}` });
     const get = cellReader(table.col, cells);
@@ -146,13 +177,10 @@ function parseTransactionsCsv(fileText: string): ParsedFile {
       c.detailsLoc = { line };
       continue;
     }
-    // A transfer may have two amounts side by side.
-    if (table.delimiter === "," && afterAmount && !(rawType === "transfer" && afterAmount === "to_amount")) {
-      const cut = cutAmount(get("amount").trim(), get(afterAmount).trim(), get("currency").trim(), cells.length < table.width);
-      if (cut) {
-        problem("amount", cut);
-        continue; // the only problem reported for it: its other cells are under the wrong columns
-      }
+    const cut = findCut(rawType, row, get);
+    if (cut) {
+      problem(cut.column, cut.message);
+      continue; // the only problem reported for it: its other cells are under the wrong columns
     }
     if (get("kind").trim()) problem("kind", "Only category rows (type category) have a kind.");
 
