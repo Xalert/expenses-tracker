@@ -113,11 +113,11 @@ currency of a Revolut PDF has its own). Two files are extracted at a time.
 **2a. Formats the page reads itself (no Claude call).** `parseKnownText` / `parseRevolut` in the core, tried before
 anything is sent to Claude, so years of history cost no model call (a Revolut PDF may have up to 5 000 pages; the
 60-page limit is for PDFs Claude reads). Each gives the same rows as an extraction plus `booked` (the bank's booking
-date when `date` is the day the card was used), `balance` (the printed running balance), `fx` (the other side of a
-currency exchange), `leftOut` (a reason the row starts unticked) and `card` (a card payment, never paired as a
-transfer by itself). In the CSV formats a quote opens a quoted cell only at the start of the cell, as in the app's own
-reader (`src/lib/csv.ts`), and only when it is closed again: at the end of a cell, which may be some lines further on, or
-at least on the same line (`"Casa" SRL`). A lone quote in a payment's text is text.
+date when `date` is the day the card was used), `balance` (the printed running balance), `bankId` (the transaction's id,
+Wise only), `fx` (the other side of a currency exchange), `leftOut` (a reason the row starts unticked) and `card` (a
+card payment, never paired as a transfer by itself). In the CSV formats a quote opens a quoted cell only at the start of
+the cell, as in the app's own reader (`src/lib/csv.ts`), and only when it is closed again: at the end of a cell, which
+may be some lines further on, or at least on the same line (`"Casa" SRL`). A lone quote in a payment's text is text.
 
 - **ING Romania** (Home'Bank `Tranzactii_….csv`): a record per transaction with `Key:Value` detail lines; the date is
   "Data autorizarii" when printed, the merchant "Tranzactie la" (up to the country/city padding), else the
@@ -136,7 +136,8 @@ at least on the same line (`"Casa" SRL`). A lone quote in a payment's text is te
   "Transaction: <id>" (plus the card and its holder, or "Reference: …"). The merchant comes from the description
   ("Card transaction of A CUR issued by X", "Sent money to X", "Received money from X", "Paid to X"; "Wise Charges
   for: …" and "Cashback" are "Wise"); a card payment in another currency keeps the original amount; a card fee is its
-  own row; conversions and jar moves are tagged as in the CSV. The account is the balance id from the file name (else
+  own row with the id of its payment (`FEE-CARD-2` → `CARD-2`), where the CSV has both in one amount; conversions and jar
+  moves are tagged as in the CSV. The account is the balance id from the file name (else
   the IBAN and the jar's name), its name the jar's or "<CUR> balance", and the holder is kept (`holder`) for the
   same-wallet moves below. Because every line prints the balance after it, the reader checks that each step adds up
   and puts a note on the card when one does not. A month without transactions is a statement with no rows, not an
@@ -154,17 +155,33 @@ at least on the same line (`"Casa" SRL`). A lone quote in a payment's text is te
   other the one with more lines of Revolut's own is left out. An old account emptied into a new one is no such copy: its
   payments are printed nowhere else.
 
-The same row in two statements of one account in one currency (overlapping periods) is offered once: in the file read
-later the copy starts unticked, with the reason under it. What is matched (`overlapKeys`) depends on whether the rows
-print the balance after them. When both do (the CSV exports, the Revolut and Wise PDFs), they are the same row if the
-dates, amount, balance and text are ("also in <file>"). A statement Claude read has no balances, and its texts differ a
-little from one reading to the next, so there the n-th row of a day with one direction and amount is the n-th such row
-of the other statement ("a row with the same date and amount is in <file>"): two equal payments on one day stay two.
-The price is that two photos of one statement whose pages share a day lose a payment that both pages have for the same
-amount: the row says why it is unticked, and ticking it brings it back. When a file of that account is removed or read
-again ("Try again"), the copies of its rows come back in, each in the first remaining file that has it, so no copy
-stays unticked pointing at a file that is gone; the other marks stay, and a row the user ticked or unticked keeps the
-user's choice.
+**A payment that two statements of one account print** (overlapping periods, or the CSV and the PDF of one month) is
+offered once. In the other statement its row starts unticked, with the reason under it: "also in <file>", or "a row with
+the same date and amount is in <file>" when one of the two prints no balance. Ticking it brings it in as a payment of its
+own. Which rows are the same payment (`samePayments`), the surest sign first:
+
+1. Wise's id: the rows with one id on one day add up to the same amount in both statements. That is a payment and its fee
+   on two lines of the PDF and in one amount of the CSV. The id alone is not enough, because a refund has its payment's.
+2. The balance after the row (the CSV exports, the Revolut and Wise PDFs): dates, amount, balance and text are the same,
+   the n-th such row for the n-th.
+3. For a row without a balance, the day, direction and amount. A statement Claude read has no balances, and its texts
+   differ a little from one reading to the next. As many of these rows are the same payments as the other statement has,
+   those of the same merchant first and then in order, so two equal payments on one day stay two (rows with two
+   different Wise ids always do). The price is that two photos of one statement whose pages share a day lose a payment
+   that both pages have for the same amount: the row says why it is unticked.
+
+Two statements are of one account when they have the same signature (section 4) and currency. A signature without a
+number (the bank and the holder, all that ING Romania's CSV prints) fits every account the person has there, so
+statements with such a signature are of one account only while they have the same wallet (`accountOf`). `markOverlaps`
+works all this out again when a statement is read, removed, read again or given another wallet, when the lists change
+and when a row is ticked: a copy whose original has gone, or is another account's now, comes back in, and statements
+that have become one account share their rows. What was offered stays (first a row the user ticked, then one that is
+half of a transfer or was set by hand), and a row the user ticked or unticked is never changed.
+
+Two statements in one wallet that the page does not know as one account (ING's CSV and a PDF with the account's number,
+two photos without one) keep all their rows. The card of the later one says how many have the same day, direction and
+amount as rows of the other, and to untick them in one if both are statements of one account. The note is worked out from
+what is ticked whenever the cards are drawn, so it goes with its reason (`sharedRowNotes`).
 
 **"Only from"** (a date above the drop zone) leaves out every row dated earlier, in every statement, and hides those
 rows from the review table; ticking a row by hand keeps it. A transfer already paired stays while its money-out row is
@@ -210,7 +227,8 @@ statement's; the CSV then creates it on import). Remembered → pre-filled with 
 change updates the memory. A remembered wallet that is no longer in the list (archived in the tracker, or removed
 here) is not used and the statement asks again. When the lists change ("Use these", a wallet deleted in the panel, or
 either in another tab), a statement loses a wallet that is no longer in them and the transfers paired through it are
-checked again. Other statements in the batch with the same signature follow the choice ("same account").
+checked again. Other statements in the batch with the same signature follow the choice ("same account") until the user
+gives them a wallet of their own.
 A statement without a signature says the choice applies only now. A Wise export that Claude reads (the PDF,
 `statement_<balance id>_<CUR>_<from>_<to>.pdf`) takes its identifier, bank and missing currency from the file name
 (`accountFromFileName`), exactly like the CSV the page reads itself: a jar's PDF prints the same holder and IBAN as its
@@ -425,9 +443,9 @@ the categorisation prompt and its wording, pairing across currencies (and that 4
 five seconds), same-wallet moves, and the ING Romania, ING Business, Wise CSV and Wise PDF readers on invented
 statements (the Wise PDF as the line objects `pdfLines` gives).
 
-`tests/audit/IMPORTER-page.test.ts` and `tests/audit/S24-STMT-*.test.ts` boot the page's own script in a Node VM (fake
-elements, Claude, database, downloads and pdf.js; helper `S24-STMT-page.ts`) and check what two bug sweeps found, one
-test per finding, the Revolut reader included.
+`tests/audit/IMPORTER-page.test.ts`, `S24-STMT-*.test.ts` and `S24-R2-STMT.test.ts` boot the page's own script in a Node
+VM (fake elements, Claude, database, downloads and pdf.js; helper `S24-STMT-page.ts`) and check what two bug sweeps
+found, by the finding's ID, the Revolut reader included.
 
 `tests/statement-importer-csv.test.ts` evaluates the `importer-core` block from `index.html` in a Node VM and checks
 the merchant keys, that its CSV writer matches `src/lib/csv.ts` byte for byte, the pairing and dropped rows on the

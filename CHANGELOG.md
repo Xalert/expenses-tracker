@@ -93,12 +93,13 @@ the last tag are used instead) and starts a new one. See [`docs/DEVELOPMENT.md`]
   - A page that was open while the app was updated says so when it cannot save or import, and offers to reload; the import
     panel used to blame the connection, and other forms said only "Something went wrong".
   - Statement Importer (once its page is published again): forint and similar amounts are written the way the app reads
-    them in every browser; a payment that two statements share is offered once, also when Claude read one of them; a
-    Revolut account that was moved to another Revolut company keeps its payments, payees such as "DHL Express" or "ALL
-    Sports" are no longer taken for pockets, and a quotation mark in a payment's text no longer swallows the payments
-    after it.
-    Changing the wallet or the received amount of a paired transfer, "Only from" and Undo no longer leave half of one,
-    and remembered choices no longer come back after you delete them.
+    them in every browser; a payment that two statements of one account share is offered once, also when Claude read one
+    of them or when one is Wise's CSV and the other its PDF; statements that print only the bank and the holder are of
+    different accounts once you give them different wallets, and the card says when two statements of one wallet may be
+    of the same account; a Revolut account that was moved to another Revolut company keeps its payments, payees such as
+    "DHL Express" or "ALL Sports" are no longer taken for pockets, and a quotation mark in a payment's text no longer
+    swallows the payments after it. Changing the wallet or the received amount of a paired transfer, "Only from" and
+    Undo no longer leave half of one, and remembered choices no longer come back after you delete them.
   - A `returnTo` link can no longer lead to another site; a NUL character in a search, a name or the sign-in field no longer
     ends in an error page.
 - Fixes from a review of the whole project ([report](docs/audits/2026-12-09-project-sweep.md)):

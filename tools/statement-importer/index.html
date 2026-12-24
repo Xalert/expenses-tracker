@@ -441,7 +441,7 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
     <p class="msg" id="export-msg" aria-live="polite"></p>
     <textarea id="export-text" hidden readonly aria-label="CSV text"></textarea>
     <p class="small muted" id="export-how">Rows marked suggested or best guess are exported with the category shown; only rows that need a choice hold the download back. A suggestion Claude was sure of is remembered once you export it.</p>
-    <p class="next muted" id="export-next">Next: in your tracker open Import &amp; export (/data), choose this file, check the preview, then import. A row the tracker already has (same date, amount, category and note) is skipped. A row that two of these statements share is ticked once: matched by date, amount, balance and text, or by date and amount alone when Claude read one of them. Tick it again if it is a payment of its own.</p>
+    <p class="next muted" id="export-next">Next: in your tracker open Import &amp; export (/data), choose this file, check the preview, then import. A row the tracker already has (same date, amount, category and note) is skipped. A row that two statements of one account share is ticked once: matched by date, amount, balance and text, or by date and amount alone when Claude read one of them. Tick it again if it is a payment of its own.</p>
   </section>
 </div>
 <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
@@ -1236,7 +1236,7 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
     var merchant = cleanText(o.merchant, LIMITS.merchant) || description.split(" ").slice(0, 3).join(" ");
     return { date: o.date, description: description, merchant: merchant, amount: o.amount, direction: o.direction,
       currency: o.currency || null, accountAmount: o.accountAmount || null, counterparty: cleanText(o.counterparty, LIMITS.counterparty) || null,
-      booked: o.booked && o.booked !== o.date ? o.booked : null, balance: o.balance || null, fx: o.fx || null, leftOut: o.leftOut || null,
+      booked: o.booked && o.booked !== o.date ? o.booked : null, balance: o.balance || null, bankId: o.bankId || null, fx: o.fx || null, leftOut: o.leftOut || null,
       card: !!o.card && !/revo|revolut|transferwise|\bwise\b/i.test(o.merchant || "") };
   }
 
@@ -1339,6 +1339,8 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
     if (/^Moved [\d,.]+ [A-Z]{3} (to|from) /.test(desc)) { row.merchant = "Wise jar move"; return true; }
     return false;
   }
+  /** The transaction's id in either export. The PDF prints a payment's fee as a row of its own: it carries the payment's id ("FEE-CARD-2" → "CARD-2"). */
+  function wiseId(s) { return cleanText(s, 60).replace(/^FEE-/, ""); }
   function isWise(text) { return /^﻿?"?TransferWise ID"?,Date,"?Date Time"?,Amount,Currency,Description/.test(String(text).slice(0, 300)); }
   function parseWise(text, fileName) {
     var rows = parseCsv(text, ","), head = rows[0].map(function (h) { return h.trim(); });
@@ -1356,7 +1358,7 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
       var ref = cleanText(r[col("Payment Reference")], 120);
       var holder = cleanText(r[col("Card Holder Full Name")], 60);
       var row = { date: date, merchant: party || desc, description: [desc, ref, holder ? "card: " + holder : ""].filter(Boolean).join(" · "),
-        amount: amount, direction: /^-/.test(amt) ? "out" : "in", counterparty: (r[col("Payee Account Number")] || "").trim() || null,
+        amount: amount, direction: /^-/.test(amt) ? "out" : "in", bankId: wiseId(r[col("TransferWise ID")]), counterparty: (r[col("Payee Account Number")] || "").trim() || null,
         balance: (r[col("Running Balance")] || "").trim() || null, card: (r[col("Transaction Details Type")] || "").trim() === "CARD" || /^Card transaction/.test(desc || "") };
       if (!tagWiseRow(row)) {
         var exFrom = normCurrency(r[col("Exchange From")]), exTo = normCurrency(r[col("Exchange To")]), exAmt = plainAmount(r[col("Exchange To Amount")], false);
@@ -1418,7 +1420,7 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
       var ref = get("Reference:");
       var byCard = t.details.some(function (d) { return /^Card ending in/.test(d); });
       var cardHolder = byCard ? cleanText(t.details.find(function (d) { return !/^(Card ending in|Transaction:|Reference:)/.test(d); }), 60) : "";
-      var row = { date: t.date, amount: amount, direction: /^-/.test(t.amount) ? "out" : "in", balance: t.balance.replace(/,/g, ""), merchant: desc,
+      var row = { date: t.date, amount: amount, direction: /^-/.test(t.amount) ? "out" : "in", balance: t.balance.replace(/,/g, ""), bankId: wiseId(t.id), merchant: desc,
         description: [desc, ref, cardHolder ? "card: " + cardHolder : ""].filter(Boolean).join(" · ") };
       var m;
       if ((m = /^Card transaction of ([\d,]+\.\d+) ([A-Z]{3}) issued by (.+?)(?: \(fee: [^)]*\))?$/.exec(desc))) {
@@ -1462,7 +1464,8 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
           return;
         }
         if (!tx || tx.date) return;
-        if (date && /\bTransaction:/.test(text)) { tx.date = date; cells.slice(1).forEach(function (c) { tx.details.push(c.s); }); }
+        var id = date && /\bTransaction:\s*(\S*)/.exec(text);
+        if (id) { tx.date = date; tx.id = id[1]; cells.slice(1).forEach(function (c) { tx.details.push(c.s); }); }
         else tx.desc += " " + text;                                 // the description (or its reference) runs on, perhaps with a date
       });
     });
@@ -1670,19 +1673,63 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
     return { format: "revolut", label: "Revolut (PDF)", statements: statements, notes: notes };
   }
 
+  /** What two statements print alike for one payment, however they word it: the day it was booked, its direction and amount. */
+  function dayKey(r) { return [r.booked || r.date, r.direction, r.minor].join("|"); }
   /**
-   * What two statements of one account share for the same row, for each of `rows` (one statement's, in order): `exact`
-   * (dates, amount, balance, text) when the row prints the balance after it, and `nth`: it is the n-th row of that day,
-   * direction and amount. A statement Claude read has no balances and words the same line differently from one time to
-   * the next, so there only the second can match; two equal payments on one day are the first and the second.
+   * Which rows of one account's statements are the same payment. statements: a list of rows for each. → a list of
+   * payments, each the list of its rows. By what the rows print, the surest first:
+   * - Wise's id: the rows with one id on one day (in the PDF a payment and its fee) add up to the same amount in both. The
+   *   id alone is not enough: on another day it may be a refund, or a part charged later.
+   * - The balance after the row: same dates, amount, balance and text, the n-th such row for the n-th.
+   * - A statement Claude read has no balances and words a line differently from one time to the next: of its rows with one
+   *   day, direction and amount as many are the same payments as there are in the others, those of the same merchant first.
+   *   (Rows with two different ids of Wise's never are.)
    */
-  function overlapKeys(rows) {
-    var count = new Map();
-    return rows.map(function (r) {
-      var day = [r.booked || r.date, r.direction, r.minor].join("|"), n = (count.get(day) || 0) + 1;
-      count.set(day, n);
-      return { exact: r.balance == null ? null : [day, r.date, r.balance, r.description].join("|"), nth: day + "|" + n };
+  function samePayments(statements) {
+    var payments = [], known = new Set(), byId = new Map(), byBalance = new Map(), slots = new Map(), bare = new Map();
+    function list(map, key) { if (!map.has(key)) map.set(key, []); return map.get(key); }
+    function groups(rows, key) { var m = new Map(); rows.forEach(function (r) { list(m, key(r)).push(r); }); return m; }
+    statements.forEach(function (rows) {
+      groups(rows.filter(function (r) { return r.bankId; }), function (r) { return r.bankId + "|" + r.date; }).forEach(function (g, k) {
+        list(byId, k + "|" + g.reduce(function (sum, r) { return sum + (r.direction === "in" ? r.minor : -r.minor); }, 0)).push(g);
+      });
     });
+    byId.forEach(function (gs) {
+      if (gs.length < 2) return;
+      var p = [].concat.apply([], gs), most = new Map();   // most: how many equal rows one statement has in it
+      gs.forEach(function (g) { groups(g, dayKey).forEach(function (rs, k) { most.set(k, Math.max(most.get(k) || 0, rs.length)); }); });
+      most.forEach(function (n, k) { while (n--) list(slots, k).push(p); });
+      payments.push(p); p.forEach(function (r) { known.add(r); });
+    });
+    statements.forEach(function (rows) {
+      groups(rows.filter(function (r) { return r.balance != null && !known.has(r); }), function (r) { return [dayKey(r), r.date, r.balance, r.description].join("|"); }).forEach(function (g, k) {
+        g.forEach(function (r, n) {
+          var p = list(byBalance, k + "|" + n);
+          if (!p.length) { payments.push(p); list(slots, dayKey(r)).push(p); }
+          p.push(r); known.add(r);
+        });
+      });
+    });
+    statements.forEach(function (rows) {
+      var own = new Set(rows), all = groups(rows, dayKey);
+      groups(rows.filter(function (r) { return !known.has(r); }), dayKey).forEach(function (g, k) { list(bare, k).push({ rows: g, own: own, of: all.get(k).length }); });
+    });
+    bare.forEach(function (lists, k) {
+      // the statement with the most such rows first: each of them is a payment of its own, and those of the others are among them
+      lists.sort(function (a, b) { return b.of - a.of; }).forEach(function (l) {
+        var free = list(slots, k).filter(function (p) { return !p.some(function (r) { return l.own.has(r) && dayKey(r) === k; }); });
+        function take(r, fits) {
+          var i = free.findIndex(function (p) { return fits(p) && !p.some(function (x) { return x.bankId && r.bankId && x.bankId !== r.bankId; }); });
+          if (i >= 0) free.splice(i, 1)[0].push(r);
+          return i >= 0;
+        }
+        l.rows.filter(function (r) { return !take(r, function (p) { return p.some(function (x) { return x.key === r.key; }); }); }).forEach(function (r) {
+          if (take(r, function () { return true; })) return;
+          payments.push([r]); slots.get(k).push(payments[payments.length - 1]);
+        });
+      });
+    });
+    return payments;
   }
 
   root.ImporterCore = {
@@ -1698,7 +1745,7 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
     readTrackerExport: readTrackerExport, compareConfig: compareConfig, readLoaded: readLoaded,
     readRule: readRule, plainRule: plainRule, packDocId: packDocId, buildPacks: buildPacks, readPack: readPack, readAccount: readAccount, buildMemoryFile: buildMemoryFile, readMemoryFile: readMemoryFile,
     parseCsv: parseCsv, accountFromFileName: accountFromFileName, tagWiseRow: tagWiseRow, parseKnownText: parseKnownText, parseIngRo: parseIngRo, parseIngBusiness: parseIngBusiness, parseWise: parseWise,
-    pdfLines: pdfLines, isRevolutPdf: isRevolutPdf, parseRevolut: parseRevolut, isWisePdf: isWisePdf, parseWisePdf: parseWisePdf, overlapKeys: overlapKeys,
+    pdfLines: pdfLines, isRevolutPdf: isRevolutPdf, parseRevolut: parseRevolut, isWisePdf: isWisePdf, parseWisePdf: parseWisePdf, dayKey: dayKey, samePayments: samePayments,
   };
 })(globalThis);
 </script>
@@ -2175,8 +2222,8 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
       target.account = st.account; target.currency = settled.currency; target.dropped = st.skipped.concat(settled.dropped);
       target.signature = Core.accountSignature(st.account); target.sigId = Core.signatureId(target.signature); target.label = Core.accountLabel(st.account);
       createRows(target, settled.rows);
-      markOverlaps(target);
       assignRememberedWallet(target);
+      markOverlaps(target);
     });
     applyFromDate();
     runPairing();
@@ -2190,59 +2237,48 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
     S.files = S.files.filter(function (g) { return g.parentId !== f.id; });
   }
   /**
-   * The same row in two exports of the same account (overlapping periods) is offered once: rows that both print a balance
-   * match exactly, any others as the n-th of that day, direction and amount (`Core.overlapKeys`). Compares f's rows (or
-   * only the `some` given) with what every other finished file of the account offers. A row left out here keeps that
-   * file's id (`offOverlap`), so it can be let back in when the file goes away; rows the user ticked or unticked are not
-   * touched.
+   * The account a statement is of; "" when nothing on it says. A bank and a holder alone (ING Romania's CSV prints no
+   * number) fit every account that person has there, so statements that were given different wallets are different ones.
    */
-  function markOverlaps(f, some) {
-    if (!f.sigId) return;
-    var exact = new Map(), nth = new Map(), nthBare = new Map();   // nthBare: the rows without a balance
-    S.files.forEach(function (g) {
-      if (g === f || g.status !== "done" || g.sigId !== f.sigId || g.currency !== f.currency) return;
-      var theirs = rowsOf(g);
-      Core.overlapKeys(theirs).forEach(function (k, i) {
-        if (theirs[i].offOverlap && !theirs[i].userInclude) return;   // a copy itself: another file offers the row
-        nth.set(k.nth, g);
-        if (k.exact) exact.set(k.exact, g); else nthBare.set(k.nth, g);
-      });
+  function accountOf(f) { return f.sigId ? [f.sigId, f.currency, /^bn:/.test(f.signature) && f.wallet || ""].join("|") : ""; }
+  /**
+   * A payment that several statements of one account print (`Core.samePayments`) is offered in one of them. In the others
+   * it is a copy: unticked, with the id of the file that offers it (`offOverlap`). Worked out again when a statement was
+   * read (`read`), removed or given another wallet, and when a row is ticked. What is offered then stays, what the user
+   * ticked or unticked stays as it is, and a copy that has lost its original comes back in.
+   */
+  function markOverlaps(read) {
+    var accounts = new Map();
+    S.files.forEach(function (f) {
+      var a = f.status === "done" && (!read || read.sigId === f.sigId) ? accountOf(f) : "";
+      if (a) accounts.set(a, (accounts.get(a) || []).concat(f));
     });
-    var rows = rowsOf(f), keys = Core.overlapKeys(rows);
-    rows.forEach(function (r, i) {
-      if (r.userInclude || (!r.include && !r.offByDate) || (some && some.indexOf(r) < 0)) return;   // the user's call, or left out for another reason
-      var k = keys[i], same = k.exact && exact.get(k.exact), g = same || (k.exact ? nthBare : nth).get(k.nth);
-      if (!g) return;
-      r.include = false; r.offOverlap = g.id; r.offByDate = false;
-      r.offReason = (same ? "also in " : "a row with the same date and amount is in ") + (g.displayName || g.name);
+    /** Which of a payment's rows is the one to offer: the lowest, then the one read first. */
+    function rank(r) {
+      var on = r.include || r.pair;
+      if (r.offOverlap || r.fileId === (read && read.id)) return !r.userInclude ? 5 : on ? 4 : 6;   // 4: a copy the user ticked all the same
+      if (r.userInclude) return on ? 0 : 3;
+      if (!on && !r.offByDate && !r.offSameWallet) return 3;                                        // left out by the user, or by the reader (a pocket)
+      return r.userSet || r.pair ? 1 : 2;                                                           // 1: there is work of the user's in it
+    }
+    accounts.forEach(function (files) {
+      Core.samePayments(files.map(rowsOf)).forEach(function (rows) {
+        var first = rows.reduce(function (a, b) { return (rank(a) - rank(b) || a.id - b.id) < 0 ? a : b; }), home = fileOf(first);
+        rows.forEach(function (r) {
+          if (r.userInclude) { if (r === first && rows.length > 1) r.offOverlap = null; return; }   // a copy the user ticked that offers the payment now
+          if (r.fileId === home.id) { if (r.offOverlap) { r.offOverlap = null; letBackIn(r); } return; }
+          if (!r.offOverlap && !r.include && !r.pair && !r.offByDate && !r.offSameWallet) return;   // left out for another reason
+          unpair(r, false);
+          r.include = r.offByDate = r.offSameWallet = false; r.offOverlap = home.id;
+          r.offReason = (r.balance != null && first.balance != null ? "also in " : "a row with the same date and amount is in ") + (home.displayName || home.name);
+        });
+      });
     });
   }
   /** Rows the page itself left out come back in (still subject to "Only from"). */
   function letBackIn(r) {
     r.include = true; r.offReason = null;
     if (S.fromDate && r.date < S.fromDate) { r.include = false; r.offReason = "before " + S.fromDate; r.offByDate = true; }
-  }
-  /**
-   * After a file of these accounts is removed or read again: the copies of its rows come back in, each once (in the first
-   * file that has it). Other marks stay: the row they are a copy of may be half of a transfer, or carry the user's choice.
-   */
-  function remarkOverlaps(sigIds) {
-    sigIds.forEach(function (sid) {
-      if (!sid) return;
-      var files = S.files.filter(function (g) { return g.status === "done" && g.sigId === sid; });
-      var back = files.map(function (g) {
-        return rowsOf(g).filter(function (r) {
-          if (!r.offOverlap || r.userInclude || files.some(function (x) { return x.id === r.offOverlap; })) return false;
-          r.offOverlap = null; letBackIn(r);
-          return true;
-        });
-      });
-      for (var i = files.length - 1; i >= 0; i--) markOverlaps(files[i], back[i]);
-    });
-  }
-  /** The account signatures of a file and the statements split from it. */
-  function sigIdsOf(f) {
-    return [f.sigId].concat(S.files.filter(function (g) { return g.parentId === f.id; }).map(function (g) { return g.sigId; })).filter(Boolean);
   }
   async function processFile(f) {
     renderFiles();
@@ -2297,8 +2333,8 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
     f.account = account; f.currency = settled.currency; f.dropped = dropped.concat(settled.dropped);
     f.signature = Core.accountSignature(account); f.sigId = Core.signatureId(f.signature); f.label = Core.accountLabel(account);
     createRows(f, settled.rows);
-    markOverlaps(f);
     assignRememberedWallet(f);
+    markOverlaps(f);
     applyFromDate();   // "Only from" also holds for a statement Claude read
     runPairing();
     renderAll();
@@ -2355,7 +2391,7 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
         foreign: r.foreign, counterparty: r.counterparty, include: true, kind: r.direction === "out" ? "expense" : "income",
         category: null, other: null, otherMinor: null, otherText: "", note: note.slice(0, 500), status: "needs-choice",
         hint: "", confidence: null, userSet: false, ruleId: null, pair: null, asked: false, open: false,
-        booked: r.booked || null, balance: r.balance || null, offReason: null, userInclude: false, card: !!r.card,
+        booked: r.booked || null, balance: r.balance || null, bankId: r.bankId || null, offReason: null, userInclude: false, card: !!r.card,
         fx: r.fx && r.fx.amount ? { currency: r.fx.currency, minor: Core.decimalToMinor(r.fx.amount, r.fx.currency) } : null };
       if (r.leftOut) { row.include = false; row.offReason = r.leftOut; }
       applyRule(row);
@@ -2408,7 +2444,7 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
         }
       });
     }
-    if (!quiet) { revalidatePairs(); runPairing(); renderAll(); }
+    if (!quiet) { revalidatePairs(); markOverlaps(); runPairing(); renderAll(); }
   }
 
   /** The user confirmed this row's choice: write or strengthen the merchant's rule (once per page visit). */
@@ -2579,7 +2615,7 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
   function listsChanged() {
     S.files.forEach(function (f) { if (f.wallet && !walletByKey(f.wallet)) { f.wallet = null; f.walletSource = null; } });
     S.files.forEach(assignRememberedWallet);
-    revalidatePairs(); runPairing();
+    revalidatePairs(); markOverlaps(); runPairing();
   }
 
   // --- user edits -------------------------------------------------------------------------------------------------
@@ -2611,7 +2647,10 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
   }
   function rowChanged(r, field, value) {
     if (r.pair && field !== "note" && field !== "otherAmount") unpair(r, true);   // with another received amount it is still that transfer
-    if (field === "include") { r.include = value; r.userInclude = true; if (value) r.offReason = null; }
+    if (field === "include") {
+      r.include = value; r.userInclude = true;
+      if (value) { r.offReason = null; markOverlaps(); }   // the same payment in another statement of the account goes out
+    }
     else if (field === "kind") {
       r.kind = value; r.userSet = true; r.category = null; r.other = null; r.otherMinor = null; r.otherText = ""; r.status = "needs-choice";
     } else if (field === "category") {
@@ -2987,8 +3026,30 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
     html += '<option value="__new__">New wallet…</option>';
     return html;
   }
+  /**
+   * Rows that two statements of one wallet both offer with the same day, direction and amount, where the page does not know
+   * the two as one account (no number on one of them, or another): only the user can tell whether they are the same
+   * payments. → the note for the later card, by file. Worked out when the cards are drawn, so it goes with its reason.
+   */
+  function sharedRowNotes() {
+    var wallets = new Map(), notes = new Map();
+    S.files.forEach(function (f) {
+      if (f.status !== "done" || !f.wallet) return;
+      if (!wallets.has(f.wallet)) wallets.set(f.wallet, []);
+      var count = new Map(), a = accountOf(f), said = [];
+      rowsOf(f).forEach(function (r) { if (r.include || r.pair) { var k = Core.dayKey(r); count.set(k, (count.get(k) || 0) + 1); } });
+      wallets.get(f.wallet).forEach(function (o) {
+        var n = 0;
+        if (!a || a !== o.account) count.forEach(function (c, k) { n += Math.min(c, o.count.get(k) || 0); });
+        if (n) said.push(plural(n, "row has", "rows have") + " the same date and amount as " + (n === 1 ? "a row" : "rows") + " in " + o.name + ", which goes to this wallet too.");
+      });
+      if (said.length) notes.set(f, said.join(" ") + " If both are statements of one account, these payments would be imported twice: untick them in one.");
+      wallets.get(f.wallet).push({ name: f.displayName || f.name, account: a, count: count });
+    });
+    return notes;
+  }
   function maskId(v) { var s = String(v || "").replace(/\s+/g, ""); return s.length > 4 ? "···· " + s.slice(-4) : s; }
-  function cardHtml(f) {
+  function cardHtml(f, shared) {
     var chip = fileStatusChip(f);
     var kindLabel = { text: "Text", pdf: "PDF", image: "Image", other: "File" }[f.kind];
     var h = '<article class="card" id="file-' + f.id + '"><div class="card-head"><div class="card-title"><span class="file-name">' + esc(f.displayName || f.name) +
@@ -3027,6 +3088,7 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
             '<p class="small muted">The import creates this wallet in your tracker.</p>';
         }
         if (!f.sigId) h += '<p class="small muted">This statement shows no account number, so the choice applies only now.</p>';
+        if (shared) h += '<p class="notice small">' + esc(shared) + "</p>";
         h += "</div>";
       }
     }
@@ -3047,7 +3109,8 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
     }
   }
   function renderFiles() {
-    withFocus(function () { $("files").innerHTML = S.files.map(cardHtml).join(""); });
+    var shared = sharedRowNotes();
+    withFocus(function () { $("files").innerHTML = S.files.map(function (f) { return cardHtml(f, shared.get(f)); }).join(""); });
     var drop = $("drop"), canRead = true;   // known formats are read without Claude
     drop.classList.toggle("disabled", !canRead);
     $("file-input").disabled = !canRead;
@@ -3365,10 +3428,9 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
         if (f.status === "queued" || f.status === "reading") f.status = "stopped";
         renderAll();
       } else if (act === "retry") {
-        var retrySigs = sigIdsOf(f);
         removeChildren(f); rowsOf(f).forEach(function (r) { if (r.pair) unpair(r, false); S.rows.delete(r.id); }); f.rowIds = []; f.progress = "";
         f.status = "queued"; f.error = null;
-        remarkOverlaps(retrySigs);
+        markOverlaps();
         runPairing();
         if (S.paused) S.paused = false;
         renderAll(); pump();
@@ -3377,7 +3439,7 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
         rowsOf(f).forEach(function (r) { if (r.pair) unpair(r, false); S.rows.delete(r.id); });
         f.status = "removed";   // this card only: the other currencies of a Revolut PDF have cards of their own
         S.files = S.files.filter(function (x) { return x !== f; });
-        remarkOverlaps([f.sigId]);
+        markOverlaps();
         runPairing(); renderAll();
       } else if (act === "add-wallet") {
         var added = Core.readWallet({ name: f.newWalletName, currency: f.currency });

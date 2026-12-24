@@ -253,10 +253,13 @@ export const ingBusiness = (...rows: [string, string, string, string, string, st
   ...rows.map(([date, amount, type, who, details, balance]) => `;;RO00INGB0000000000000001;${date};${amount};RON;${type};${who};;${details};${balance}`),
 ].join("\n");
 
-/** A Wise CSV: rows of [dd-mm-yyyy, signed amount, currency, description, merchant, running balance]. */
+/**
+ * A Wise CSV: rows of [dd-mm-yyyy, signed amount, currency, description, merchant, running balance]. The transaction's id is
+ * made of its own figures: every file that has the payment prints the same id, and no other payment has it.
+ */
 export const wise = (...rows: [string, string, string, string, string, string][]): string => [
   "TransferWise ID,Date,Date Time,Amount,Currency,Description,Payment Reference,Running Balance,Merchant,Payee Name,Payer Name,Transaction Details Type",
-  ...rows.map(([date, amount, currency, description, merchant, balance], i) => `CARD-${i},${date},x,${amount},${currency},${description},,${balance},${merchant},,,CARD`),
+  ...rows.map(([date, amount, currency, description, merchant, balance]) => `CARD-${(date + amount + balance).replace(/\D/g, "")},${date},x,${amount},${currency},${description},,${balance},${merchant},,,CARD`),
 ].join("\n");
 
 /** One page of a Revolut account statement: a currency, its balance summary (opening, out, in, closing) and its lines. */

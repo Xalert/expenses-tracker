@@ -6,9 +6,18 @@ import type { DB } from "@/db";
 import { runImport } from "@/server/import";
 import { listWallets } from "@/server/wallets";
 import { makeUser, useFreshDb } from "../helpers";
-import { file, ingBusiness, loadPage, pdfPage, plain, revolutPage, revOut, type Any } from "./S24-STMT-page";
+import { card, file, ing, ingBusiness, inn, loadPage, out, pdfPage, plain, revolutPage, revOut, type Any } from "./S24-STMT-page";
 
 type Line = [number, string][];
+
+/** A row and an account as Claude copies them from a statement. */
+const read = (date: string, merchant: string, amount: string, direction = "out", currency = "RON") => ({ date, description: merchant, merchant, amount, direction, currency, accountAmount: null, counterparty: null });
+const account = (identifier: string | null, o: Any = {}) => ({ name: "Ion Popescu", identifier, currency: "RON", bank: "Banca X", periodFrom: null, periodTo: null, ...o });
+/** Claude: the answer for each file by its name, and one category for every row it is asked about. */
+const claude = (answers: Record<string, Any>, category: string | null = null) => (prompt: string) => {
+  if (prompt.startsWith("You assign")) return { suggestions: category ? prompt.split("\n").filter((l) => /^\d+ \| (in|out) \| /.test(l)).map((l) => ({ index: Number(l.split(" | ")[0]), category, kind: "expense", confidence: 0.9, reason: "x" })) : [] };
+  return answers[/^Source file: (.+)$/m.exec(prompt)![1]];
+};
 
 let db: DB, accounts = 0;
 beforeEach(async () => { db = await useFreshDb(); });
@@ -105,6 +114,174 @@ describe("Revolut", () => {
     const Q = loadPage({ pdfs: { usd: [revolutPage("EUR", ["€100.00", "€25.00", "€0.00", "€75.00"], [revOut("Nov 3, 2026", "Shop New York", "€20.00", "€80.00")]), usd] } });
     await Q.drop(file("usd.pdf", "pdf:usd"));
     expect(Q.allRows().map((r: Any) => r.note)).toEqual(["Shop New York (22.00 USD)", "Lidl"]);
+  });
+});
+
+describe("statements that share rows", () => {
+  /** What is ticked: "<statement>: <merchant>". */
+  const ticked = (P: Any) => P.allRows().filter((r: Any) => r.include).map((r: Any) => `${P.fileOf(r).name}: ${r.merchant}`).sort();
+  /** ING Romania's CSV prints the bank and the holder and no account number: every account of Ion's looks the same. */
+  const ion = (...rows: string[][]) => ing("Ion Popescu", ...rows);
+  const lidl = card("2026-10-03", "20,00", "LIDL", "980,00"), omv = card("2026-10-05", "30,00", "OMV", "950,00");
+
+  it("R2-STMT-2: two accounts the user gave different wallets do not hide each other's payments", async () => {
+    const P = loadPage({ claude: claude({
+      "card1.txt": { account: account(null), transactions: [read("2026-10-03", "STB Bilet", "3.00"), read("2026-10-05", "Lidl", "20.00")] },
+      "card2.txt": { account: account(null), transactions: [read("2026-10-03", "Metrorex", "3.00"), read("2026-10-06", "Penny", "25.00")] } }) });
+    await P.settle();
+    P.config(["A · RON", "B · RON"], ["Food"], ["Salary"]);
+    await P.drop(file("card1.txt", "one")); await P.drop(file("card2.txt", "two two"));
+    P.pickWallet("card1.txt", "A · RON"); P.pickWallet("card2.txt", "B · RON");
+    expect(await imported(P)).toEqual({ A: -2300, B: -2800 });
+  });
+
+  it("R2-STMT-2: when one of three statements changes wallet, the two that stay offer their payment once", async () => {
+    const P = loadPage();
+    P.config(["A · RON", "B · RON"], ["Food"]);
+    await P.drop(file("a.csv", ion(lidl)), file("b.csv", ion(lidl, omv)), file("c.csv", ion(lidl, omv)));
+    for (const f of ["a.csv", "b.csv", "c.csv"]) P.pickWallet(f, "A · RON");
+    expect(ticked(P)).toEqual(["a.csv: LIDL", "b.csv: OMV"]);
+    P.pickWallet("a.csv", "B · RON");
+    expect(ticked(P), "a.csv is another account now").toEqual(["a.csv: LIDL", "b.csv: LIDL", "b.csv: OMV"]);
+    P.pickWallet("a.csv", "A · RON");
+    expect(ticked(P), "and one of the three again").toHaveLength(2);
+    expect(await imported(P)).toEqual({ A: -5000 });
+  });
+
+  it("R2-STMT-2: a statement that follows another one's wallet is of that one's account", async () => {
+    const P = loadPage();
+    P.config(["A · RON", "B · RON"], ["Food"]);
+    await P.drop(file("a.csv", ion(lidl)), file("b.csv", ion(lidl)), file("c.csv", ion(lidl, omv)));
+    P.pickWallet("a.csv", "A · RON"); P.pickWallet("b.csv", "B · RON");
+    expect([P.byName("c.csv").wallet, P.byName("c.csv").walletSource]).toEqual([P.key("B · RON"), "same-account"]);
+    expect(ticked(P)).toEqual(["a.csv: LIDL", "b.csv: LIDL", "c.csv: OMV"]);
+    expect(await imported(P)).toEqual({ A: -2000, B: -5000 });
+  });
+
+  it("R2-STMT-2: halves of a transfer that turn out to be the same payment are one transfer", async () => {
+    const sent = out("2026-10-03", "500,00", "Ion Popescu", "500,00");
+    const P = loadPage();
+    P.config(["A · RON", "B · RON", "C · RON"], ["Food"], ["Salary"]);
+    await P.drop(file("a.csv", ion(sent)), file("b.csv", ion(sent)),
+      file("c.csv", ingBusiness(["03.10.2026", "500,00", "Incoming payment", "Ion Popescu", "x", "500,00"], ["04.10.2026", "500,00", "Incoming payment", "Ion Popescu", "y", "1000,00"])));
+    P.pickWallet("a.csv", "A · RON"); P.pickWallet("b.csv", "B · RON"); P.pickWallet("c.csv", "C · RON");
+    const transfers = () => P.allRows().filter((r: Any) => r.pair?.role === "out").map((r: Any) => P.fileOf(r).name).sort();
+    expect(transfers()).toEqual(["a.csv", "b.csv"]);
+    P.pickWallet("b.csv", "A · RON");
+    expect(transfers()).toHaveLength(1);
+    expect(await imported(P), "sent once; the other 500.00 came from elsewhere").toEqual({ A: -50000, C: 100000 });
+  });
+
+  it("R2-STMT-2: a row the user ticked or unticked stays as it is, whatever wallet its statement gets", async () => {
+    const P = loadPage();
+    P.config(["A · RON", "B · RON"], ["Food"]);
+    await P.drop(file("a.csv", ion(lidl, omv)), file("b.csv", ion(lidl, omv)));
+    P.pickWallet("a.csv", "A · RON"); P.pickWallet("b.csv", "A · RON");
+    P.change(P.row("LIDL", "b.csv"), "include", true);     // a payment of its own
+    P.change(P.row("OMV", "a.csv"), "include", false);     // not wanted
+    expect(ticked(P)).toEqual(["a.csv: LIDL", "b.csv: LIDL"]);
+    P.pickWallet("b.csv", "B · RON");
+    expect(ticked(P), "b.csv is another account: its OMV is its own").toEqual(["a.csv: LIDL", "b.csv: LIDL", "b.csv: OMV"]);
+    P.pickWallet("b.csv", "A · RON");
+    expect(ticked(P)).toEqual(["a.csv: LIDL", "b.csv: LIDL", "b.csv: OMV"]);
+    P.change(P.row("OMV", "a.csv"), "include", true);
+    expect(ticked(P), "ticked again it is the one that is offered").toEqual(["a.csv: LIDL", "a.csv: OMV", "b.csv: LIDL"]);
+    // read again, a.csv finds its LIDL offered by the row the user ticked in b.csv; unticked there, it is out for good
+    P.cardButton("a.csv", "retry"); await P.settle();
+    P.change(P.row("LIDL", "b.csv"), "include", false);
+    P.pickWallet("b.csv", "A · RON");
+    expect(ticked(P), "without the payment unticked last").toEqual(["b.csv: OMV"]);
+  });
+
+  it("R2-STMT-4: the card says when its rows may be those of another statement of the wallet", async () => {
+    const rows = [read("2026-10-03", "LIDL", "20.00"), read("2026-10-05", "OMV", "30.00")];
+    const cases: [string, Any, Any, Any][] = [
+      ["ING CSV and the PDF of the same month", file("a.csv", ion(lidl, omv)), file("b.txt", "statement"), account("RO49INGB0000999900000001", { bank: "ING Bank" })],
+      ["one photo twice, without the account on it", file("a.txt", "one"), file("b.txt", "two two"), account(null, { name: null, bank: null })],
+    ];
+    for (const [name, a, b, who] of cases) {
+      const P = loadPage({ claude: claude({ "a.txt": { account: who, transactions: rows }, "b.txt": { account: who, transactions: rows } }) });
+      await P.settle();
+      P.config(["A · RON", "B · RON"], ["Food"]);
+      await P.drop(a); await P.drop(b);
+      const both = `2 rows have the same date and amount as rows in ${a.name}, which goes to this wallet too. If both are statements of one account, these payments would be imported twice: untick them in one.`;
+      const said = () => /\d+ rows? (?:has|have) the same date and amount as .*? untick them in one\./.exec(P.text("files"))?.[0];
+      P.pickWallet(a.name, "A · RON"); P.pickWallet(b.name, "A · RON");
+      expect.soft(said(), name).toBe(both);
+      expect.soft(ticked(P), "only the user can tell").toHaveLength(4);
+      // it goes with its reason
+      P.pickWallet(b.name, "B · RON");
+      expect.soft(said()).toBeUndefined();
+      P.pickWallet(b.name, "A · RON");
+      expect.soft(said()).toBe(both);
+      P.change(P.row("LIDL", b.name), "include", false);
+      expect.soft(said() ?? "").toContain(`1 row has the same date and amount as a row in ${a.name}, `);
+      P.change(P.row("OMV", b.name), "include", false);
+      expect.soft(said()).toBeUndefined();
+      expect.soft(await imported(P)).toEqual({ A: -5000 });
+      P.change(P.row("OMV", b.name), "include", true);
+      expect.soft(said()).toBeDefined();
+      P.cardButton(a.name, "remove");
+      expect.soft(said()).toBeUndefined();
+    }
+  });
+
+  /** A line of a Wise statement: [transaction id, day of November, signed amount, payee, fee, balance after both]. */
+  type WiseLine = [string, number, number, string, number, number];
+  const day = (n: number) => String(n).padStart(2, "0");
+  /** The CSV has a payment and its fee in one amount. */
+  const wiseCsv = (from: number, ...lines: WiseLine[]) => file(`statement_111111_EUR_2026-11-${day(from)}_2026-11-30.csv`, [
+    "TransferWise ID,Date,Date Time,Amount,Currency,Description,Payment Reference,Running Balance,Merchant,Payee Name,Payer Name,Transaction Details Type",
+    ...lines.map(([id, d, amount, who, fee, balance]) => `${id},${day(d)}-11-2026,x,${(amount - fee).toFixed(2)},EUR,Card transaction of ${Math.abs(amount).toFixed(2)} EUR issued by ${who},,${balance.toFixed(2)},${who},,,CARD`)].join("\n"));
+  /** The PDF prints the fee as a line of its own, and the newest first. */
+  const wisePdf = (...lines: WiseLine[]) => pdfPage([[[42, "EUR statement"]], [[42, "1 November 2026 [GMT+02:00] - 30 November 2026 [GMT+02:00]"]], [[42, "Account Holder"]], [[42, "Ion Popescu"]],
+    [[42, "Description"], [387, "Incoming"], [454, "Outgoing"], [527, "Amount"]],
+    ...[...lines].reverse().flatMap(([id, d, amount, who, fee, balance]): Line[] => [
+      ...(fee ? [[[42, `Wise Charges for: ${id}`], [454, `-${fee.toFixed(2)}`], [527, balance.toFixed(2)]], [[42, `${d} November 2026`], [150, `Transaction: FEE-${id}`]]] as Line[] : []),
+      [[42, `Card transaction of ${Math.abs(amount).toFixed(2)} EUR issued by ${who}`], [amount < 0 ? 454 : 387, amount.toFixed(2)], [527, (balance + fee).toFixed(2)]],
+      [[42, `${d} November 2026`], [120, "Card ending in 1234"], [220, "Ion Popescu"], [320, `Transaction: ${id}`]]])]);
+
+  it("R2-STMT-7: a Wise payment with a fee is offered once, whichever two exports of the month are dropped", async () => {
+    // a refund carries the id of its payment: a part of CARD-2 came back on the same day, another two days later
+    const early: WiseLine[] = [["CARD-1", 5, -10, "Lidl", 0, 90], ["CARD-2", 6, -20, "Shop New York", 0.35, 69.65], ["CARD-2", 6, 5, "Shop New York", 0, 74.65]];
+    const later: WiseLine[] = [...early, ["CARD-2", 8, 5, "Shop New York", 0, 79.65]];
+    const pdf = (n: number) => file(`statement_111111_EUR_2026-11-0${n}_2026-11-30.pdf`, "pdf:" + n);
+    const pairs: Record<string, [Any, Any]> = { "CSV, then PDF": [wiseCsv(1, ...early), pdf(2)], "PDF, then CSV": [pdf(1), wiseCsv(2, ...later)], "PDF twice": [pdf(1), pdf(2)], "CSV twice": [wiseCsv(1, ...early), wiseCsv(2, ...later)] };
+    for (const [name, files] of Object.entries(pairs)) {
+      const P = loadPage({ pdfs: { 1: [wisePdf(...early)], 2: [wisePdf(...later)] } });
+      P.config(["W · EUR"], ["Food"], ["Salary"]);
+      for (const f of files) await P.drop(f);
+      P.pickWallet(files[0].name, "W · EUR");
+      expect.soft(await imported(P), `${name}: 10.00 and 20.35 spent, 5.00 back twice`).toEqual({ W: -2035 });
+    }
+  });
+
+  it("R2-STMT-7: payments with two transaction ids are two payments, also when nothing else tells them apart", async () => {
+    const ticket = (id: string, from: number) => file(`statement_111111_EUR_2026-11-${day(from)}_2026-11-30.csv`,
+      `TransferWise ID,Date,Date Time,Amount,Currency,Description,Payment Reference,Running Balance,Merchant,Payee Name,Payer Name,Transaction Details Type\n${id},05-11-2026,x,-2.50,EUR,Card transaction of 2.50 EUR issued by Metro,,,Metro,,,CARD`);
+    const P = loadPage();
+    P.config(["W · EUR"], ["Food"], ["Salary"]);
+    await P.drop(ticket("CARD-1", 4)); await P.drop(ticket("CARD-2", 5));
+    P.pickWallet("statement_111111_EUR_2026-11-04_2026-11-30.csv", "W · EUR");
+    expect(await imported(P)).toEqual({ W: -500 });
+  });
+
+  it("R2-STMT-12: what is left out is the copy, not a payment only one of the statements has", async () => {
+    // paid, refunded and paid again on one day; exported at noon and in the evening
+    const first = card("2026-10-10", "10,00", "LIDL", "90,00");
+    const P = loadPage();
+    P.config(["A · RON"], ["Food"], ["Salary"]);
+    await P.drop(file("noon.csv", ing("Ion", first))); await P.drop(file("evening.csv", ing("Ion", first, inn("2026-10-10", "10,00", "LIDL", "100,00"), card("2026-10-10", "10,00", "LIDL", "90,00"))));
+    P.pickWallet("noon.csv", "A · RON");
+    expect.soft(await imported(P), "paid twice, refunded once").toEqual({ A: -1000 });
+    // a statement that prints the newest payment first
+    const Q = loadPage({ claude: claude({
+      "noon.txt": { account: account("RO111111"), transactions: [read("2026-10-10", "Lidl", "10.00")] },
+      "evening.txt": { account: account("RO111111"), transactions: [read("2026-10-10", "Aldi", "10.00"), read("2026-10-10", "Lidl", "10.00")] } }) });
+    await Q.settle();
+    Q.config(["A · RON"], ["Food"]);
+    await Q.drop(file("noon.txt", "one")); await Q.drop(file("evening.txt", "two two"));
+    expect(ticked(Q)).toEqual(["evening.txt: Aldi", "noon.txt: Lidl"]);
   });
 });
 
