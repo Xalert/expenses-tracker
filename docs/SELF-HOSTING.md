@@ -54,7 +54,7 @@ Both Compose files also read these (they configure Compose, not the app; the `EX
 | `EXPENSES_TRACKER_PORT` | `3000` | host port; `127.0.0.1:3000` publishes it to the machine itself only (a reverse proxy on the same host) |
 | `EXPENSES_TRACKER_IMAGE` | `ghcr.io/xalert/expenses-tracker` | image repository, for a fork or a mirror |
 | `POSTGRES_VERSION` | `17-alpine` | PostgreSQL image tag of `db` and the backup services; an exact release (`17.12-alpine`, or `17.12-alpine3.24` to fix the Alpine release too) [pins it](#pinning-every-version), a digest pins one image. Stay on major 17 and on `-alpine` |
-| `POSTGRES_PASSWORD` | `expenses` | password of the `db` service's `expenses` user, also put into `DATABASE_URL`; use URL-safe characters (or URL-encode). Set it in `.env` before the first start; the port is not published, which is why the default is tolerable |
+| `POSTGRES_PASSWORD` | `expenses` | password of the `db` service's `expenses` user, also put into `DATABASE_URL`; use URL-safe characters. Set it in `.env` before the first start; the port is not published, which is why the default is tolerable |
 | `BACKUP_KEEP` | `10` | how many `expenses-*.dump` files the [backup services](#backup) keep (the newest); `0` keeps all |
 | `BACKUP_DIR` | `./backups` | folder on the host that the backup services write to; start it with `/` or `./` (Compose reads a bare name such as `backups` as a volume); an absolute path puts the dumps on another disk |
 | `BACKUP_INTERVAL_HOURS` | `24` | hours (1–999) between the dumps of the [scheduled backup](#scheduled-backups) |
@@ -178,8 +178,8 @@ Put Caddy, Traefik, nginx or similar in front for HTTPS and point it at port 300
 
 - pass the original `Host` header (or set `X-Forwarded-Host`). Server Actions (every form in the app) reject
   requests whose `Origin` does not match the host, so a proxy that rewrites `Host` to `localhost:3000` breaks
-  sign-in and every form. The app detects this: the form shows "Request refused" with an explanation (a short
-  page when JavaScript has not loaded yet), the request gets a `403`, and the app's log has a line starting
+  sign-in and every form. The app detects this: the page says why the form was refused (on signing in under "Request
+  refused"; a short page when JavaScript has not loaded yet), the request gets a `403`, and the app's log has a line starting
   `[origin-check] Refused a form post to …` naming the `Origin` and host it saw. Without the check Next.js
   would answer with a bare `500`;
 - set `X-Forwarded-Proto` to `https`;
@@ -220,7 +220,9 @@ needed. (Read from the 2.17.0 templates and checked against an nginx carrying th
 How `COOKIE_SECURE` plays with this:
 
 - `auto` (default, recommended): requests that came through the HTTPS proxy get a `Secure` session cookie; direct
-  plain-HTTP requests on the LAN (`http://192.168.1.10:3000`) get a normal cookie, so both keep working.
+  plain-HTTP requests on the LAN (`http://192.168.1.10:3000`) get a normal one with another name, so both keep working,
+  also in one browser that opens both under the same host name. Each address has its own sign-in; under one host name,
+  signing out over HTTPS ends both, signing out over plain HTTP only that one.
 - `true`: the cookie is always `Secure`. Only use it when *every* request goes through HTTPS. Over plain HTTP the
   browser silently drops a `Secure` cookie, so signing in "succeeds" but you land straight back on the sign-in
   page with no error message.
@@ -296,7 +298,8 @@ the volume; `docker compose down -v` **deletes it**, and with it every account.
 
 The database port is not published, so only the Compose network reaches it. The default password (`expenses`) is
 acceptable for that reason alone; put `POSTGRES_PASSWORD=<URL-safe password>` in `.env` before the first start
-(or URL-encode special characters, since the password is part of `DATABASE_URL`). Changing it afterwards does not
+(it is part of `DATABASE_URL`; URL-encoding other characters does not help, because the database gets the text as
+written and the app the decoded one). Changing it afterwards does not
 change the password stored in an existing database (`docker compose exec db psql -U expenses -c "ALTER USER expenses
 PASSWORD '…'"` does, then update `.env` and run `docker compose up -d`). To reach the database from the host (a GUI,
 `psql`), publish it on loopback only by adding `ports: ["127.0.0.1:5432:5432"]` to the `db` service.
@@ -490,6 +493,34 @@ database: …`, in `docker compose logs expenses-tracker`. **The app makes no co
 migrating**; the backup above is your way back. To roll back, run the previous image (set `EXPENSES_TRACKER_VERSION`) and, if the
 new version already migrated, [restore](#restore) the dump taken before the upgrade. Migrations only move forward.
 
+### Amounts entered on an older Node
+
+This is only for an app you run [without Docker](#running-without-docker-standalone-build) that has a wallet or a budget
+in HUF, COP, IDR, PKR or RSD; every published Docker image has stored them the way the app reads them now. A Node whose
+`node -p process.versions.icu` prints 77 or less (24.13 and older) counted these currencies in other units: 12,500 Ft was
+stored as 1,250,000. The number of decimals is now part of the app, so such amounts show 100 times too large (RSD: a
+hundredth).
+
+If your amounts look like that after the upgrade, make a dump, stop the app and run this once. If they look right, do
+not run it.
+
+```sql
+begin;
+create temporary table rescale on commit drop as
+  select * from (values ('HUF', 0.01), ('COP', 0.01), ('IDR', 0.01), ('PKR', 0.01), ('RSD', 100)) as r(currency, factor);
+update transactions t set amount_minor = greatest(1, round(t.amount_minor * r.factor))
+  from wallets w join rescale r using (currency) where w.id = t.wallet_id;
+update recurring_transactions t set amount_minor = greatest(1, round(t.amount_minor * r.factor))
+  from wallets w join rescale r using (currency) where w.id = t.wallet_id;
+update budgets b set amount_minor = greatest(1, round(b.amount_minor * r.factor))
+  from rescale r where r.currency = b.currency;
+update wallets w set initial_balance_minor = round(w.initial_balance_minor * r.factor)
+  from rescale r where r.currency = w.currency;
+commit;
+```
+
+Amounts with fillér or paise are rounded to whole units, since these currencies have none in the app.
+
 ### Upgrading PostgreSQL itself
 
 The Compose files follow `postgres:17-alpine`, so `docker compose pull` never changes the major version, and minor
@@ -521,8 +552,10 @@ From then on the override file sets the Postgres image and `POSTGRES_VERSION` no
 
 The old volume is never changed or removed. If any step after stopping the app fails, the script moves the
 override aside and starts the old database and the app again. Afterwards: to go back (losing what was written
-since), `docker compose down`, delete the override file, `docker compose up -d`; once you are satisfied, remove the
-old volume yourself with the `docker volume rm` line the script prints. Keep running `docker compose` from that
+since), run the "Back to …" line the script prints: `docker compose down`, delete the override file (after a second
+upgrade: put back the one of the first, which the script keeps next to it as `….before-postgres-<version>`),
+`docker compose up -d`; once you are satisfied, remove the old volume yourself with the `docker volume rm` line the
+script prints. Keep running `docker compose` from that
 folder without `-f`, or the override is not loaded and the old database comes back. It refuses to start when the
 database is on a bind mount, the Compose file has no `backup` service (a copy older than the backup services: download
 the current one first), or the override file already exists and was not written by it; then do it by hand: take
@@ -569,7 +602,7 @@ replace `xalert/expenses-tracker` in both commands.
 
 ## Running without Docker (standalone build)
 
-You need a PostgreSQL server (17 recommended) with an empty database and a user that owns it, and Node 20.9+.
+You need a PostgreSQL server (17 recommended) with an empty database and a user that owns it, and Node 22.12+.
 `next build` produces a self-contained server in `.next/standalone` (`output: "standalone"`; the `drizzle/`
 migrations are traced into it, and the app applies them on start):
 

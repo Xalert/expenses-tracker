@@ -45,5 +45,6 @@ export function initials(name: string): string {
     .map((w) => Array.from(w));
   if (words.length === 0) return "?";
   const letters = words.length === 1 ? words[0].slice(0, 2) : [words[0][0], words[words.length - 1][0]];
-  return letters.join("").toLocaleUpperCase();
+  // Not toLocaleUpperCase: a Turkish browser makes "İ" of the "i" that the server's page shows as "I".
+  return letters.join("").toUpperCase();
 }

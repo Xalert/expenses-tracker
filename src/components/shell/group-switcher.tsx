@@ -1,19 +1,27 @@
 "use client";
 
-import { usePathname, useSearchParams } from "next/navigation";
-import { useEffect, useRef, useSyncExternalStore } from "react";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { useEffect, useRef } from "react";
 import { selectGroupAction } from "@/app/(app)/actions";
 import { Select } from "@/components/ui";
+import { useHydrated } from "@/components/ui/use-hydrated";
 import { GroupDot } from "@/components/wallets/group-dot";
+import { GROUP_COOKIE } from "@/lib/group-cookie";
 
 export type GroupSwitcherProps = {
   /** The unarchived groups, by position (archived groups are never offered). */
   groups: { id: number; name: string; color?: string | null }[];
   /** The selected group's id, or null for "All groups". */
   selectedId: number | null;
+  /** The group cookie the page was made with ("" without one). */
+  cookie?: string;
 };
 
-const noop = () => () => {};
+/** The group cookie as the browser has it now ("" without one). */
+function currentCookie(): string {
+  const pair = document.cookie.split("; ").find((c) => c.startsWith(`${GROUP_COOKIE}=`));
+  return pair ? pair.slice(GROUP_COOKIE.length + 1) : "";
+}
 
 /**
  * The group a change in the switcher asked for (`""` = All), until the page shows it. Module state, not component
@@ -50,8 +58,13 @@ export function focusSwitcherAfterChange(
  * it works without JavaScript (a visible "Go" button); with JavaScript the select submits on change and the button
  * is not rendered. Renders nothing for fewer than two groups. The current path and query go along as `returnTo`.
  * The selected group's colour shows as a dot in front of the select (an <option> cannot hold one).
+ *
+ * The choice is one cookie for every tab, and a navigation does not render this layout again: without a word from the
+ * tab that changed it, another one would go on naming the old group over pages of the new one. So a switcher tells the
+ * other tabs what it shows, when it opens and when that changes, and one that shows something else refreshes its page.
+ * So does one whose cookie has changed while its page was loading, when it could not listen yet.
  */
-export function GroupSwitcher({ groups, selectedId }: GroupSwitcherProps) {
+export function GroupSwitcher({ groups, selectedId, cookie = "" }: GroupSwitcherProps) {
   const pathname = usePathname();
   // A new group starts on page 1, and a `wallet` filter would override the group (it wins), so neither is kept.
   const params = new URLSearchParams(useSearchParams().toString());
@@ -65,16 +78,35 @@ export function GroupSwitcher({ groups, selectedId }: GroupSwitcherProps) {
   useEffect(() => {
     focusSwitcherAfterChange(selectRef.current, document, selectedValue);
   }, [selectedValue]);
-  const hydrated = useSyncExternalStore(
-    noop,
-    () => true,
-    () => false,
-  );
+  const router = useRouter();
+  /** What another tab has said since this page last showed a new selection. */
+  const heard = useRef<string | null>(null);
+  useEffect(() => {
+    if (typeof BroadcastChannel === "undefined") return;
+    const channel = new BroadcastChannel(GROUP_COOKIE);
+    channel.onmessage = ({ data }: MessageEvent<string>) => {
+      // The refresh for an earlier word may still be on its way, and bring what was selected then.
+      const behind = heard.current !== null && heard.current !== selectedValue;
+      heard.current = data;
+      if (data === selectedValue && !behind) return;
+      if (document.activeElement === selectRef.current) noteSwitcherChange(data);
+      router.refresh();
+    };
+    // Behind the cookie: this page is out of date, and has nothing to tell the others.
+    if (currentCookie() !== cookie) router.refresh();
+    // A tab that has only followed says nothing: one change is one refresh in each other tab, never a round of them.
+    else if (heard.current !== selectedValue) channel.postMessage(selectedValue);
+    heard.current = null;
+    return () => channel.close();
+  }, [selectedValue, cookie, router]);
+  const hydrated = useHydrated();
   if (groups.length < 2) return null;
   const selected = selectedId === null ? null : groups.find((g) => g.id === selectedId);
 
   return (
-    <form ref={formRef} action={selectGroupAction} className="flex shrink-0 items-center gap-2">
+    // No autocomplete: after Back to a page that is loaded again the browser would put the old choice into the select, over
+    // figures of the group chosen since.
+    <form ref={formRef} action={selectGroupAction} autoComplete="off" className="flex shrink-0 items-center gap-2">
       <input type="hidden" name="returnTo" value={search ? `${pathname}?${search}` : pathname} />
       <label htmlFor="group-switcher" className="sr-only">
         Group
@@ -91,7 +123,7 @@ export function GroupSwitcher({ groups, selectedId }: GroupSwitcherProps) {
           noteSwitcherChange(e.currentTarget.value);
           formRef.current?.requestSubmit();
         }}
-        className="h-10! max-w-44 rounded-full! pl-3.5 text-[13px]! font-semibold"
+        className="h-10! max-w-44 rounded-full! pl-3.5 text-[13px]! font-semibold pointer-coarse:text-base!"
       >
         <option value="">All groups</option>
         {groups.map((g) => (

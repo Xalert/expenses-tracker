@@ -18,8 +18,10 @@ import {
 import { ServiceError } from "@/lib/errors";
 import { MAX_PASSWORD_LENGTH } from "@/lib/constants";
 import { MIN_PASSWORD_LENGTH, getDummyPasswordHash, hashPassword, verifyPassword } from "@/lib/password";
+import { storableText } from "@/lib/text";
 import { canonicalTimeZone } from "@/lib/time-zone";
 import { EMAIL_MAX, NAME_MAX, displayName, normalizeUserId, userIdProblem } from "@/lib/user-id";
+import { lockAccount } from "./_lock";
 import { isPgId, pgError } from "./_validate";
 import { seedDefaultCategories } from "./categories";
 import { seedDefaultGroup } from "./wallet-groups";
@@ -45,7 +47,8 @@ export type RegisterInput = {
   timeZone?: string | null;
 };
 
-const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+// No NUL either: Postgres refuses one in any text, also in the query that looks the address up.
+const EMAIL_RE = /^[^\s@\0]+@[^\s@\0]+\.[^\s@\0]+$/;
 const USERNAME_TAKEN = "This user ID is already taken.";
 const EMAIL_TAKEN = "An account with this email already exists.";
 
@@ -59,7 +62,7 @@ export function toUserView(row: Pick<User, "id" | "username" | "email" | "firstN
 }
 
 function optionalName(value: string | null | undefined, field: "firstName" | "lastName"): string | null {
-  const v = (value ?? "").trim();
+  const v = storableText(value ?? "").trim();
   if (!v) return null;
   if (v.length > NAME_MAX) throw new ServiceError("VALIDATION", `Keep it to ${NAME_MAX} characters or fewer.`, field);
   return v;
@@ -149,11 +152,15 @@ export async function registerUser(input: RegisterInput): Promise<UserView> {
 
 /**
  * The user for a correct identifier/password pair, else null. The identifier is an email when it contains `@`,
- * otherwise a user ID; both case-insensitive. Takes similar time whether or not the account exists.
+ * otherwise a user ID; both case-insensitive. Takes similar time whether or not the account exists. `passwordHash` is
+ * the one the password was checked against, for `createSession`.
  */
-export async function authenticateUser(identifier: string, password: string): Promise<UserView | null> {
+export async function authenticateUser(
+  identifier: string,
+  password: string,
+): Promise<(UserView & { passwordHash: string }) | null> {
   const id = (identifier ?? "").trim().toLowerCase();
-  const [row] = id
+  const [row] = id && !id.includes("\0") // no account has one, and Postgres refuses the query
     ? await (await getDb())
         .select()
         .from(users)
@@ -165,7 +172,7 @@ export async function authenticateUser(identifier: string, password: string): Pr
     return null;
   }
   if (!(await verifyPassword(password ?? "", row.passwordHash))) return null;
-  return toUserView(row);
+  return { ...toUserView(row), passwordHash: row.passwordHash };
 }
 
 /**
@@ -452,6 +459,17 @@ export async function deleteAccount(
     throw new ServiceError("VALIDATION", `Type your user ID, ${row.username}, to confirm.`, "confirmUsername");
   }
   await (await getDb()).transaction(async (tx) => {
+    // What is being saved for the account finishes first and nothing new starts, so no row turns up behind a delete:
+    // an import (it holds the account's row), entries (each locks its category), then all that refers to the account.
+    // This is the order they take these locks in; any other would deadlock with them, a second lost each time.
+    await lockAccount(tx, userId);
+    await tx
+      .select({ id: categories.id })
+      .from(categories)
+      .where(eq(categories.userId, userId))
+      .orderBy(categories.id)
+      .for("update");
+    await tx.select({ id: users.id }).from(users).where(eq(users.id, userId)).for("update");
     // Entries take their tag links with them (cascade); rules and budgets go before the wallets and categories
     // they point at.
     await tx.delete(transactions).where(eq(transactions.userId, userId));

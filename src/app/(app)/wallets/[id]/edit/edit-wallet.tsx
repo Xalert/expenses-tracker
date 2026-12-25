@@ -28,23 +28,30 @@ async function ManageWallet({ wallet, userId }: { wallet: WalletView; userId: nu
   // Deleting a wallet without entries also deletes its repeating entries (the confirmation says so).
   const recurringCount = wallet.transactionCount === 0 ? await countRecurringForWallet(userId, wallet.id) : 0;
   const archived = wallet.archivedAt !== null;
+  const subject = `The wallet “${wallet.name}”`;
   return (
     <section aria-labelledby="wallet-manage" className="space-y-3 rounded-2xl border border-border bg-surface-muted/50 p-4">
-      <h3 id="wallet-manage" className="text-sm font-bold text-foreground">
+      <h2 id="wallet-manage" className="text-sm font-bold text-foreground">
         {archived ? "Archived" : "Archive"}
-      </h3>
+      </h2>
       <p className="text-sm text-muted-foreground">
         {archived ? "This wallet is archived. Unarchive it to use it for new entries again." : ARCHIVE_EXPLANATION}
       </p>
       <div className="flex flex-wrap items-start gap-2">
         {archived ? (
-          <ActionButton action={unarchiveWalletAction.bind(null, wallet.id)} label="Unarchive" pendingLabel="Unarchiving…" />
+          <ActionButton
+            action={unarchiveWalletAction.bind(null, wallet.id)}
+            label="Unarchive"
+            pendingLabel="Unarchiving…"
+            about={[subject, "unarchived"]}
+          />
         ) : (
           <ActionButton
             action={archiveWalletAction.bind(null, wallet.id)}
             label="Archive"
             pendingLabel="Archiving…"
             confirmMessage={`Archive “${wallet.name}”? It will be hidden from the Overview and pickers; its history stays.`}
+            about={[subject, "archived"]}
           />
         )}
         {wallet.transactionCount === 0 && (
@@ -55,6 +62,7 @@ async function ManageWallet({ wallet, userId }: { wallet: WalletView; userId: nu
             variant="ghost"
             buttonClassName="text-danger! hover:bg-danger-soft!"
             confirmMessage={deleteWalletConfirm(wallet.name, recurringCount)}
+            about={[subject, "deleted"]}
           />
         )}
       </div>

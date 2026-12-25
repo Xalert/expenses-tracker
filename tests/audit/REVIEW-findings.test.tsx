@@ -21,6 +21,7 @@ vi.mock("@/app/(app)/categories/actions", () => ({
 vi.mock("@/lib/auth", () => ({ createSession: async () => {} }));
 vi.mock("next/headers", () => ({ headers: async () => new Headers({ "x-forwarded-for": "203.0.113.7" }) }));
 vi.mock("next/navigation", () => ({
+  useRouter: () => ({ back() {}, refresh() {}, push() {} }),
   redirect: (url: string) => {
     throw new Error(`redirect ${url}`);
   },
@@ -125,17 +126,17 @@ describe("REVIEW findings", () => {
 
     const early = await getDailyRates("1998-01-01", "1998-12-31", now);
     expect(fetchMock).not.toHaveBeenCalled();
-    expect(early?.incomplete).toBeUndefined();
+    expect(early?.unanswered).toBeUndefined();
     // Not a failure: today's rates are still fetched at once.
     const today = await getDailyRates("2026-11-09", "2026-11-09", now);
     expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(today?.incomplete).toBeUndefined();
+    expect(today?.unanswered).toBeUndefined();
 
     // A range that straddles the first day asks from it only.
     const straddling = await getDailyRates("1998-12-28", "1999-01-08", now);
     expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(fetchMock.mock.calls[1][0]).toBe(`${RATES_BASE_URL}1999-01-04..1999-01-08?base=EUR`);
-    expect(straddling?.incomplete).toBeUndefined();
+    expect(straddling?.unanswered).toBeUndefined();
     expect(straddling?.days[0].date).toBe("1999-01-04");
     // Asked again: nothing is missing any more.
     await getDailyRates("1998-12-28", "1999-01-08", now);

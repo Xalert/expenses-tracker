@@ -4,6 +4,8 @@ import { revalidatePath } from "next/cache";
 import { requireUser } from "@/lib/auth";
 import { getGroupScope } from "@/lib/group-scope";
 import { looksLikeBackup } from "@/lib/backup-format";
+import { isServiceError } from "@/lib/errors";
+import { parseIdText } from "@/lib/ids";
 import {
   IMPORT_MAX_BACKUP_BYTES,
   IMPORT_MAX_BYTES,
@@ -83,17 +85,30 @@ export async function previewImportAction(formData: FormData): Promise<ImportAct
   };
 }
 
-/** Step 2: the same validation again (the preview is never trusted), then one all-or-nothing DB transaction. */
+/**
+ * Step 2: the same validation again (the preview is never trusted), then one all-or-nothing DB transaction. New wallets
+ * go into the group the confirmed preview named (`groupId`), whichever one is selected by now: another tab may have
+ * switched it.
+ */
 export async function runImportAction(formData: FormData): Promise<ImportActionState> {
   const user = await requireUser();
   const upload = await readUpload(formData);
   if (!upload.ok) return { error: upload.error };
-  upload.opts.groupId = (await getGroupScope()).selected?.id;
+  const groupId = formData.get("groupId");
+  // Not an id → 0, which the service refuses like a group that is gone.
+  upload.opts.groupId = parseIdText(typeof groupId === "string" ? groupId : null) ?? 0;
   const fileNames = upload.files.map((f) => f.name);
   let result: ImportResult;
   try {
     result = await runImport(user.id, upload.files, upload.opts);
   } catch (err) {
+    if (isServiceError(err) && err.field === "groupId") {
+      return {
+        fileNames,
+        error:
+          "The group for new wallets was archived or deleted after the preview, so nothing was imported. Preview the import again to see where they go now.",
+      };
+    }
     // Validation should make this unreachable; the DB transaction has rolled back either way.
     console.error("[import] unexpected failure", err);
     return { fileNames, error: "The import failed unexpectedly and nothing was saved. Please try again." };

@@ -5,7 +5,7 @@ import { redirect } from "next/navigation";
 import { amountRangeErrors, listFilters, listHref, parseListParams } from "@/components/transactions/list-params";
 import { requireUser } from "@/lib/auth";
 import { encodeOutcome, type BulkOutcome } from "@/lib/bulk-result";
-import { todayInZone } from "@/lib/dates";
+import { isValidMonth, todayInZone } from "@/lib/dates";
 import { isServiceError } from "@/lib/errors";
 import { formValues, serviceErrorState, type FormState } from "@/lib/form";
 import { getGroupScope } from "@/lib/group-scope";
@@ -42,6 +42,19 @@ function parseConfirmed(value: FormDataEntryValue | null): BulkSelection | null 
   return m ? { entries: Number(m[1]), transfers: Number(m[2]) } : null;
 }
 
+/**
+ * The group and the current month the list was shown with (hidden fields of the bar), or null when either is not
+ * something the page writes: "all matching" must never fall back to more than was on screen. A form without the fields
+ * gets the group selected now and the user's current month.
+ */
+async function shownScope(formData: FormData, timeZone: string | null): Promise<{ groupId?: number; thisMonth: string } | null> {
+  const group = formData.get("group");
+  const month = formData.get("thisMonth");
+  const groupId = group === null ? (await getGroupScope()).selected?.id : group === "" ? undefined : positiveId(group);
+  const thisMonth = month === null ? todayInZone(timeZone).slice(0, 7) : month;
+  return groupId === null || !isValidMonth(thisMonth) ? null : { groupId, thisMonth };
+}
+
 /** The list's query string as the page parses it (repeated keys kept). */
 function listSearchParams(list: string): Record<string, string[]> {
   const sp = new URLSearchParams(list.startsWith("?") ? list.slice(1) : list);
@@ -51,14 +64,15 @@ function listSearchParams(list: string): Record<string, string[]> {
 /**
  * The /transactions bulk bar (`useActionState`). Fields: `op` (delete / category / addTag / removeTag), `ids` (one
  * per ticked row; a transfer leg stands for its transfer), `scope=all` (every entry matching the list's filters
- * instead — `list` carries the list's query string, re-evaluated here with the user's today and wallet-group scope),
- * `categoryId`, `tagName`, `tagId`, `confirmed` (a Delete's confirmed counts) and `intent=cancel` (drop the pending
- * confirmation). Delete always asks first: without `confirmed` it returns `confirm` with the counts. On success it
- * revalidates every page and redirects to the list without selection mode, the outcome in `?done=` (the result line).
+ * instead — `list` carries the list's query string, re-evaluated here with the wallet group and current month it was
+ * shown with, `group` and `thisMonth`), `categoryId`, `tagName`, `tagId`, `confirmed` (a Delete's confirmed counts)
+ * and `intent=cancel` (drop the pending confirmation). Delete always asks first: without `confirmed` it returns
+ * `confirm` with the counts. On success it revalidates every page and redirects to the list without selection mode,
+ * the outcome in `?done=` (the result line).
  */
 export async function bulkEditAction(_prev: BulkState, formData: FormData): Promise<BulkState> {
   const user = await requireUser();
-  const values = formValues(formData, ["ids", "confirmed", "intent", "list"]);
+  const values = formValues(formData, ["ids", "confirmed", "intent", "list", "group", "thisMonth"]);
   const all = formData.get("scope") === "all";
   const selectedIds = [...new Set(formData.getAll("ids").map(positiveId))].filter((n): n is number => n !== null);
   const echo = { values, selectedIds };
@@ -78,9 +92,9 @@ export async function bulkEditAction(_prev: BulkState, formData: FormData): Prom
     if (problem.min || problem.max) {
       return { ...echo, message: `Fix the amount filter first: ${problem.min ?? problem.max}` };
     }
-    const { selected } = await getGroupScope();
-    const thisMonth = todayInZone(user.timeZone).slice(0, 7);
-    target = { filters: { ...listFilters(params, thisMonth), groupId: selected?.id } };
+    const scope = await shownScope(formData, user.timeZone);
+    if (!scope) return { ...echo, message: "This list can't be read any more. Reload the page and select again." };
+    target = { filters: { ...listFilters(params, scope.thisMonth), groupId: scope.groupId } };
   } else {
     if (selectedIds.length === 0) return { ...echo, message: "Tick at least one entry first, or choose all matching." };
     target = { ids: selectedIds };

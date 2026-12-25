@@ -1,17 +1,22 @@
 "use client";
 
-import { useActionState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { removeBudgetAction, setBudgetAction } from "@/app/(app)/categories/actions";
 import { FieldError, FormError, Input, Label, Select, SubmitButton } from "@/components/ui";
-import { initialFormState, type FormState } from "@/lib/form";
+import { useActionDone } from "@/components/ui/use-action-done";
+import { useFocusInvalid } from "@/components/ui/use-focus-invalid";
+import type { FormState } from "@/lib/form";
 import { formatMoney, minorToInputValue } from "@/lib/money";
 import type { BudgetView } from "@/server/budgets";
 
 /**
  * Set, change or remove a monthly budget, inside a /categories row's editor (`target`: the category id, or null for
  * the overall budget). One amount for every month, in one currency of the user's wallets (`currencies`, archived
- * wallets included; a select when there are several). The amount is echoed back after a refused save and the select
- * is keyed on its value, so both survive React's form reset. Without wallets it only says why there is no form.
+ * wallets included; a select when there are several). What is typed stays when React resets the form after an answer
+ * (`onReset`). The currency stays the one the form was opened with: the
+ * page's follows the wallet group, which another tab may change while an amount is typed here. A budget that is changed
+ * meanwhile (a save of this row was still on its way when the row was opened again) is shown, unless something has been
+ * typed: the next save would put the old amount back. Without wallets it only says why there is no form.
  */
 export function BudgetForm({
   target,
@@ -28,13 +33,29 @@ export function BudgetForm({
   currencies: readonly string[];
   /** The currency offered for a new budget (the page's, when it is one of `currencies`). */
   defaultCurrency: string | null;
-  onDone: (message?: string) => void;
+  /** `open` is false when the row has been closed since. */
+  onDone: (result: FormState, open: boolean) => void;
 }) {
-  const [state, formAction] = useActionState(async (prev: FormState, formData: FormData) => {
-    const next = await setBudgetAction(target, prev, formData);
-    if (next.ok) onDone(next.message);
-    return next;
-  }, initialFormState);
+  const [state, formAction] = useActionDone(setBudgetAction.bind(null, target), [budgetOf(target, subject), "changed"], onDone);
+  const formRef = useFocusInvalid(state);
+  const [offered, setOffered] = useState(
+    () => budget?.currency ?? (defaultCurrency && currencies.includes(defaultCurrency) ? defaultCurrency : currencies[0]),
+  );
+  const storedAmount = budget ? minorToInputValue(budget.amountMinor, budget.currency) : "";
+  const before = useRef({ amount: storedAmount, currency: offered });
+  useLayoutEffect(() => {
+    const input = formRef.current?.elements.namedItem("amount");
+    if (!(input instanceof HTMLInputElement)) return;
+    const now = { amount: storedAmount, currency: budget?.currency ?? before.current.currency };
+    // Both or neither: an amount is one in its currency.
+    const untouched =
+      input.value === before.current.amount && new FormData(input.form!).get("currency") === before.current.currency;
+    if (untouched) {
+      input.value = now.amount;
+      setOffered(now.currency);
+    }
+    before.current = now;
+  }, [formRef, storedAmount, budget?.currency]);
   const key = target === null ? "overall" : String(target);
   const amountId = `budget-${key}-amount`;
   const currencyId = `budget-${key}-currency`;
@@ -48,20 +69,17 @@ export function BudgetForm({
     );
   }
 
-  // A budget whose currency is no longer held (its last wallet was deleted) still shows it; saving it is refused.
-  const options = budget && !currencies.includes(budget.currency) ? [...currencies, budget.currency].sort() : currencies;
   const v = state.values;
-  const currency =
-    v?.currency ??
-    budget?.currency ??
-    (defaultCurrency && currencies.includes(defaultCurrency) ? defaultCurrency : currencies[0]);
-  const amount = v?.amount ?? (budget ? minorToInputValue(budget.amountMinor, budget.currency) : "");
+  const currency = v?.currency ?? offered ?? currencies[0];
+  // A budget whose currency is no longer held (its last wallet was deleted) still shows it; saving it is refused.
+  const options = currencies.includes(currency) ? currencies : [...currencies, currency].sort();
+  const amount = v?.amount ?? storedAmount;
   const amountError = state.fieldErrors?.amount;
   const currencyError = state.fieldErrors?.currency;
 
   return (
     <div className="space-y-2">
-      <form action={formAction} noValidate className="space-y-1.5">
+      <form ref={formRef} action={formAction} onReset={(e) => e.preventDefault()} noValidate className="space-y-1.5">
         <Label htmlFor={amountId}>{target === null ? "Monthly budget for all spending" : `Monthly budget for “${subject}”`}</Label>
         <div className="flex flex-wrap gap-2">
           <Input
@@ -120,12 +138,16 @@ export function BudgetForm({
           The same amount every month, over all your wallets and groups; spending in other currencies is converted at
           each day&apos;s rate.
         </p>
-        <FormError message={state.message} />
+        <FormError message={state.message ?? state.fieldErrors?.categoryId} />
       </form>
       {budget && <RemoveBudgetButton target={target} subject={subject} onDone={onDone} />}
     </div>
   );
 }
+
+/** What a refusal is about when it has to be said outside the form. */
+const budgetOf = (target: number | null, subject: string) =>
+  target === null ? "The overall budget" : `The budget for “${subject}”`;
 
 function RemoveBudgetButton({
   target,
@@ -134,13 +156,9 @@ function RemoveBudgetButton({
 }: {
   target: number | null;
   subject: string;
-  onDone: (message?: string) => void;
+  onDone: (result: FormState, open: boolean) => void;
 }) {
-  const [state, formAction] = useActionState(async () => {
-    const next = await removeBudgetAction(target);
-    if (next.ok) onDone(next.message);
-    return next;
-  }, initialFormState);
+  const [state, formAction] = useActionDone(removeBudgetAction.bind(null, target), [budgetOf(target, subject), "removed"], onDone);
   return (
     <form action={formAction}>
       <SubmitButton variant="ghost" pendingLabel="Removing…" className="-ml-3 text-danger! hover:bg-danger-soft!">

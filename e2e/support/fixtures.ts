@@ -33,7 +33,10 @@ export const test = base.extend<Fixtures>({
     async ({ page, allowConsoleErrors, browserName }, use) => {
       const errors: string[] = [];
       page.on("console", (msg) => {
-        if (msg.type() === "error") errors.push(msg.text());
+        if (msg.type() !== "error") return;
+        // With the address: WebKit on Linux says no more than "Failed to load resource".
+        const failedLoad = msg.text().startsWith("Failed to load resource");
+        errors.push(failedLoad ? `${msg.text()} [${msg.location().url}]` : msg.text());
       });
       page.on("pageerror", (err) => {
         if (browserName === "webkit" && WEBKIT_CANCELLED_PREFETCH.test(`${err.name}:${err.message}`)) return;
@@ -65,8 +68,48 @@ export async function expectNoHorizontalOverflow(page: Page) {
   expect(scroll, `${new URL(page.url()).pathname} is ${scroll}px wide in a ${client}px viewport`).toBeLessThanOrEqual(client);
 }
 
+// From now on the server does not know the page's Server Actions, as after an update of the app; `page.unroute("**/*")`
+// ends it.
+export async function outdatePage(page: Page) {
+  await page.route("**/*", (route) =>
+    route.request().method() === "POST"
+      ? route.continue({ headers: { ...route.request().headers(), "next-action": `7f${"0".repeat(40)}` } })
+      : route.continue(),
+  );
+}
+
 /** Wait until client components have hydrated (the shell's N shortcut and dialogs need it). */
 export async function hydrated(page: Page) {
   await page.waitForFunction(() => document.readyState === "complete");
   await page.waitForLoadState("networkidle");
+}
+
+/** Hold the page's scripts back, as a slow connection does, until the returned function is called. Before `goto`. */
+export async function holdScripts(page: Page): Promise<() => void> {
+  let release = () => {};
+  const gate = new Promise<void>((resolve) => (release = resolve));
+  await page.route("**/_next/static/**", async (route) => {
+    if (route.request().resourceType() === "script") await gate;
+    await route.continue();
+  });
+  return release;
+}
+
+/** Collects from here on what the page's live regions get to say: each text that appears in one, in order. */
+export async function listen(page: Page): Promise<() => Promise<string[]>> {
+  await page.evaluate(() => {
+    const said: string[] = [];
+    Object.assign(window, { said });
+    const texts = () =>
+      [...document.querySelectorAll('[role="status"], [role="alert"], [aria-live="polite"]')]
+        .map((region) => region.textContent?.trim() ?? "")
+        .filter(Boolean);
+    let before = texts();
+    new MutationObserver(() => {
+      const now = texts();
+      said.push(...now.filter((text) => !before.includes(text)));
+      before = now;
+    }).observe(document.body, { childList: true, subtree: true, characterData: true });
+  });
+  return () => page.evaluate(() => (window as unknown as { said: string[] }).said);
 }

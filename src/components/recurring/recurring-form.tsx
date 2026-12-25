@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useActionState, useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import type { CategoryOption, WalletOption } from "@/components/transactions/entry-form";
 import {
   BigAmount,
@@ -16,7 +16,9 @@ import {
   SubmitButton,
   buttonClasses,
 } from "@/components/ui";
-import { initialFormState, type FormState } from "@/lib/form";
+import { useActionDone } from "@/components/ui/use-action-done";
+import { useFocusInvalid } from "@/components/ui/use-focus-invalid";
+import type { FormState } from "@/lib/form";
 import { RECURRING_FREQUENCY_VALUES, unitLabel, type Frequency } from "@/lib/recurrence";
 
 export type RecurringFormDefaults = {
@@ -68,7 +70,7 @@ export function RecurringForm({
   /** The user's today (`todayInZone`), for the date pickers. */
   today: string;
 }) {
-  const [state, formAction] = useActionState(action, initialFormState);
+  const [state, formAction] = useActionDone(action, ["The repeating entry", "saved"]);
   const v = state.values ?? {};
   const err = state.fieldErrors ?? {};
   const pick = (name: keyof RecurringFormDefaults) => v[name] ?? String(defaults[name]);
@@ -79,14 +81,20 @@ export function RecurringForm({
     RECURRING_FREQUENCY_VALUES.includes(v.frequency as Frequency) ? (v.frequency as Frequency) : defaults.frequency,
   );
   const [every, setEvery] = useState(() => pick("interval").trim());
+  // Kept from the first render: a refresh of the page can bring a later `defaults.nextDate` while the picker below still
+  // holds the old one.
+  const [shownNextDate] = useState(() => v.shownNextDate ?? defaults.nextDate);
   const wallet = wallets.find((w) => String(w.id) === walletId);
-  const formRef = useRef<HTMLFormElement>(null);
+  const formRef = useFocusInvalid(state);
 
-  // After a refused save, focus the first invalid control (the form remounted).
+  // What was chosen before the scripts ran is shown and will be sent: the currency line and the unit follow it.
   useEffect(() => {
-    if (state === initialFormState) return;
-    formRef.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus();
-  }, [state]);
+    const chosen = new FormData(formRef.current!);
+    const text = (name: string) => String(chosen.get(name) ?? "");
+    setWalletId(text("walletId"));
+    setFrequency(text("frequency") as Frequency);
+    setEvery(text("interval").trim());
+  }, [formRef]);
 
   const n = /^\d{1,2}$/.test(every) && Number(every) >= 1 ? Number(every) : 2;
 
@@ -184,6 +192,7 @@ export function RecurringForm({
             <FieldError id="interval">{err.interval}</FieldError>
           </div>
 
+          <input type="hidden" name="shownNextDate" value={shownNextDate} />
           <div className="grid gap-4 sm:grid-cols-2">
             <div className="space-y-1.5">
               <label htmlFor="nextDate" className={sectionLabel}>
@@ -209,7 +218,8 @@ export function RecurringForm({
                 name="endDate"
                 today={today}
                 allowEmpty
-                defaultValue={pick("endDate")}
+                // An empty date posts nothing: after a refused save, absent means cleared.
+                defaultValue={state.values ? (v.endDate ?? "") : defaults.endDate}
                 error={err.endDate}
                 placeholder="No end date"
               />

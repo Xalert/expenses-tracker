@@ -135,4 +135,4 @@ docker-logs:
 # only PUSH=1 pushes main and the tag (which publishes the image). See docs/DEVELOPMENT.md#releasing.
 release: node_modules
 	@if [ -z "$(VERSION)" ]; then echo "Usage: make release VERSION=x.y.z [DRY_RUN=1] [PUSH=1]"; exit 2; fi
-	node scripts/release.mjs $(VERSION) $(if $(DRY_RUN),--dry-run) $(if $(PUSH),--push)
+	node scripts/release.mjs $(VERSION) $(if $(DRY_RUN),--dry-run) $(if $(filter 1,$(PUSH)),--push)

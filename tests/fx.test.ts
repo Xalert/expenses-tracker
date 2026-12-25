@@ -136,8 +136,8 @@ describe("tableOn", () => {
     expect(tableOn({ base: "EUR", days: [] }, "2026-11-06")).toBeNull();
   });
 
-  it("TIME-4: during an outage (incomplete) a date before the first stored day has no table", () => {
-    const outage: DailyRates = { ...daily, incomplete: true };
+  it("TIME-4: during an outage a date before the first stored day has no table", () => {
+    const outage: DailyRates = { ...daily, unanswered: ["2026-01-02"] };
     expect(tableOn(outage, "2026-01-01")).toBeNull();
     expect(tableOn(outage, "2026-11-05")?.rates.USD).toBe(1);
     expect(tableOn(outage, "2026-12-01")?.rates.USD).toBe(3);
@@ -252,7 +252,8 @@ describe("conversion notes", () => {
     ).toEqual(["Exchange rates could not be updated: rates from 6 Nov 2026 · ECB"]);
     const notes = monthConversionNotes({
       currency: "EUR",
-      conv: { rates: { ...daily, incomplete: true } },
+      conv: { rates: { ...daily, unanswered: ["2026-11-09"] } },
+      firstDate: "2026-11-01",
       lastDate: "2026-11-18",
       held: ["EUR", "USD"],
       missing: [],
@@ -269,6 +270,7 @@ describe("conversion notes", () => {
     const notes = monthConversionNotes({
       currency: "EUR",
       conv: { rates: daily, manual: [{ currency: "KWD", base: "EUR", effectiveDate: "2026-11-01", rate: 3 }] },
+      firstDate: "2026-11-01",
       lastDate: "2026-11-18",
       held: ["EUR", "USD", "KWD", "ARS"],
       missing: ["ARS"],
@@ -286,6 +288,7 @@ describe("conversion notes", () => {
     const notes = monthConversionNotes({
       currency: "EUR",
       conv: { rates: null, manual: [{ currency: "USD", base: "EUR", effectiveDate: "2026-11-01", rate: 0.8 }] },
+      firstDate: "2026-11-01",
       lastDate: "2026-11-18",
       held: ["EUR", "USD", "RON"],
       missing: ["RON"],
@@ -298,6 +301,34 @@ describe("conversion notes", () => {
     ]);
   });
 
+  it("name the days a currency had no rate on, and an outage as what it is", () => {
+    const day = (date: string, rates: Record<string, number>) => ({ date, rates });
+    const own = (effectiveDate: string) => ({ currency: "BGN", base: "EUR", effectiveDate, rate: 0.51 });
+    const say = (conv: Conversion, missing: string[]) => {
+      const period = { currency: "EUR", firstDate: "2026-01-01", lastDate: "2026-12-24" };
+      const notes = monthConversionNotes({ ...period, conv, held: ["EUR", ...missing], missing, ratesOn: true, source: "ECB" });
+      return [notes.filter((n) => n.includes("Not included")), ratesNeeded("EUR", missing, conv, period.lastDate)];
+    };
+    // Quoted until the end of 2025, then an own rate from July on.
+    const rates = { base: "EUR", days: [day("2025-12-31", { BGN: 1.95, USD: 1.2 }), day("2026-01-02", { USD: 1.2 })] };
+    expect(say({ rates }, ["BGN"])).toEqual([
+      ["No exchange rate for BGN from 2 Jan 2026 on. Not included: BGN entries from that day on."],
+      ["BGN"],
+    ]);
+    expect(say({ rates, manual: [own("2026-07-01")] }, ["BGN"])).toEqual([
+      ["No exchange rate for BGN from 2 Jan 2026 to 30 Jun 2026. Not included: BGN entries of those days."],
+      ["BGN"],
+    ]);
+    // An outage before the first stored day; an older own rate for another currency does not make it a missing rate.
+    const outage = { base: "EUR", days: [day("2026-10-26", { USD: 1.2 })], unanswered: ["2026-01-02"] };
+    for (const manual of [[], [own("2025-01-01")]]) {
+      expect(say({ rates: outage, manual }, ["USD"])).toEqual([
+        ["Exchange rates before 26 Oct 2026 are not available now. Not included: USD entries before that day."],
+        [],
+      ]);
+    }
+  });
+
   it("ratesStateOf and ratesNeeded tell a missing target from missing wallets", () => {
     const provider = tableOn(daily, "2026-11-18");
     expect(ratesStateOf(false, provider, provider, "USD")).toBe("off");
@@ -305,7 +336,8 @@ describe("conversion notes", () => {
     expect(ratesStateOf(true, provider, provider, "KWD")).toBe("no-target");
     expect(ratesStateOf(true, provider, provider, "USD")).toBe("loaded");
     expect(ratesNeeded("KWD", ["EUR", "USD"], { rates: daily }, "2026-11-18")).toEqual(["KWD"]);
-    expect(ratesNeeded("USD", ["ARS", "EUR"], { rates: daily }, "2026-11-18")).toEqual(["ARS"]);
+    // EUR left out of a USD view: on that day USD had no rate yet. Never the provider's base itself.
+    expect(ratesNeeded("USD", ["ARS", "EUR"], { rates: daily }, "2026-11-18")).toEqual(["ARS", "USD"]);
     expect(ratesNeeded("USD", [], { rates: daily }, "2026-11-18")).toEqual([]);
   });
 
@@ -313,5 +345,6 @@ describe("conversion notes", () => {
     expect(ratesHref("/?month=2026-10")).toBe("/rates?returnTo=%2F%3Fmonth%3D2026-10");
     expect(ratesHref("//evil.example")).toBe("/rates");
     expect(ratesHref()).toBe("/rates");
+    expect(ratesHref("/", ["ISK", "KWD"])).toBe("/rates?returnTo=%2F&currency=ISK%2CKWD");
   });
 });

@@ -9,6 +9,7 @@ import { ServiceError } from "@/lib/errors";
 import { convertMinor, tableFor, type Conversion } from "@/lib/fx";
 import { amountConditions } from "./_filters";
 import { assertId, isPgId } from "./_validate";
+import { walletInOpenGroupSql } from "./wallet-groups";
 import { signedAmountSql } from "./wallets";
 
 // Per-currency month figures for the redesigned Overview, wallet page and charts. Every figure is for ONE currency
@@ -34,7 +35,10 @@ export type MonthTimeline = {
   previousCumulativeMinor: number[];
   /** The month's biggest expense day; `label` is its largest entry's note, else that entry's category name. */
   largestDay: { date: string; amountMinor: number; label: string } | null;
-  /** With `convert` only: currencies (sorted) left out because they have no rate. */
+  /**
+   * With `convert` only: currencies (sorted) with an entry in the month left out because it has no rate. What only the
+   * previous month left out is in `MonthInsights.missingCurrencies`.
+   */
   missingCurrencies?: string[];
 };
 
@@ -49,7 +53,7 @@ export type MonthInsights = {
   pace: { day: number; thisMonthMinor: number; previousMonthMinor: number };
   /** Days 1..N with no expense in this currency; `previous*` is the whole previous month. */
   noSpendDays: { days: number; outOf: number; previousDays: number; previousOutOf: number };
-  /** With `convert` only: currencies (sorted) left out because they have no rate. */
+  /** With `convert` only: currencies (sorted) with an entry left out because it has no rate, in either month. */
   missingCurrencies?: string[];
 };
 
@@ -164,7 +168,7 @@ export function converter(to: string, convert: ConvertOption | undefined) {
 
 /**
  * Expense and income per date in [from, to] for one currency; with `convert`, for every currency converted into
- * `currency`, plus the currencies left out.
+ * `currency`, plus the currencies left out for want of a rate, each with the last date that was.
  */
 async function dailyFlows(
   userId: number,
@@ -173,7 +177,7 @@ async function dailyFlows(
   to: string,
   narrow: Narrow = {},
   convert?: ConvertOption,
-): Promise<{ byDate: Map<string, { expenseMinor: number; incomeMinor: number }>; missing: Set<string> }> {
+): Promise<{ byDate: Map<string, { expenseMinor: number; incomeMinor: number }>; missing: Map<string, string> }> {
   const rows = await (await getDb())
     .select({
       date: transactions.date,
@@ -194,11 +198,11 @@ async function dailyFlows(
     .groupBy(transactions.date, transactions.kind, wallets.currency);
   const toTarget = converter(currency, convert);
   const byDate = new Map<string, { expenseMinor: number; incomeMinor: number }>();
-  const missing = new Set<string>();
+  const missing = new Map<string, string>();
   for (const r of rows) {
     const amount = toTarget(r.amountMinor, r.currency, r.date);
     if (amount === null) {
-      missing.add(r.currency);
+      if (r.date > (missing.get(r.currency) ?? "")) missing.set(r.currency, r.date);
       continue;
     }
     const d = byDate.get(r.date) ?? { expenseMinor: 0, incomeMinor: 0 };
@@ -209,14 +213,14 @@ async function dailyFlows(
   return { byDate, missing };
 }
 
-const sorted = (set: Set<string>) => [...set].sort();
+const sorted = (codes: Iterable<string>) => [...codes].sort();
 
 const expenseOn = (flows: Map<string, { expenseMinor: number }>, date: string) => flows.get(date)?.expenseMinor ?? 0;
 
 // ---------------------------------------------------------------------------------------------
 // Currencies
 
-/** Currencies of the user's active wallets, by code. */
+/** Currencies of the user's active wallets (not archived, nor in an archived group), by code. */
 export async function listUserCurrencies(userId: number, opts: { groupId?: number } = {}): Promise<string[]> {
   const rows = await (await getDb())
     .selectDistinct({ currency: wallets.currency })
@@ -225,6 +229,7 @@ export async function listUserCurrencies(userId: number, opts: { groupId?: numbe
       and(
         eq(wallets.userId, userId),
         isNull(wallets.archivedAt),
+        walletInOpenGroupSql,
         opts.groupId === undefined ? undefined : eq(wallets.groupId, opts.groupId),
       ),
     )
@@ -278,7 +283,7 @@ export async function pickDefaultCurrencyBetween(
     .select({ currency: wallets.currency, n: count(transactions.id) })
     .from(wallets)
     .leftJoin(transactions, eq(transactions.walletId, wallets.id))
-    .where(and(eq(wallets.userId, userId), isNull(wallets.archivedAt), inGroup))
+    .where(and(eq(wallets.userId, userId), isNull(wallets.archivedAt), walletInOpenGroupSql, inGroup))
     .groupBy(wallets.id)
     .orderBy(desc(count(transactions.id)), asc(wallets.currency))
     .limit(1);
@@ -389,9 +394,9 @@ export async function getMonthTimeline(
     };
   }
 
-  return convert
-    ? { days, previousCumulativeMinor, largestDay, missingCurrencies: sorted(missing) }
-    : { days, previousCumulativeMinor, largestDay };
+  if (!convert) return { days, previousCumulativeMinor, largestDay };
+  const leftOut = [...missing].filter(([, lastDate]) => lastDate >= monthRange(month).from).map(([code]) => code);
+  return { days, previousCumulativeMinor, largestDay, missingCurrencies: sorted(leftOut) };
 }
 
 type TopCategoryRow = { categoryId: number; categoryName: string; amountMinor: number };
@@ -499,7 +504,7 @@ export async function getMonthInsights(
   }
 
   return {
-    ...(convert ? { missingCurrencies: sorted(missing) } : {}),
+    ...(convert ? { missingCurrencies: sorted(missing.keys()) } : {}),
     incomeMinor,
     expenseMinor,
     netMinor: incomeMinor - expenseMinor,

@@ -12,7 +12,7 @@ import { budgetsNeedConversion } from "@/lib/budgets";
 import { exchangeRatesEnabled } from "@/lib/config";
 import { getGroupScope } from "@/lib/group-scope";
 import { formatMonth, isValidPeriodMonth, monthRange, shiftMonth, todayInZone } from "@/lib/dates";
-import { convertedTotal, tableFor, tableOn } from "@/lib/fx";
+import { convertedTotal, standInDate, tableFor, tableOn } from "@/lib/fx";
 import { formatMoney } from "@/lib/money";
 import {
   monthConversionNotes,
@@ -60,7 +60,8 @@ export default async function OverviewPage({ searchParams }: Props) {
   const lastDate = isCurrentMonth ? today : monthRange(month).to;
   const data = await getDashboard(user.id, { month, balanceOn: lastDate, groupId });
 
-  const held = [...new Set((await listWallets(user.id, { includeArchived: true, groupId })).map((w) => w.currency))];
+  const allWallets = await listWallets(user.id, { includeArchived: true, groupId });
+  const held = [...new Set(allWallets.map((w) => w.currency))];
   const { currency, explicit } =
     data.wallets.length === 0
       ? { currency: null, explicit: false }
@@ -76,15 +77,18 @@ export default async function OverviewPage({ searchParams }: Props) {
           <EmptyState
             icon={<WalletIcon className="size-8" />}
             title={
-              data.recent.length
+              held.length > 0
                 ? "No active wallets"
                 : selected
                   ? `No wallets in ${selected.name}`
                   : "Create your first wallet"
             }
             description={
-              data.recent.length
-                ? "All your wallets are archived. Create a new one or unarchive one from the Wallets page."
+              held.length > 0
+                ? allWallets.every((w) => w.groupArchived)
+                  ? // Hidden with their group: there is no wallet to unarchive, the group is.
+                    "Your wallets are all in archived groups. Create a new one or unarchive a group on the Wallets page."
+                  : `${selected ? `Every wallet in ${selected.name} is` : "All your wallets are"} archived. Create a new one or unarchive one from the Wallets page.`
                 : "A wallet is a bank account, card or cash pocket in one currency. Add one, then start logging income and expenses."
             }
             action={
@@ -129,7 +133,16 @@ export default async function OverviewPage({ searchParams }: Props) {
   const returnHere = overviewHref(month, explicit ? currency : null, maxMonth, "/", view);
   const toRates = ratesHref(returnHere);
   const monthNotes = convert
-    ? monthConversionNotes({ currency, conv: convert, lastDate, held, missing: monthMissing, ratesOn, source: RATES_SOURCE })
+    ? monthConversionNotes({
+        currency,
+        conv: convert,
+        firstDate: monthRange(month).from,
+        lastDate,
+        held,
+        missing: monthMissing,
+        ratesOn,
+        source: RATES_SOURCE,
+      })
     : [];
   const monthNeed = convert ? ratesNeeded(currency, monthMissing, convert, lastDate) : [];
 
@@ -143,11 +156,12 @@ export default async function OverviewPage({ searchParams }: Props) {
     currency,
     missing: total.missing,
     ratesDate: total.usedRates && providerTable ? providerTable.date : null,
-    stale: convert?.rates?.incomplete,
+    stale: standInDate(convert?.rates ?? null, lastDate, lastDate) !== null,
     manual: total.manual,
     source: RATES_SOURCE,
     ratesState: ratesStateOf(ratesOn, providerTable, rates, currency),
   });
+  const totalNeed = ratesNeeded(currency, total.missing, convert ?? null, lastDate);
   const viewParam: Record<string, string> = view === "only" ? { view } : {};
   const href = (code: string) => overviewHref(month, code, maxMonth, "/", view);
 
@@ -229,7 +243,7 @@ export default async function OverviewPage({ searchParams }: Props) {
             )}
           </div>
         </div>
-        <ConversionNotes notes={monthNotes} need={monthNeed} ratesHref={toRates} className="-mt-2" />
+        <ConversionNotes notes={monthNotes} need={monthNeed} ratesHref={ratesHref(returnHere, monthNeed)} className="-mt-2" />
 
         <MonthChart
           month={month}
@@ -282,8 +296,8 @@ export default async function OverviewPage({ searchParams }: Props) {
             totalMinor: total.totalMinor,
             notes: totalNotes,
             approximate: total.usedRates,
-            need: ratesNeeded(currency, total.missing, convert ?? null, lastDate),
-            ratesHref: toRates,
+            need: totalNeed,
+            ratesHref: ratesHref(returnHere, totalNeed),
           }}
           asOf={isCurrentMonth ? undefined : lastDate}
           converted={total.converted}

@@ -1,5 +1,8 @@
+import type { Page } from "@playwright/test";
 import { addDays } from "@/lib/dates";
-import { expect, expectNoHorizontalOverflow, hydrated, test } from "./support/fixtures";
+import { archiveWallet, deleteWallet } from "@/server/wallets";
+import { holdPosts } from "./support/entry-form";
+import { expect, expectNoHorizontalOverflow, holdScripts, hydrated, outdatePage, test } from "./support/fixtures";
 import { seedEntry, seedGroup, seedWallet, todayISO } from "./support/seed";
 
 test("the wallet page shows the balance after each day, and a projected one for a future-dated entry", async ({ signedIn: page, user }) => {
@@ -83,6 +86,24 @@ test.describe("reconcile balance", () => {
     await expect(page).toHaveURL(new RegExp(`/wallets/${bank.id}$`));
   });
 
+  test("FORM-11: the ± button makes the balance negative, and the preview follows @phone", async ({ signedIn: page, user }) => {
+    const card = await seedWallet(user.id, { name: "Card", currency: "EUR" });
+    await page.goto(`/wallets/${card.id}?reconcile=1`);
+    await hydrated(page);
+    const panel = page.getByRole("region", { name: "Reconcile balance" });
+    const input = panel.getByLabel("Actual balance");
+    const minus = panel.getByRole("button", { name: "Minus sign" });
+    await input.fill("12.50");
+    await expect(panel.getByText("This adds income of €12.50.")).toBeVisible();
+    await minus.click();
+    await expect(input).toHaveValue("-12.50");
+    await expect(minus).toHaveAttribute("aria-pressed", "true");
+    await expect(panel.getByText("This adds an expense of €12.50.")).toBeVisible();
+    await expectNoHorizontalOverflow(page);
+    await panel.getByRole("button", { name: "Record adjustment" }).click();
+    await expect(panel.getByRole("status")).toContainText("Added an expense of €12.50");
+  });
+
   test.describe("without JavaScript", () => {
     test.use({ javaScriptEnabled: false });
 
@@ -144,6 +165,30 @@ test.describe("wallet groups", () => {
     await page.getByRole("button", { name: "Unarchive" }).click();
     await expect(page.getByRole("region", { name: /^Groups · 3 groups/ })).toBeVisible();
     await expect(page.getByText(/^Archived groups/)).toHaveCount(0);
+  });
+
+  test("PAGE-9: archiving, unarchiving and deleting a group each say so in the Groups card", async ({ signedIn: page, user }) => {
+    await seedGroup(user.id, "Trips");
+    await page.goto("/wallets");
+    await hydrated(page);
+    page.on("dialog", (d) => d.accept());
+    const groups = page.getByRole("region", { name: /^Groups ·/ });
+    const said = groups.getByRole("status").first();
+    const archive = async () => {
+      await groups.getByRole("button", { name: /^Trips / }).click();
+      await groups.getByRole("button", { name: "Archive Trips" }).click();
+      await expect(said).toHaveText("Archived the group “Trips”.");
+    };
+    await archive();
+    // The row was open: the focus goes to the next one, not to the top of the page.
+    await expect(groups.getByRole("button", { name: /^Personal / })).toBeFocused();
+    await page.getByText("Archived groups · 1").click();
+    await page.getByRole("button", { name: "Unarchive" }).click();
+    await expect(said).toHaveText("Unarchived the group “Trips”.");
+    await archive();
+    await page.getByText("Archived groups · 1").click();
+    await page.getByRole("button", { name: "Delete" }).click();
+    await expect(said).toHaveText("Deleted the group “Trips”.");
   });
 
   test("create a group with two wallets ticked, then move a wallet into another group from its row @phone", async ({ signedIn: page, user }) => {
@@ -210,4 +255,193 @@ test.describe("wallet groups", () => {
     await expect(page.getByRole("region", { name: "Wallets" }).getByRole("link", { name: /^Company card/ })).toBeVisible();
     await expect(page.getByRole("region", { name: "Wallets" }).getByRole("link", { name: /^Bank/ })).toHaveCount(0);
   });
+
+  test("PAGE-7: a group chosen in one tab is the one another tab names and shows, after one refresh", async ({ signedIn: page, context, user }) => {
+    const work = await seedGroup(user.id, "Work");
+    await seedWallet(user.id, { name: "Bank", currency: "EUR" });
+    await seedWallet(user.id, { name: "Company card", currency: "EUR", groupId: work.id });
+    const other = await context.newPage();
+    await page.goto("/wallets");
+    await other.goto("/account");
+    const switcher = (tab: Page) => tab.getByRole("banner").getByRole("combobox");
+    /** The pages a tab has asked the server for from here on, without link prefetches. */
+    const asked = async (tab: Page) => {
+      await hydrated(tab);
+      const paths: string[] = [];
+      tab.on("request", (request) => {
+        const headers = request.headers();
+        if (!headers.rsc || headers["next-router-prefetch"] || headers["next-router-segment-prefetch"]) return;
+        if (request.method() === "GET") paths.push(new URL(request.url()).pathname);
+      });
+      return paths;
+    };
+    const [here, there] = [await asked(page), await asked(other)];
+
+    for (let i = 0; i < 2; i++) {
+      await switcher(other).selectOption({ label: "Work" });
+      await expect(switcher(page)).toHaveValue(String(work.id));
+      await expect(page.getByRole("link", { name: /^Company card/ })).toBeVisible();
+      await expect(page.getByRole("link", { name: /^Bank/ })).toHaveCount(0);
+      await switcher(page).selectOption({ label: "All groups" });
+      await expect(switcher(other)).toHaveValue("");
+    }
+    // One refresh for each change made in the other tab: the tabs do not keep each other busy.
+    expect({ here, there }).toEqual({ here: ["/wallets", "/wallets"], there: ["/account", "/account"] });
+
+    // An entry being typed is left as it is.
+    await page.getByRole("link", { name: "Add transaction" }).click();
+    const note = page.getByRole("dialog", { name: "Add transaction" }).getByRole("textbox", { name: "Note" });
+    await note.fill("half typed");
+    await switcher(other).selectOption({ label: "Work" });
+    await expect(switcher(page)).toHaveValue(String(work.id));
+    await expect(note).toHaveValue("half typed");
+  });
+
+  /** Two groups with one wallet each, "Alpha card" and "Beta card", and the first tab on /wallets with Alpha chosen. */
+  async function alphaChosen(page: Page, userId: number) {
+    for (const name of ["Alpha", "Beta"]) {
+      const { id: groupId } = await seedGroup(userId, name);
+      const card = await seedWallet(userId, { name: `${name} card`, currency: "EUR", groupId });
+      await seedEntry(userId, { walletId: card.id, kind: "expense", category: "Food", amountMinor: 1_000 });
+    }
+    await page.goto("/wallets");
+    await hydrated(page);
+    await page.getByRole("banner").getByRole("combobox").selectOption({ label: "Alpha" });
+    await expect(page.getByRole("link", { name: /^Beta card/ })).toHaveCount(0);
+  }
+  const shown = (tab: Page) => tab.getByRole("banner").getByRole("combobox").locator("option:checked");
+
+  test("R2-PAGE-1: a tab still loading while another one changes the group names the group its pages are about", async ({ signedIn: page, context, user }) => {
+    await alphaChosen(page, user.id);
+    const other = await context.newPage();
+    const arrive = await holdScripts(other);
+    await other.goto("/wallets", { waitUntil: "commit" });
+    await expect(shown(other)).toHaveText("Alpha");
+    await page.getByRole("banner").getByRole("combobox").selectOption({ label: "Beta" });
+    await expect(page.getByRole("link", { name: /^Beta card/ })).toBeVisible();
+    arrive();
+    await hydrated(other);
+    await expect(shown(other)).toHaveText("Beta");
+    await expect(other.getByRole("link", { name: /^Beta card/ })).toBeVisible();
+    await expect(shown(page)).toHaveText("Beta");
+  });
+
+  test("R2-PAGE-2: after Back to a page that is loaded again the switcher names the group the page is about", async ({ signedIn: page, user }) => {
+    await alphaChosen(page, user.id);
+    // Two whole page loads with Alpha (a bookmark, a typed address), and Beta chosen on the second page.
+    await page.goto("/wallets");
+    await hydrated(page);
+    await page.goto("/transactions");
+    await hydrated(page);
+    await page.getByRole("banner").getByRole("combobox").selectOption({ label: "Beta" });
+    await expect(page.getByText("Beta card").first()).toBeVisible();
+    await page.goBack();
+    await hydrated(page);
+    await expect(page.getByRole("link", { name: /^Beta card/ })).toBeVisible();
+    await expect(page.getByRole("link", { name: /^Alpha card/ })).toHaveCount(0);
+    await expect(shown(page)).toHaveText("Beta");
+  });
+});
+
+test.describe("after an update of the app", () => {
+  test.use({ allowConsoleErrors: [/Failed to load resource/] });
+  test("WEB-17: a form says why it is refused, and keeps what was typed", async ({ signedIn: page }) => {
+    await page.goto("/wallets/new");
+    await hydrated(page);
+    const name = page.getByLabel("Name", { exact: true });
+    await name.fill("Bank");
+    await outdatePage(page);
+    await page.getByRole("button", { name: "Create wallet" }).click();
+    await expect(page.getByRole("main").getByRole("alert")).toHaveText(
+      "The app has been updated since this page was opened, so nothing was saved. Reload the page and try again.",
+    );
+    await expect(name).toHaveValue("Bank");
+  });
+});
+
+test.describe("an answer that comes late", () => {
+  test("R4-5: a group's name being typed keeps the focus when the one before it is saved", async ({ signedIn: page, user }) => {
+    await seedGroup(user.id, "Business");
+    await page.goto("/wallets");
+    await hydrated(page);
+    const groups = page.getByRole("region", { name: /^Groups ·/ });
+    await groups.getByRole("button", { name: /^Business / }).click();
+    await page.getByLabel("Name of “Business”").fill("Firm");
+    const release = await holdPosts(page);
+    await page.keyboard.press("Enter");
+    await groups.getByRole("button", { name: /^Personal / }).click();
+    const name = page.getByLabel("Name of “Personal”");
+    await name.click();
+    await page.keyboard.press("End");
+    await page.keyboard.type("A");
+    release();
+    await expect(groups.getByRole("button", { name: /^Firm / })).toBeVisible();
+    await page.keyboard.type("B");
+    await expect(name).toHaveValue("PersonalAB");
+  });
+
+  test("R4-1: a group's row opened again while its save runs shows the new name and colour", async ({ signedIn: page, user }) => {
+    await seedGroup(user.id, "Business");
+    await page.goto("/wallets");
+    await hydrated(page);
+    const row = page.getByRole("region", { name: /^Groups ·/ }).getByRole("button", { name: /^(Business|Firm) / });
+    await row.click();
+    const panel = page.getByRole("region", { name: /^Edit / });
+    await panel.getByLabel("Name of “Business”").fill("Firm");
+    await panel.getByTitle("Teal").click();
+    const release = await holdPosts(page);
+    await panel.getByRole("button", { name: "Save", exact: true }).click();
+    await row.click();
+    await row.click();
+    release();
+    await expect(panel.getByLabel("Name of “Firm”")).toHaveValue("Firm");
+    await expect(panel.getByRole("radio", { name: "Teal" })).toBeChecked();
+  });
+
+  test("R4-5: an archive refused after its menu was closed is said over the page @phone", async ({ signedIn: page, user }) => {
+    const cash = await seedWallet(user.id, { name: "Cash", currency: "EUR" });
+    await page.goto(`/wallets/${cash.id}`);
+    await hydrated(page);
+    page.on("dialog", (d) => d.accept());
+    await page.getByRole("button", { name: "More actions for Cash" }).click();
+    const release = await holdPosts(page);
+    await page.getByRole("menuitem", { name: "Archive" }).click();
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("menu")).toHaveCount(0);
+    await deleteWallet(user.id, cash.id); // in another tab
+    release();
+    const said = page.getByRole("alert").filter({ hasText: "Cash" });
+    await expect(said).toHaveText("The wallet “Cash” was not archived. Wallet not found.");
+    await expect(said).toBeInViewport({ ratio: 1 });
+    await page.getByRole("button", { name: "Dismiss" }).click();
+    await expect(said).toHaveCount(0);
+  });
+
+  test("R4-5: so is an unarchive refused after the page was left", async ({ signedIn: page, user }) => {
+    const old = await seedWallet(user.id, { name: "Old", currency: "EUR" });
+    await archiveWallet(user.id, old.id);
+    await page.goto("/wallets");
+    await hydrated(page);
+    const release = await holdPosts(page);
+    await page.getByRole("button", { name: "Unarchive" }).click();
+    await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Reports" }).click();
+    await deleteWallet(user.id, old.id); // in another tab
+    release();
+    await expect(page).toHaveURL(/\/reports/);
+    await expect(page.getByRole("alert").filter({ hasText: "Old" })).toHaveText(
+      "The wallet “Old” was not unarchived. Wallet not found.",
+    );
+  });
+});
+
+test("R3-6: “Move here” with nothing ticked puts the focus on the wallets, which read the error out", async ({ signedIn: page, user }) => {
+  await seedWallet(user.id, { name: "Cash", currency: "EUR" });
+  await seedGroup(user.id, "Side");
+  await page.goto("/wallets");
+  await hydrated(page);
+  await page.getByRole("button", { name: /^Side\b/ }).click();
+  await page.getByRole("button", { name: "Move here" }).press("Enter");
+  const cash = page.getByRole("list", { name: "Wallets to move to Side" }).getByRole("checkbox", { name: /^Cash/ });
+  await expect(cash).toBeFocused();
+  await expect(cash).toHaveAccessibleDescription("Choose at least one wallet.");
 });

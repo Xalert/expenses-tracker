@@ -211,13 +211,20 @@ export async function buildBackup(userId: number, now: Date = new Date()): Promi
 /**
  * The "Wallets & categories" context file: every wallet (name, currency, archived, group) and category (name, kind, archived) of the
  * account, in creation order, and nothing else (no ids, balances or transactions). Made for companion tools such as
- * the Statement Importer artifact.
+ * the Statement Importer artifact, which offers the wallets that are not archived: so a wallet counts as archived when
+ * its group is too, because an import can add nothing to it either.
  */
 export async function buildContext(userId: number, now: Date = new Date()): Promise<ContextExport> {
   const db = await getDb();
   return await db.transaction(async (tx) => {
     const walletRows = await tx
-      .select({ name: wallets.name, currency: wallets.currency, archivedAt: wallets.archivedAt, group: walletGroups.name })
+      .select({
+        name: wallets.name,
+        currency: wallets.currency,
+        archivedAt: wallets.archivedAt,
+        group: walletGroups.name,
+        groupArchivedAt: walletGroups.archivedAt,
+      })
       .from(wallets)
       .innerJoin(walletGroups, eq(walletGroups.id, wallets.groupId))
       .where(eq(wallets.userId, userId))
@@ -232,7 +239,12 @@ export async function buildContext(userId: number, now: Date = new Date()): Prom
       kind: CONTEXT_KIND,
       version: CONTEXT_VERSION,
       exportedAt: now.toISOString(),
-      wallets: walletRows.map((w) => ({ name: w.name, currency: w.currency, archived: w.archivedAt !== null, group: w.group })),
+      wallets: walletRows.map((w) => ({
+        name: w.name,
+        currency: w.currency,
+        archived: w.archivedAt !== null || w.groupArchivedAt !== null,
+        group: w.group,
+      })),
       categories: categoryRows.map((c) => ({ name: c.name, kind: c.kind, archived: c.archivedAt !== null })),
     };
   }, SNAPSHOT);
@@ -369,10 +381,14 @@ export async function buildTransactionsCsv(userId: number, filters: CsvExportFil
       filters.walletId !== undefined ? w.id === filters.walletId : filters.groupId === undefined || w.groupId === filters.groupId;
     // In a CSV a wallet *is* its name + currency, so same-named wallets of one currency share one wallet row: the
     // initial balances are summed (the merged wallet keeps the total) and it is archived only when all of them are (on
-    // the latest date).
+    // the latest date). An import takes a wallet's balance from the first file that names it, so the exports of two months
+    // must describe it alike: all of them in the scope count, also those without a row here, and none outside it; when a
+    // transfer names one and there is none in the scope, all of that name do.
+    const described = new Set(walletRows.filter((w) => usedWallets.has(w.id) || (scopeOnly && inScope(w))).map(keyOf));
+    const scoped = new Set(walletRows.filter(inScope).map(keyOf));
     const byKey = new Map<string, (typeof walletRows)[number][]>();
     for (const w of walletRows) {
-      if (!usedWallets.has(w.id) && !(scopeOnly && inScope(w))) continue;
+      if (!described.has(keyOf(w)) || (scoped.has(keyOf(w)) && !inScope(w))) continue;
       byKey.set(keyOf(w), [...(byKey.get(keyOf(w)) ?? []), w]);
     }
     const walletLines = [...byKey.values()].map((same) => {

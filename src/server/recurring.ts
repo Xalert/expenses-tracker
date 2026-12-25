@@ -86,6 +86,11 @@ export type RecurringUpdateInput = {
   interval: number;
   /** The next occurrence. Changing it (or the frequency / interval) restarts the schedule from it. */
   nextDate: string;
+  /**
+   * The next date the form was opened with. A `nextDate` equal to it was left alone, so the rule keeps its own, which
+   * may have moved on while the form was open (the entry of that day is made).
+   */
+  shownNextDate?: string;
   endDate?: string | null;
 };
 
@@ -429,7 +434,8 @@ export async function createRecurringEntry(
  * the entry rules (an archived wallet / group / category only when the rule already uses it; the category keeps the
  * rule's kind). Keeping the frequency, interval and next date keeps the schedule's anchor (`startDate`); changing any
  * of them restarts the schedule at the new `nextDate`, which must then be today or later. An end date before the next
- * date ends the rule. Then, as everywhere, the occurrences due by `today` are created.
+ * date ends the rule; an ended rule given a next date runs again, even if it was paused when it ended. Then, as
+ * everywhere, the occurrences due by `today` are created.
  */
 export async function updateRecurring(
   userId: number,
@@ -465,9 +471,15 @@ export async function updateRecurring(
       throw new ServiceError("VALIDATION", `“${category.name}” is archived. Choose another category.`, "categoryId");
     }
 
-    const sameSchedule =
-      frequency === rule.frequency && interval === rule.interval && input.nextDate === rule.nextDate;
-    if (!sameSchedule && input.nextDate < today) {
+    const sameRepeat = frequency === rule.frequency && interval === rule.interval;
+    // The date as the form showed it is no choice of the user's, and it may be over by now. The rule has moved on: every
+    // request runs it first, so on the day shown that entry is already made, and restarting from it would make it twice.
+    // Or it is paused, and its next date stays where it was.
+    const movedOn =
+      input.nextDate === input.shownNextDate &&
+      (input.nextDate !== rule.nextDate || (rule.pausedAt !== null && input.nextDate < today));
+    const sameSchedule = sameRepeat && (movedOn || input.nextDate === rule.nextDate);
+    if (!sameSchedule && !movedOn && input.nextDate < today) {
       throw new ServiceError(
         "VALIDATION",
         "Choose today or a later date: entries already made are not changed.",
@@ -476,10 +488,15 @@ export async function updateRecurring(
     }
     const startDate = sameSchedule ? rule.startDate : input.nextDate;
     const endDate = assertEndDate(input.endDate, startDate);
-    const nextDate = firstOccurrenceOnOrAfter({ frequency, interval, startDate, endDate }, input.nextDate);
+    const schedule = { frequency, interval, startDate, endDate };
+    let nextDate: string | null;
+    if (!movedOn) nextDate = firstOccurrenceOnOrAfter(schedule, input.nextDate);
+    else if (sameRepeat && rule.nextDate !== null) nextDate = firstOccurrenceOnOrAfter(schedule, rule.nextDate);
+    else nextDate = occurrenceAfter(schedule, today);
+    const pausedAt = rule.nextDate === null ? null : rule.pausedAt;
     await tx
       .update(recurringTransactions)
-      .set({ walletId, categoryId, amountMinor, note, frequency, interval, startDate, endDate, nextDate })
+      .set({ walletId, categoryId, amountMinor, note, frequency, interval, startDate, endDate, nextDate, pausedAt })
       .where(and(eq(recurringTransactions.id, rule.id), eq(recurringTransactions.userId, userId)));
     await catchUpRule(tx, userId, rule.id, today, MAX_OCCURRENCES_PER_RUN);
   });

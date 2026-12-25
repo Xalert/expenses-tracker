@@ -17,7 +17,8 @@
  * read, like `npm run db:reset -- --yes` does (both use `mayBeDefaultDevDatabase` below).
  */
 import { randomBytes, scrypt } from "node:crypto";
-import { pathToFileURL } from "node:url";
+import { realpathSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 
 // Keep in step with src/lib/password.ts and src/lib/constants.ts (tests compare them).
 const N = 16384;
@@ -204,7 +205,8 @@ async function main(argv) {
   }
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+// Started directly, also by a path through a symlinked folder (import.meta.url is the real path).
+if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
   main(process.argv.slice(2)).then(
     (code) => process.exit(code),
     (err) => {

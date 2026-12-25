@@ -109,7 +109,7 @@ const row = (over: Partial<TransactionView>): TransactionView => ({
 describe("tag pills on day-list rows", () => {
   const render = (items: TransactionView[]) =>
     renderToStaticMarkup(
-      <InlineEditProvider wallets={[]} categories={[]} today={TODAY} returnTo="/transactions">
+      <InlineEditProvider userId={1} wallets={[]} categories={[]} today={TODAY} timeZone={null} returnTo="/transactions">
         <DayList items={items} today={TODAY} returnTo="/transactions" />
       </InlineEditProvider>,
     );

@@ -33,17 +33,19 @@ export function isNewEntryShortcut(e: ShortcutEvent): boolean {
 }
 
 /**
- * "[" = the previous month, "]" = the next one, "t" / "T" = back to this month (Shift is not a modifier here: some
- * layouts need it for the brackets, and Caps Lock gives "T"). Same guards as N.
+ * "[" = the previous month, "]" = the next one, "t" / "T" = back to this month. Same guards as N, but what a layout needs
+ * to write the brackets is no modifier: Shift, or AltGr (which Windows reports as Ctrl+Alt) and a Mac's Option on a
+ * German, French, Spanish or Italian keyboard.
  */
 export function monthStepShortcut(e: ShortcutEvent): "prev" | "next" | "current" | null {
-  if (!plainKey(e, (k) => k === "[" || k === "]" || k === "t" || k === "T")) return null;
-  return e.key === "[" ? "prev" : e.key === "]" ? "next" : "current";
+  if (plainKey(e, (k) => k === "t" || k === "T")) return "current";
+  if (!plainKey(e, (k) => k === "[" || k === "]", e.altKey)) return null;
+  return e.key === "[" ? "prev" : "next";
 }
 
-function plainKey(e: ShortcutEvent, matches: (key: string) => boolean): boolean {
+function plainKey(e: ShortcutEvent, matches: (key: string) => boolean, altWritesIt = false): boolean {
   if (!matches(e.key)) return false;
-  if (e.altKey || e.ctrlKey || e.metaKey || e.repeat || e.isComposing || e.defaultPrevented) return false;
+  if ((!altWritesIt && (e.altKey || e.ctrlKey)) || e.metaKey || e.repeat || e.isComposing || e.defaultPrevented) return false;
   const target = e.target as ElementLike | null;
   if (!target) return true;
   if (target.isContentEditable) return false;

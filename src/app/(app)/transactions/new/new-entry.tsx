@@ -39,14 +39,15 @@ export async function NewEntry({
         headingLevel={variant === "dialog" ? 3 : 2}
         title="Create a wallet first"
         description="Transactions belong to a wallet — cash, a bank account, a card. Add one to start tracking."
-        action={<LinkButton href="/wallets/new">Create a wallet</LinkButton>}
+        // From the dialog, in its place in the history, like every link that leaves it (see `EntryForm`).
+        action={<LinkButton href="/wallets/new" replace={variant === "dialog"}>Create a wallet</LinkButton>}
       />
     );
     return variant === "dialog" ? empty : <Card>{empty}</Card>;
   }
 
   const kindParam = param(searchParams.kind);
-  const kind = KINDS.includes(kindParam as EntryKind) ? (kindParam as EntryKind) : "expense";
+  const askedKind = KINDS.find((k) => k === kindParam);
   const walletParam = parseId(searchParams.wallet);
   // A `wallet` param wins; else the first active wallet of the selected group, if it has one.
   const { selected } = await getGroupScope();
@@ -57,23 +58,29 @@ export async function NewEntry({
   const repeatParam = param(searchParams.repeat);
   const categories = await categoryOptions(userId);
   // "Duplicate": `?from=<id>` wins over `kind` / `wallet`.
-  const copied = await duplicateInitial(userId, parseId(searchParams.from), today, { wallets, categories });
+  const from = parseId(searchParams.from);
+  const copied = await duplicateInitial(userId, from, today, { wallets, categories });
   return (
     <EntryForm
-      // A different source (or none) is a different form: its defaults apply on mount only.
-      key={copied ? `from-${param(searchParams.from)}` : "new"}
+      // A different source (or none) is a different form: its defaults apply on mount only. By the link, not by the entry:
+      // that may be deleted while the next one is being typed ("Keep open for another").
+      key={from ? `from-${from}` : "new"}
       variant={variant}
       wallets={wallets}
       categories={categories}
       tags={await tagOptions(userId)}
-      initial={copied ?? { kind, walletId, fromWalletId: walletId, date: today }}
+      initial={copied ?? { kind: askedKind ?? "expense", walletId, fromWalletId: walletId, date: today }}
       today={today}
+      timeZone={user.timeZone}
       transactionAction={createTransactionAction}
       transferAction={createTransferAction}
       returnTo={returnTo}
       canTransfer={wallets.length >= 2}
-      // Dialog and full page share the draft "Manage categories" keeps.
-      draftKey="new"
+      // Dialog and full page share the draft "Manage categories" keeps. A copy has none: it would show the values of
+      // whatever was typed before instead of the entry's.
+      draftKey={copied ? undefined : `${userId}:new`}
+      // "Income" on a wallet's page is an income of that wallet, whatever was left behind for another.
+      asked={askedKind && `${askedKind}:${walletParam ?? ""}`}
       // `?repeat=monthly` (the "New" button of /recurring) preselects Repeat.
       repeat={{ frequency: isFrequency(repeatParam) ? repeatParam : "never" }}
       // Without JavaScript the kind switch is links to this page (the dialog never shows without scripts).

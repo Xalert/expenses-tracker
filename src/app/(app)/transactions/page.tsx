@@ -8,7 +8,6 @@ import { DayList } from "@/components/transactions/day-list";
 import { DayStrip } from "@/components/transactions/day-strip";
 import { FilterChips } from "@/components/transactions/filter-chips";
 import { MonthLinks } from "@/components/transactions/month-links";
-import { MonthStepShortcut } from "@/components/transactions/month-step-shortcut";
 import { InlineEditProvider } from "@/components/transactions/inline-edit";
 import { NoScriptFilters } from "@/components/transactions/no-script-filters";
 import {
@@ -70,7 +69,7 @@ export default async function TransactionsPage({
   // A no-JS GET form leaves empty fields in the URL (`?q=`, `?wallet=`) and repeats the keys of a multiple select
   // (`?category=1&category=2`): show the same list under its clean URL (`?category=1,2`). The bulk result rides along.
   if (hasEmptyParams(sp) || hasRepeatedParams(sp)) {
-    const done = typeof sp.done === "string" && sp.done ? `done=${encodeURIComponent(sp.done)}` : "";
+    const done = typeof sp.done === "string" && sp.done.trim() ? `done=${encodeURIComponent(sp.done)}` : "";
     const clean = listHref(params);
     redirect(done ? `${clean}${clean.includes("?") ? "&" : "?"}${done}` : clean);
   }
@@ -102,7 +101,9 @@ export default async function TransactionsPage({
   const walletFilter = await resolveWalletFilter(user.id, params.wallet, wallets);
   // Archived categories included: they filter history, and a row that uses one keeps it in its editor.
   const categories = await listCategories(user.id, undefined, { includeArchived: true });
-  const anyAtAll = total > 0 || (await listTransactions(user.id, { limit: 1, groupId })).total > 0;
+  // Within the group, as the list is; a wallet filter wins over it here too, or an empty group would hide the chips.
+  const anyAtAll =
+    total > 0 || (await listTransactions(user.id, { limit: 1, groupId: params.wallet ? undefined : groupId })).total > 0;
   const totals = await listDayTotals(user.id, filters, [...new Set(items.map((t) => t.date))]);
 
   // The day strip: only when one month is in view (or one day of it is selected).
@@ -126,7 +127,7 @@ export default async function TransactionsPage({
       const timeline = await getMonthTimeline(user.id, {
         month: strip.month,
         currency,
-        walletId: walletFilter?.id,
+        walletId: params.wallet, // also one that does not exist: nothing, like the list
         categoryIds: filters.categoryIds,
         tagIds: filters.tagIds,
         minAmount: filters.minAmount,
@@ -143,6 +144,7 @@ export default async function TransactionsPage({
         ? monthConversionNotes({
             currency,
             conv: convert,
+            firstDate: monthRange(strip.month).from,
             lastDate,
             held,
             missing,
@@ -150,6 +152,7 @@ export default async function TransactionsPage({
             source: RATES_SOURCE,
           })
         : [];
+      const need = convert ? ratesNeeded(currency, missing, convert, lastDate) : [];
       stripNode = (
         <DayStrip
           month={strip.month}
@@ -184,8 +187,8 @@ export default async function TransactionsPage({
           notes={
             <ConversionNotes
               notes={notes}
-              need={convert ? ratesNeeded(currency, missing, convert, lastDate) : []}
-              ratesHref={toRates}
+              need={need}
+              ratesHref={ratesHref(currentHref, need)}
               className="mt-1"
             />
           }
@@ -203,7 +206,7 @@ export default async function TransactionsPage({
     id: w.id,
     name: w.name,
     currency: w.currency,
-    archived: w.archivedAt !== null,
+    archived: w.archivedAt !== null || w.groupArchived,
   }));
   // The row editors offer every wallet (a transfer can cross groups), not just the selected group's.
   const editWalletOptions = toWalletOptions(
@@ -344,12 +347,6 @@ export default async function TransactionsPage({
         </noscript>
       )}
 
-      <MonthStepShortcut
-        prevHref={months?.prev?.href ?? null}
-        nextHref={months?.next.href ?? null}
-        currentHref={currentMonthHref}
-      />
-
       {stripNode}
 
       {resultMessage && <BulkResult message={resultMessage} />}
@@ -358,9 +355,14 @@ export default async function TransactionsPage({
         <Card>{empty}</Card>
       ) : selecting ? (
         <BulkEditProvider
+          // Other filters or another group make another list: the ticks, "all matching" and a pending confirmation start
+          // over. Not the page number ("all matching" spans the pages) nor the strip's currency (not a filter).
+          key={`${groupId ?? ""} ${listHref(params, { page: 1, select: undefined, currency: undefined, view: undefined })}`}
           action={bulkEditAction}
           preselectAll={params.select === "page"}
           list={listHref(params, { select: undefined }).split("?")[1] ?? ""}
+          group={String(groupId ?? "")}
+          thisMonth={thisMonth}
           shown={items.length}
           total={total}
           categories={categories.filter((c) => !c.archivedAt).map((c) => ({ id: c.id, name: c.name, kind: c.kind }))}
@@ -372,10 +374,12 @@ export default async function TransactionsPage({
         </BulkEditProvider>
       ) : (
         <InlineEditProvider
+          userId={user.id}
           wallets={editWalletOptions}
           categories={categoryOptions}
           tags={editTagOptions}
           today={today}
+          timeZone={user.timeZone}
           returnTo={currentHref}
         >
           <DayList items={items} totals={totals} today={today} returnTo={currentHref} />

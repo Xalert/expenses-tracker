@@ -1,18 +1,19 @@
 "use client";
 
-import { useActionState } from "react";
 import { Field, Input, SubmitButton } from "@/components/ui";
-import { initialFormState } from "@/lib/form";
+import { useActionDone } from "@/components/ui/use-action-done";
+import { useFocusInvalid } from "@/components/ui/use-focus-invalid";
 import { deleteAccountAction } from "./actions";
 import { FormStatus, resultKey } from "./form-status";
 
 /** Delete the account: the current password plus the user ID typed out. Success redirects to /login. */
 export function DeleteAccountForm({ username }: { username: string }) {
-  const [state, formAction] = useActionState(deleteAccountAction, initialFormState);
+  const [state, formAction] = useActionDone(deleteAccountAction, ["Your account", "deleted"]);
+  const formRef = useFocusInvalid(state);
   const err = state.fieldErrors ?? {};
 
   return (
-    <form key={resultKey(state)} action={formAction} className="space-y-5" noValidate>
+    <form key={resultKey(state)} ref={formRef} action={formAction} className="space-y-5" noValidate>
       <FormStatus state={state} />
       <p className="text-sm text-foreground">
         This deletes your account and all of its wallets, entries, transfers, categories and groups, and signs you out

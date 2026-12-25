@@ -13,7 +13,7 @@ live. To just run the app, use the Compose quick start in the [README](../README
 
 ## Run it
 
-Requires Node 20.9+ (developed on Node 26) and Docker (for the development database). Install the dependencies and
+Requires Node 22.12+ (developed on Node 26) and Docker (for the development database). Install the dependencies and
 start PostgreSQL 17 in Docker (`compose.dev.yaml`, on `127.0.0.1:5433`, data in a named volume):
 
 ```bash
@@ -24,7 +24,7 @@ npm install
 npm run db:up
 ```
 
-Try it with demo data. This seeds the `expenses_demo` database with a demo user, five wallets and two months of
+Try it with demo data. This seeds the `expenses_demo` database with a demo user, six wallets and two months of
 sample data (only if it is not there yet) and starts the dev server on it at http://localhost:3000:
 
 ```bash
@@ -149,8 +149,8 @@ npx playwright show-report
 ```
 
 `E2E_DATABASE_URL` points the suite at an existing database instead of starting one (CI's service container); its
-name must contain `e2e`, since the suite empties it. CI runs the suite in `.github/workflows/e2e.yml` and uploads the
-report when a test fails.
+name must contain `e2e`, since the suite empties it. CI runs the suite in `.github/workflows/e2e.yml`, split in three
+parts that run side by side (`--shard=1/3` and so on), and uploads the report of a part in which a test fails.
 
 ## Make shortcuts
 

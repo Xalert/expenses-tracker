@@ -12,7 +12,8 @@ export default async function NewTransactionPage({ searchParams }: { searchParam
   const sp = await searchParams;
 
   return (
-    <div className="mx-auto max-w-2xl">
+    // `data-add-page`: no Add button (globals.css) and no N here, which would open an empty form over this one.
+    <div className="mx-auto max-w-2xl" data-add-page="">
       <PageHeader title="Add transaction" />
       <NewEntry user={user} searchParams={sp} returnTo={safeReturnTo(sp.returnTo)} />
     </div>

@@ -6,6 +6,7 @@ import { categories, tags, transactions, transactionTags, wallets, type Category
 import { isValidDate, isValidMonth, monthRange } from "@/lib/dates";
 import { ServiceError } from "@/lib/errors";
 import { isGroupColor, type GroupColor } from "@/lib/group-colors";
+import { storableText } from "@/lib/text";
 import { amountConditions } from "./_filters";
 import { assertDate, assertId, assertPositiveAmount, isPgId, normalizeNote } from "./_validate";
 import { loadEntryTags, normalizeTagList, setEntryTags } from "./tags";
@@ -216,7 +217,7 @@ export function filterConditions(userId: number, f: TransactionFilters): SQL {
     if (!isValidDate(f.to)) throw new ServiceError("VALIDATION", "Invalid end date.", "to");
     conds.push(lte(transactions.date, f.to));
   }
-  const q = f.q?.trim();
+  const q = storableText(f.q ?? "").trim();
   if (q) {
     // Note, category name or a tag name; transfer legs have neither of the last two, so they match on their note.
     const pattern = `%${escapeLike(q)}%`;
@@ -348,7 +349,7 @@ export async function validateTransactionInput(
 
 export async function createTransaction(userId: number, input: TransactionInput): Promise<TransactionView> {
   const db = await getDb();
-  const id = await db.transaction(async (tx) => {
+  return await db.transaction(async (tx) => {
     const v = await validateTransactionInput(userId, input, tx);
     const tagNames = input.tags === undefined ? [] : normalizeTagList(input.tags);
     const [row] = await tx
@@ -356,9 +357,8 @@ export async function createTransaction(userId: number, input: TransactionInput)
       .values({ userId, ...v, transferId: null })
       .returning({ id: transactions.id });
     if (tagNames.length > 0) await setEntryTags(userId, row.id, tagNames, tx);
-    return row.id;
+    return (await getTransaction(userId, row.id, tx))!; // in here: once committed, another request can delete it
   });
-  return (await getTransaction(userId, id))!;
 }
 
 async function getEditableRow(userId: number, id: number, tx: DBOrTx) {
@@ -383,17 +383,20 @@ async function getEditableRow(userId: number, id: number, tx: DBOrTx) {
 /** Update an expense/income. Rejects transfer legs. */
 export async function updateTransaction(userId: number, id: number, input: TransactionInput): Promise<TransactionView> {
   const db = await getDb();
-  await db.transaction(async (tx) => {
+  return await db.transaction(async (tx) => {
     const existing = await getEditableRow(userId, id, tx);
     const v = await validateTransactionInput(userId, input, tx, existing);
     const tagNames = input.tags === undefined ? undefined : normalizeTagList(input.tags);
-    await tx
+    const updated = await tx
       .update(transactions)
       .set(v)
-      .where(and(eq(transactions.id, id), eq(transactions.userId, userId)));
+      .where(and(eq(transactions.id, id), eq(transactions.userId, userId)))
+      .returning({ id: transactions.id });
+    // Deleted by another request since `getEditableRow` read it.
+    if (updated.length === 0) throw new ServiceError("NOT_FOUND", "Transaction not found.");
     if (tagNames !== undefined) await setEntryTags(userId, id, tagNames, tx);
+    return (await getTransaction(userId, id, tx))!; // in here: once committed, another request can delete it
   });
-  return (await getTransaction(userId, id))!;
 }
 
 /** Delete an expense/income. Rejects transfer legs. */

@@ -3,8 +3,8 @@
 
 import { MONTH_LABELS } from "./calendar";
 import { isValidCurrency } from "./currencies";
-import { formatDate, isValidMonth, monthRange } from "./dates";
-import { RATES_BASE, tableFor, tableOn, type Conversion, type RateTable } from "./fx";
+import { addDays, formatDate, isValidMonth, monthRange } from "./dates";
+import { RATES_BASE, rateGap, standInDate, tableFor, tableOn, type Conversion, type RateGap, type RateTable } from "./fx";
 import { safeReturnTo } from "./return-to";
 
 /** "October" for "2026-10". */
@@ -174,15 +174,50 @@ export function walletsTotalNotes(opts: {
 }
 
 /**
- * The lines under a converted month figure (Overview heading, /transactions day strip, /categories). `lastDate` is
- * the last day the figures cover (the month's end, today for the current month); `held` the currencies in view.
- * Says what the figures were converted with ("· <source>", the user's own rates), that the provider could not be
- * reached ("rates from <date>" — the latest stored day, which then stands in for the later days), and what was
- * left out.
+ * The `missing` currencies that do convert on some of the days up to `lastDate`: only their entries on the days of the
+ * gap were left out. Typically an own rate that starts inside the month shown or the period it is compared with, a
+ * currency that the provider stopped quoting, or an outage before the first stored day. Grouped by what the note says.
+ */
+function partlyLeftOut(
+  currency: string,
+  missing: readonly string[],
+  conv: Conversion,
+  lastDate: string,
+): (RateGap & { leftOut: string[] })[] {
+  const groups = new Map<string, RateGap & { leftOut: string[] }>();
+  for (const c of missing) {
+    const gap = rateGap(conv, c, currency, lastDate);
+    if (!gap) continue;
+    const key = `${gap.outage ? "outage" : gap.code} ${gap.from} ${gap.until}`;
+    const group = groups.get(key);
+    if (group) group.leftOut.push(c);
+    else groups.set(key, { ...gap, leftOut: [c] });
+  }
+  return [...groups.values()];
+}
+
+/** "No exchange rate for KWD before 24 Dec 2026. Not included: KWD entries before that day." */
+function gapNote({ code, from, until, outage, leftOut }: RateGap & { leftOut: string[] }): string {
+  const entries = `Not included: ${leftOut.join(", ")} entries`;
+  if (outage && until) return `Exchange rates before ${formatDate(until)} are not available now. ${entries} before that day.`;
+  if (from && until) {
+    return `No exchange rate for ${code} from ${formatDate(from)} to ${formatDate(addDays(until, -1))}. ${entries} of those days.`;
+  }
+  if (from) return `No exchange rate for ${code} from ${formatDate(from)} on. ${entries} from that day on.`;
+  return `No exchange rate for ${code} before ${formatDate(until!)}. ${entries} before that day.`;
+}
+
+/**
+ * The lines under a converted month figure (Overview heading, /transactions day strip, /categories) or year figure
+ * (/reports). The figures cover `firstDate` to `lastDate` (the period's end, today for the current one); `held` are
+ * the currencies in view. Says what the figures were converted with ("· <source>", the user's own rates), that the
+ * provider could not be reached ("rates from <date>": the stored day that stands in for later ones), and what was
+ * left out: a currency without a rate, or only its entries on the days it had none.
  */
 export function monthConversionNotes(opts: {
   currency: string;
   conv: Conversion;
+  firstDate: string;
   lastDate: string;
   held: readonly string[];
   missing: readonly string[];
@@ -197,13 +232,14 @@ export function monthConversionNotes(opts: {
   const notes: string[] = [];
   if (provider) notes.push(`All wallets, converted at each day's rate · ${opts.source}`);
   else if (manual.length > 0) notes.push("All wallets, converted at your own rates");
-  if (provider && opts.conv.rates?.incomplete) {
-    notes.push(`Exchange rates could not be updated: rates from ${formatDate(provider.date)} stand in for later days.`);
-  }
+  const standIn = standInDate(opts.conv.rates, opts.firstDate, opts.lastDate);
+  if (standIn) notes.push(`Exchange rates could not be updated: rates from ${formatDate(standIn)} stand in for later days.`);
+  const partly = partlyLeftOut(opts.currency, opts.missing, opts.conv, opts.lastDate);
+  notes.push(...partly.map(gapNote));
   notes.push(
     ...walletsTotalNotes({
       currency: opts.currency,
-      missing: opts.missing,
+      missing: opts.missing.filter((c) => !partly.some((g) => g.leftOut.includes(c))),
       ratesDate: null,
       source: opts.source,
       ratesState: ratesStateOf(opts.ratesOn, provider, table, opts.currency),
@@ -214,19 +250,31 @@ export function monthConversionNotes(opts: {
 }
 
 /**
- * The currencies to offer a rate for on /rates when `missing` were left out of a view in `currency`: `currency`
- * itself when it has no rate on `date` (every other currency is then missing because of it), else the missing ones.
- * Never the provider's base, which needs no rate.
+ * The currencies to offer a rate for on /rates when `missing` were left out of a view in `currency` that ends on
+ * `date`: whichever of the two had no rate (`rateGap`; `currency` itself when it has none at all, every other one is
+ * then missing because of it). None for what only an outage left out, and never the provider's base.
  */
 export function ratesNeeded(currency: string, missing: readonly string[], conv: Conversion | null, date: string): string[] {
-  if (missing.length === 0) return [];
   const table = tableFor(conv, date);
   const targetKnown = currency === RATES_BASE || (table !== null && (table.base === currency || table.rates[currency] !== undefined));
-  return (targetKnown ? missing : [currency]).filter((c) => c !== RATES_BASE);
+  const need = new Set<string>();
+  for (const c of missing) {
+    const gap = conv && rateGap(conv, c, currency, date);
+    if (!gap?.outage) need.add(gap?.code ?? (targetKnown && c !== RATES_BASE ? c : currency));
+  }
+  need.delete(RATES_BASE);
+  return [...need];
 }
 
-/** `/rates`, coming back to `returnTo` (a same-site path; anything else is dropped). */
-export function ratesHref(returnTo?: string): string {
+/**
+ * `/rates`, coming back to `returnTo` (a same-site path; anything else is dropped). `need`: the currencies the link
+ * offers a rate for (`ratesNeeded`); the page then lists them even when the provider quotes them today.
+ */
+export function ratesHref(returnTo?: string, need: readonly string[] = []): string {
   const safe = safeReturnTo(returnTo, "");
-  return safe ? `/rates?returnTo=${encodeURIComponent(safe)}` : "/rates";
+  const params = new URLSearchParams();
+  if (safe) params.set("returnTo", safe);
+  if (need.length > 0) params.set("currency", need.join(","));
+  const qs = params.toString();
+  return qs ? `/rates?${qs}` : "/rates";
 }

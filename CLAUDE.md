@@ -114,7 +114,8 @@ amounts. A check constraint ties `kind`, `categoryId` and `transferId` together.
 development it defaults to `DEFAULT_DEV_DATABASE_URL`, `postgres://expenses:expenses@localhost:5433/expenses`),
 applies the migrations in `drizzle/` once (logging a warning that lists pending ones on an existing database), then resolves; a failed attempt clears it so the next call retries. DDL is
 transactional and foreign keys are always on; there is no pre-migration copy. Timestamps are `timestamptz`, calendar
-dates stay `text`. Inside `await db.transaction(async (tx) => …)` await every statement and use only `tx`.
+dates stay `text`. Inside `await db.transaction(async (tx) => …)` await every statement and use only `tx`; the callback may run again when it
+lost to an overlapping request (`retryOverlaps`), so it does database work only and keeps no state outside itself.
 `createDatabase(url)` is for scripts, `createTestDatabase()` (PGlite) for tests. Migrations must ship with the build
 (`outputFileTracingIncludes` in `next.config.ts`, and an explicit copy in the Dockerfile). Never edit an existing
 migration that has shipped; generate a new one and read it by hand if it rewrites data. `drizzle-kit generate`
@@ -156,6 +157,7 @@ the Dockerfile's build stage and may import only what the standalone output ship
 - **"Today" is the account's, not the server's:** `todayInZone(user.timeZone)` (`src/lib/dates.ts`; `CurrentUser`
   carries the zone, and an account without one falls back to the server's date). Pages and actions compute it and
   pass it into services and client components; nothing reads the clock in a service or during a component's render.
+  A form that can stay open past midnight goes on to the next day with `useToday` (`src/components/ui/use-today.ts`).
 - **A wallet's balance needs a day:** `listWallets` / `getWallet` return a balance only with `{ balanceOn }` (entries
   dated later are in `laterChangeMinor`, shown as "projected"); a page that shows a current balance passes today.
 - **Repeating entries have no scheduler:** `getCurrentUser()` (`src/lib/auth.ts`) turns due occurrences into entries
@@ -171,7 +173,12 @@ the Dockerfile's build stage and may import only what the standalone output ship
   shared component, use Tailwind's important suffix (`px-0!`).
 - **Forms after a failed Server Action:** React resets uncontrolled forms, and a `<select>` ignores a changed
   `defaultValue`. Echo the submitted `values` back and either `key` the select on its value or `key` the whole
-  form on the action result (both approaches are in the codebase).
+  form on the action result (both approaches are in the codebase). The entry form and the rename and
+  budget forms of rows cancel the reset instead (`onReset`), so that what is typed while a save runs stays.
+- **An answer can come when its form is gone** (row, menu or dialog closed, page left), or never. Forms of the signed-in app
+  use `useActionDone(action, ["The wallet “X”", "changed"])` instead of `useActionState`: a late refusal is said under the row
+  or over the page (`sayOnPage`), and no answer is a message on the form. Place the focus only when `focusIsFree` (SPEC,
+  "Answers that come late, or not at all").
 - **A dev page that renders but whose buttons do nothing** was opened under a hostname Next.js does not allow
   for dev scripts (it logs "Blocked cross-origin request to Next.js dev resource"). `next.config.ts` allows
   `localhost`, this machine's own LAN addresses and `ALLOWED_DEV_ORIGINS`. Plain `<form action>` pages still

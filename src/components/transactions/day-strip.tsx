@@ -1,6 +1,6 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
-import { DayBars, type DayBar } from "@/components/charts";
+import { ChartAxis, DayBars, type DayBar } from "@/components/charts";
 import { ChevronIcon } from "@/components/ui/picker-icons";
 import { calendarWeeks, WEEKDAY_LABELS, WEEKDAY_NAMES } from "@/lib/calendar";
 import { axisTicks, pickScale } from "@/lib/chart-scale";
@@ -98,18 +98,7 @@ export function DayStrip({
           }
         />
       </div>
-      <div className="relative mt-1.5 h-4 text-[11px] text-muted-foreground" aria-hidden="true">
-        {ticks.map((t) => {
-          const centre = ((t.day - 0.5) / length) * 100;
-          const style =
-            t.day === 1 ? { left: 0 } : t.day === length ? { right: 0 } : { left: `${centre}%`, transform: "translateX(-50%)" };
-          return (
-            <span key={t.day} className="absolute top-0 whitespace-nowrap tabular-nums" style={style}>
-              {t.label}
-            </span>
-          );
-        })}
-      </div>
+      <ChartAxis ticks={ticks} days={length} className="mt-1.5" />
 
       <DayPicker
         month={month}

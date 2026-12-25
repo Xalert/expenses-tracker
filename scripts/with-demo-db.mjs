@@ -6,7 +6,8 @@
 // The demo database can never be the real one: an inherited DATABASE_URL is ignored (replaced), and the only
 // override, DEMO_DATABASE_URL (another host or port), is refused unless its database is `expenses_demo`.
 import { spawn } from "node:child_process";
-import { pathToFileURL } from "node:url";
+import { realpathSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 
 export const DEMO_DATABASE = "expenses_demo";
 export const DEFAULT_DEMO_DATABASE_URL = `postgres://expenses:expenses@localhost:5433/${DEMO_DATABASE}`;
@@ -63,4 +64,5 @@ function main(argv) {
   });
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) main(process.argv.slice(2));
+// Started directly, also by a path through a symlinked folder (import.meta.url is the real path).
+if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) main(process.argv.slice(2));

@@ -2,11 +2,15 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useActionState, useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { DatePicker, Field, FormError, Input, SubmitButton, buttonClasses } from "@/components/ui";
+import { SignToggle } from "@/components/ui/sign-toggle";
+import { useActionDone } from "@/components/ui/use-action-done";
+import { useFocusInvalid } from "@/components/ui/use-focus-invalid";
+import { isNegativeText } from "@/lib/amount-sign";
 import { cn } from "@/lib/cn";
 import { formatDate, formatMonth, isValidDate } from "@/lib/dates";
-import { initialFormState, type FormState } from "@/lib/form";
+import type { FormState } from "@/lib/form";
 import { currencyDecimals, formatMoney, parseAmount } from "@/lib/money";
 import { adjustmentPreview, balanceOnDate } from "@/lib/reconcile";
 
@@ -53,7 +57,7 @@ function stateId(state: object): number {
 function amountHint(currency: string): string {
   const d = currencyDecimals(currency);
   const decimals = d === 0 ? "whole amounts only" : `up to ${d} decimal${d === 1 ? "" : "s"}`;
-  return `In ${currency}, ${decimals}. May be negative (use −).`;
+  return `In ${currency}, ${decimals}. May be negative (use ±).`;
 }
 
 /**
@@ -65,20 +69,17 @@ function amountHint(currency: string): string {
  */
 export function ReconcileForm(props: ReconcileFormProps) {
   const router = useRouter();
-  const [state, formAction] = useActionState(props.action, props.initialState ?? initialFormState);
-  const formRef = useRef<HTMLFormElement>(null);
+  const [state, formAction] = useActionDone(
+    props.action,
+    [`The wallet “${props.walletName}”`, "reconciled"],
+    undefined,
+    props.initialState,
+  );
 
   useEffect(() => {
     document.getElementById(RECONCILE_INPUT_ID)?.focus();
   }, []);
-
-  // After a failed save the fields remounted: focus the first invalid one (else focus would drop to <body>).
-  const handled = useRef(new WeakSet<FormState>([initialFormState]));
-  useEffect(() => {
-    if (handled.current.has(state)) return;
-    handled.current.add(state);
-    if (!state.ok) formRef.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus();
-  }, [state]);
+  const formRef = useFocusInvalid(state);
 
   function close() {
     router.replace(props.closeHref, { scroll: false });
@@ -108,7 +109,7 @@ export function ReconcileForm(props: ReconcileFormProps) {
         <h2 id="reconcile-heading" className="text-base font-bold text-foreground">
           Reconcile balance
         </h2>
-        <p className="mt-1 text-sm text-muted-foreground">
+        <p className="mt-1 text-sm wrap-anywhere text-muted-foreground">
           Enter what {props.walletName} really holds. The difference from the tracked balance is added as one entry in
           “Balance adjustment”, dated that day, which you can edit or delete like any other.
         </p>
@@ -161,6 +162,12 @@ function ReconcileFields(props: ReconcileFormProps & { state: FormState }) {
   const v = state.ok ? {} : (state.values ?? {});
   const [text, setText] = useState(v.actualBalance ?? "");
   const [date, setDate] = useState(isValidDate(v.date) && v.date <= today ? v.date : today);
+  const inputRef = useRef<HTMLInputElement>(null);
+  // Typed before the scripts ran: the browser shows it, and the next render would write the older `text` over it.
+  useLayoutEffect(() => {
+    const typedEarly = inputRef.current?.value;
+    if (typedEarly) setText(typedEarly);
+  }, []);
 
   const tracked = balanceOnDate(props.initialBalanceMinor, props.closings, date);
   const typed = text.trim() === "" ? null : parseAmount(text, currency, { allowNegative: true });
@@ -170,17 +177,22 @@ function ReconcileFields(props: ReconcileFormProps & { state: FormState }) {
     <>
       <div className="grid gap-4 sm:grid-cols-2">
         <Field id={RECONCILE_INPUT_ID} label="Actual balance" hint={amountHint(currency)} error={err.actualBalance}>
-          <Input
-            id={RECONCILE_INPUT_ID}
-            name="actualBalance"
-            inputMode="decimal"
-            autoComplete="off"
-            required
-            value={text}
-            onChange={(e) => setText(e.target.value)}
-            error={err.actualBalance}
-            aria-describedby={cn(!err.actualBalance && `${RECONCILE_INPUT_ID}-hint`, "reconcile-preview")}
-          />
+          <div className="flex items-center gap-2">
+            <SignToggle inputId={RECONCILE_INPUT_ID} defaultNegative={isNegativeText(text)} />
+            <Input
+              ref={inputRef}
+              id={RECONCILE_INPUT_ID}
+              name="actualBalance"
+              inputMode="decimal"
+              autoComplete="off"
+              required
+              value={text}
+              onChange={(e) => setText(e.target.value)}
+              error={err.actualBalance}
+              aria-describedby={cn(!err.actualBalance && `${RECONCILE_INPUT_ID}-hint`, "reconcile-preview")}
+              className="min-w-0 flex-1"
+            />
+          </div>
         </Field>
         <Field id="reconcile-date" label="As of the end of" error={err.date}>
           <DatePicker

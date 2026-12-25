@@ -9,7 +9,7 @@
 // and the tag together (the tag makes GitHub Actions publish the X.Y.Z, X.Y and X images).
 // --dry-run runs every check and prints the changelog entry, but changes and pushes nothing.
 import { execFileSync, spawnSync } from "node:child_process";
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, realpathSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -116,7 +116,8 @@ function main(argv) {
   run("npm", ["version", version, "--no-git-tag-version", "--allow-same-version"]);
   git("add", "CHANGELOG.md", "package.json", "package-lock.json");
   git("commit", "--quiet", "-m", `Release ${tag}`);
-  git("tag", "-a", tag, "-m", `${tag}\n\n${entry.split("\n").slice(2).join("\n")}`);
+  // Without --cleanup git drops every line that starts with "#", the headings of the entry included.
+  git("tag", "-a", tag, "--cleanup=whitespace", "-m", `${tag}\n\n${entry.split("\n").slice(2).join("\n")}`);
   console.log(`Committed "Release ${tag}" and tagged ${tag}.`);
 
   if (push) {
@@ -128,6 +129,7 @@ function main(argv) {
   }
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+// Started directly, also by a path through a symlinked folder (import.meta.url is the real path).
+if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
   main(process.argv.slice(2));
 }

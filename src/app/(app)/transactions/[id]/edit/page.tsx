@@ -67,11 +67,12 @@ export default async function EditTransactionPage({
         }}
         tags={await tagOptions(user.id)}
         today={todayInZone(user.timeZone)}
+        timeZone={user.timeZone}
         transactionAction={updateTransactionAction.bind(null, t.id)}
         returnTo={returnTo}
         submitLabel="Save changes"
         canTransfer={false}
-        draftKey={`edit-${t.id}`}
+        draftKey={`${user.id}:edit-${t.id}`}
         kindHrefs={kindSwitchHrefs(`/transactions/${t.id}/edit`, sp, ["expense", "income"])}
       />
     </div>

@@ -6,7 +6,7 @@ this file in the same change and call the deviation out in your final report.
 
 ## Stack
 
-- Next.js 16.4 (App Router, `src/` dir, TypeScript strict, Turbopack), React 19.3, React Server Components.
+- Next.js 16 (App Router, `src/` dir, TypeScript strict, Turbopack), React 19, React Server Components.
   **`cacheComponents` is off** (classic dynamic rendering): every page reads the session cookie, so pages and
   layouts can `await requireUser()` at the top level without `<Suspense>` boundaries. Don't use `'use cache'`.
 - Tailwind CSS v4
@@ -34,8 +34,8 @@ this file in the same change and call the deviation out in your final report.
   `EXCHANGE_RATES=false`) and runs `compose down -v` afterwards, also on failure. The config refuses a database whose
   name lacks `e2e` (or on port 5433); `e2e/global-setup.ts` empties it first. Seeding goes through the services
   (`e2e/support/seed.ts`, `server-only` stubbed by `e2e/tsconfig.json`), one fresh user per test; a session is a
-  `sessions` row plus the `et_session` cookie. Projects: `desktop` 1280px (all but `@phone-only`) in Chromium, with
-  the same tests as `desktop-firefox` and `desktop-webkit`; `phone` 375px with touch (`@phone` and `@phone-only`) in
+  `sessions` row plus the `et_session` cookie (read over plain HTTP too, see Auth). Projects: `desktop` 1280px (all but
+  `@phone-only`) in Chromium, with the same tests as `desktop-firefox` and `desktop-webkit`; `phone` 375px with touch (`@phone` and `@phone-only`) in
   Chromium, and the same as `phone-webkit`. The `consoleErrors` fixture fails a test on any console error or uncaught
   page error unless it lists the pattern in `allowConsoleErrors`; in WebKit it also ignores the "Fetch API cannot
   load …?_rsc=… due to access control checks." rejection of a Next.js prefetch that a `page.goto` cancelled. vitest only includes `tests/**`.
@@ -92,8 +92,11 @@ this file in the same change and call the deviation out in your final report.
 ## Domain rules
 
 - **Money** is stored as integer **minor units** (`amountMinor`), never floats. The number of decimals comes
-  from the currency (`Intl.NumberFormat(..., {style:'currency', currency}).resolvedOptions().maximumFractionDigits`
-  — JPY 0, EUR 2, KWD 3). Stored amounts are always **positive**; the sign comes from the transaction kind.
+  from the currency: `currencyDecimals` in `src/lib/money.ts`, a **fixed table** (`OTHER_DECIMALS`: JPY and 32 others 0,
+  KWD and 5 others 3; every other currency 2). Never `Intl`, whose digits differ between the server, Chrome, Firefox and
+  Safari and change with their ICU version (HUF 0 or 2, RSD 0 or 2). Changing an entry of the table takes a migration
+  that rescales the amounts stored in that currency. Stored amounts are always **positive**; the sign comes from the
+  transaction kind.
   **Cap:** an amount (an entry's, a transfer's received amount, a budget) and the absolute value of an initial
   balance or a reconciled balance are at most `MAX_AMOUNT_MINOR` = 10^13 minor units (`src/lib/money.ts`; e.g.
   €100,000,000,000.00, ¥10,000,000,000,000, KWD 10,000,000,000.000), so formatting stays exact and sums keep their
@@ -146,6 +149,9 @@ this file in the same change and call the deviation out in your final report.
   DB transaction. Same currency → both legs carry the same amount. Different currencies → the user enters both
   the amount sent and the amount received (no exchange-rate service). Legs are only ever edited/deleted through
   the transfer, never individually.
+- **Text** (every name, note and tag, typed or imported) loses NUL characters, and half of a surrogate pair becomes the
+  replacement character, before it is checked, compared or stored (`storableText`, `src/lib/text.ts`): Postgres can hold
+  neither, and an import must find again what it stored.
 - **No currency conversion, except the "All in <currency>" views.** Totals are grouped per currency everywhere
   except, in their default "All in <currency>" view, the Overview, the /transactions day strip, /categories and
   /reports,
@@ -167,7 +173,7 @@ bigint is `numeric`, `count` is `bigint`) are mapped to `number` in the queries.
 |---|---|
 | `users` | `id`, `username` (the "user ID": stored lowercased, required), `email` (nullable; stored lowercased), `firstName` (nullable), `lastName` (nullable), `passwordHash`, `timeZone` (`time_zone`, nullable: the account's IANA time zone, canonical spelling; migration `0004_account-time-zone`), `createdAt`; unique expression indexes `users_username_lower_uq` on `lower(username)` and `users_email_lower_uq` on `lower(email)` (migration `0002_lower-unique-users`; NULL emails never collide) |
 | `sessions` | `id`, `tokenHash` (unique, sha256 of the cookie token), `userId` → users (cascade), `expiresAt`, `createdAt`, `userAgent` (`user_agent`, nullable: the `User-Agent` at sign-in, trimmed, at most 256 characters), `lastUsedAt` (`last_used_at`, default now; migration `0006_sessions-devices`, which sets it to `created_at` for sessions that already existed) |
-| `wallet_groups` | `id`, `userId` → users (cascade), `name`, `position` (int, display order), `color` (nullable, a palette key), `archivedAt` (nullable), `createdAt`; index on `userId` (names are unique per user ignoring case, checked in the service) |
+| `wallet_groups` | `id`, `userId` → users (cascade), `name`, `position` (int, display order), `color` (nullable, a palette key), `archivedAt` (nullable), `createdAt`; index on `userId` (names are unique per user ignoring case, checked in the service while it holds the account's row, `lockAccount`) |
 | `wallets` | `id`, `userId` → users (cascade), `groupId` → wallet_groups (restrict), `name`, `currency` (3-letter code), `initialBalanceMinor` (bigint, may be negative), `archivedAt` (nullable), `createdAt`; indexes on `userId` and `groupId` |
 | `categories` | `id`, `userId` → users (cascade), `name`, `kind` (`expense`\|`income`), `archivedAt` (nullable, added by `0003_categories-archive`), `color` (nullable, a key of the wallet-group palette; migration `0007`), `createdAt`; unique (`userId`, `kind`, `name`) |
 | `transfers` | `id`, `userId` → users (cascade), `date`, `note` (nullable), `createdAt` |
@@ -193,11 +199,12 @@ budgets explicitly, before the wallets and categories they point at.
   - User ID rules: 3–32 characters from `a–z`, `0–9`, `.`, `_`, `-`; must start with a letter or digit; compared
     and stored lowercased (so `Alex` and `alex` are the same account); never contains `@`, which is what keeps it
     distinguishable from an email. Unique.
-  - Email, when given: valid, at most 320 characters (`EMAIL_MAX`), stored lowercased, unique among accounts that
-    have one. An empty field means "no email" (stored as NULL, never as an empty string).
+  - Email, when given: valid (a NUL character is not), at most 320 characters (`EMAIL_MAX`), stored lowercased, unique
+    among accounts that have one. An empty field means "no email" (stored as NULL, never as an empty string).
   - Password: 8–1024 characters (`MIN_PASSWORD_LENGTH`, `MAX_PASSWORD_LENGTH` in `src/lib/constants.ts`), at
     registration, on a change and in `scripts/reset-password.mjs`; over the maximum → "Use at most 1024 characters."
-  - First name / surname, when given: trimmed, at most 80 characters each; empty → NULL.
+  - First name / surname, when given: brought to what Postgres can hold (`storableText`), trimmed, at most 80 characters
+    each; empty → NULL.
   - **Sign-in takes one identifier field, "User ID or email"**: a value containing `@` is looked up as an email,
     anything else as a user ID. Both are case-insensitive. 
   - Display name everywhere (shell, greeting): first name + surname when either is set, otherwise the user ID. The
@@ -239,11 +246,17 @@ budgets explicitly, before the wallets and categories they point at.
     `todayISO()`, the server's local date); request code calls `todayInZone(user.timeZone)` once and passes the date
     on. Services never pick today themselves on a request path: `getDashboard` requires `month`, `getMonthInsights`
     and `getWalletMonth` require `today`, `monthDayN(month, today)` and the `list-params.ts` helpers require
-    `thisMonth`. Client components never read the clock for it: `EntryForm`, `DatePicker` / `CalendarPanel` take
-    `today`, `MonthGrid` takes `thisMonth` (the `MonthSwitcher` passes its `maxMonth`), each from the page that renders
-    them (a page's props are rendered fresh on every navigation; a layout's are not). Left on the server's clock on
-    purpose: the demo seed (`seedDemoData`, a script) and the exchange-rate provider's "is this day final / capped at
-    today" logic (`getDailyRates`, `getProviderCurrencies`), which is about the provider's days, not the user's.
+    `thisMonth`. Client components never read the clock for it during a render: `EntryForm`, `DatePicker` /
+    `CalendarPanel` take `today`, `MonthGrid` takes `thisMonth` (the `MonthSwitcher` passes its `maxMonth`), each from
+    the page that renders them (a page's props are rendered fresh on every navigation; a layout's are not).
+    **A form left open past midnight** (a phone brings an app back as it was left) goes on to the new day:
+    `useToday(today, timeZone, onNewDay?)` (`components/ui/use-today.ts`; used by `EntryForm` and, for the rows of a
+    list, by `InlineEditProvider`, which get the account's `timeZone` too) reads the clock every minute and when the page
+    is taken up again, and returns the later day. It does nothing for an account without a zone, or when the device was
+    on another day than the server to begin with. Charts, day headers and the like wait for the next page load.
+    Left on the server's clock on purpose: the demo seed (`seedDemoData`, a script). The exchange-rate provider's "is
+    this day final / capped at today" logic (`getDailyRates`, `getProviderCurrencies`) is about the provider's days, not
+    the user's: UTC dates.
 - **Profile (`/account`).** The user ID, email (add, change, remove) and first name / surname can be changed with
   the registration rules above. Changing the user ID or the email (an email added, changed or removed) needs the
   current password; the names alone do not. A change of letter case only is no change (values are stored
@@ -288,8 +301,11 @@ budgets explicitly, before the wallets and categories they point at.
 - **Deleting the account (`/account`, "Delete account").** Needs the current password and the user ID typed out
   (any letter case). Suggests downloading a backup first (link to `/api/export/backup`). Deletes the user and all
   their data in one DB transaction, children first (entries, transfers, wallets, wallet groups, categories,
-  sessions, then the user row), so the `restrict` foreign keys never see a half-deleted account. Then the cookie is
-  cleared and the browser goes to `/login?deleted=1`, which shows "Your account and all its data were deleted."
+  sessions, then the user row), so the `restrict` foreign keys never see a half-deleted account. Before that it locks the
+  account's row as an import does (`lockAccount`), then the categories, then the account's row `FOR UPDATE`: the order in
+  which imports and saves lock them, so what is being saved finishes first, nothing new starts, and deleting does not
+  deadlock with either (each deadlock costs a second). Then the session cookies are cleared and the browser goes to
+  `/login?deleted=1`, which shows "Your account and all its data were deleted."
   - Service: `deleteAccount(userId, { currentPassword, confirmUsername }): Promise<void>` — the password is checked
     first (VALIDATION on `currentPassword`; unknown user looks the same), then the confirmation (VALIDATION on
     `confirmUsername`, "Type your user ID, <id>, to confirm.").
@@ -332,12 +348,14 @@ budgets explicitly, before the wallets and categories they point at.
   must equal the new one (checked by the action's zod schema, error on `confirmPassword`, "The passwords do not
   match."). The new password may equal the old one (no check). On success the password hash is replaced and
   **every other session of that user is deleted** in the same DB transaction; the session making the change stays
-  signed in. Other users' sessions are never touched.
+  signed in. A sign-in whose password was checked just before the change gets no session (`ifPasswordHash`, below) and
+  the answer for a wrong password; the same after a reset by the administrator. Other users' sessions are never touched.
   - Service: `changePassword(userId, { currentPassword, newPassword }, { keepSessionTokenHash }): Promise<void>` in
     `src/server/users.ts` (`keepSessionTokenHash: string | null`; null deletes all of the user's sessions). An
     unknown `userId` behaves like a wrong current password. The current password is verified before anything is
     written.
-  - `src/lib/auth.ts` adds `currentSessionTokenHash(): Promise<string | null>` (sha256 of the cookie token, or null).
+  - `src/lib/auth.ts` adds `currentSessionTokenHash(): Promise<string | null>` (sha256 of the token of the session in
+    use, or null).
   - Action: `changePasswordAction` in `src/app/(app)/account/actions.ts` — `requireUser()`, zod shape (all three
     fields strings; `newPassword` min 8; refine confirmation), call the service, `serviceErrorState`. Never echoes a
     password back in `values`. Success returns `{ ok: true, message: "Password changed. Your other devices were
@@ -361,21 +379,32 @@ budgets explicitly, before the wallets and categories they point at.
   holding two user IDs or emails that differ in case alone, which the app never writes).
 - Passwords hashed with `node:crypto` scrypt (random salt, timing-safe compare). Min length 8.
 - DB-backed sessions: random 32-byte token in an `httpOnly`, `sameSite=lax` cookie (30-day expiry) whose `secure`
-  flag follows `COOKIE_SECURE` (see Deployment; logic in `src/lib/config.ts`); only its sha256 is stored. Logout
-  deletes the session row.
+  flag follows `COOKIE_SECURE` (see Deployment; logic in `src/lib/config.ts`); only its sha256 is stored.
+- The session cookie is `et_session` when it is `Secure` and `et_session_http` when it is not. A browser that holds a
+  `Secure` cookie refuses a plain one of the same name from the same host, so with one name whoever was signed in on
+  `https://nas` could not stay signed in on `http://nas:3000`. Each address has its own session. A request over HTTPS
+  carries both cookies: `et_session` is read first and is the session in use ("This device"). A plain `et_session`, from
+  before there were two names, is read as well; the next sign-in over plain HTTP removes it. Signing out deletes the
+  sessions of all the cookies the request carries and clears both cookies. Over plain HTTP the browser does not send the
+  `Secure` one, so the session of the HTTPS address stays.
 - `ALLOW_REGISTRATION=false` (`isRegistrationAllowed()` in `src/lib/config.ts`): `/register` renders a "Registration
   is disabled" card, `registerAction` returns an error without creating anything, `/login` hides the sign-up link.
 - `src/lib/auth.ts` exposes `getCurrentUser(): Promise<CurrentUser | null>` (React `cache`, per request),
   `requireUser(): Promise<CurrentUser>` (redirects to `/login`; both mark the session used, see "Devices", and
   create the user's due repeating entries first, see "Recurring entries" → "The hook"),
-  `createSession(userId)` (stores the user agent), `destroySession()`,
-  `redirectIfSignedIn()`, `clearSessionCookie()` (after an account deletion); `CurrentUser = { id: number; username: string; email: string | null; firstName: string | null; lastName: string | null; displayName: string; timeZone: string | null }` ("today" for the user is `todayInZone(user.timeZone)`, see Auth → "Today")`. Cookie name `et_session`.
+  `createSession(userId, { ifPasswordHash? }): Promise<boolean>` (stores the user agent; with `ifPasswordHash`, the hash
+  the password was checked against, it is false and nothing happens when the account has another one by now: it reads the
+  row `FOR SHARE` in the transaction that inserts the session, so a password change comes either before it or after it,
+  and then deletes the session; an import holds that row too, so signing in to the same account waits until it is
+  written), `destroySession()`,
+  `redirectIfSignedIn()`, `clearSessionCookie()` (both cookies, after an account deletion); `CurrentUser = { id: number; username: string; email: string | null; firstName: string | null; lastName: string | null; displayName: string; timeZone: string | null }` ("today" for the user is `todayInZone(user.timeZone)`, see Auth → "Today")`.
   The `(app)` layout calls `requireUser()`; every Server Action calls it too (layouts don't protect actions).
   Signed-in users visiting `/login` or `/register` are redirected to `/`.
 - Password hashing lives in `src/lib/password.ts` (`hashPassword`, `verifyPassword`); user creation/login in
   `src/server/users.ts`: `registerUser({ username, password, email?, firstName?, lastName? }): Promise<UserView>`
   (user + default categories in one DB transaction; CONFLICT on `username` or `email` if taken) and
-  `authenticateUser(identifier, password): Promise<UserView | null>` (identifier = user ID or email).
+  `authenticateUser(identifier, password): Promise<(UserView & { passwordHash }) | null>` (identifier = user ID or
+  email; `passwordHash` is the one the password was checked against, for `createSession`).
   `UserView` has the same shape as `CurrentUser`; `toUserView(row)` builds it. Uniqueness is checked before
   hashing and again inside the insert's transaction; a unique-index error from a lost race is mapped to the right
   field. Inputs are named `username`, `password`, `email`, `firstName`, `lastName`; the action passes empty optional
@@ -383,7 +412,8 @@ budgets explicitly, before the wallets and categories they point at.
   Sign-out is `signOutAction` in `src/app/(app)/actions.ts`.
 - Login failures return one generic message ("Invalid user ID, email or password"), taking similar time whether
   or not the account exists (see "Rate limiting" for repeated failures). The login form field is named `identifier`; an empty or blank identifier never
-  matches an account (also not one without email). An identifier longer than `SIGN_IN_IDENTIFIER_MAX` (320, the
+  matches an account (also not one without email), nor does one with a NUL character (not looked up: Postgres would
+  refuse the query). An identifier longer than `SIGN_IN_IDENTIFIER_MAX` (320, the
   longest email; `src/lib/user-id.ts`) or a password longer than `MAX_PASSWORD_LENGTH` gets the same generic message
   at once (the over-long identifier is not echoed back): it never becomes a rate-limiter key and is never hashed. On
   `/account`, a current password over the maximum is answered "That is not your current password." without a check.
@@ -402,7 +432,7 @@ src/
   components/ui/                                    # primitives, barrel-exported from "@/components/ui"
   components/transaction-list.tsx                   # shared read-only list of TransactionView rows
   components/shell/  components/brand.tsx           # app shell pieces (top menu, account menu, group switcher, Add button, icons)
-  lib/group-scope.ts  lib/group-cookie.ts           # the selected wallet group (cookie et_group); the cookie name is client-safe
+  lib/group-scope.ts  lib/group-cookie.ts           # the selected wallet group (cookie et_wallet_group); the cookie name is client-safe
   components/wallets/groups-card.tsx                # client: the "Groups" card of /wallets
   components/wallets/archived-groups.tsx  group-dot.tsx  lib/group-colors.ts  # archived groups section, colour dot, palette
   components/charts/                                # DayBars, RunningLine (redesign)
@@ -418,6 +448,7 @@ src/
   lib/auth.ts  lib/money.ts  lib/currencies.ts  lib/dates.ts  lib/errors.ts
   lib/form.ts  lib/password.ts  lib/constants.ts  lib/cn.ts  lib/config.ts (env: ALLOW_REGISTRATION, COOKIE_SECURE)
   lib/user-id.ts                                    # user ID rules + displayName (client-safe)
+  lib/text.ts                                       # storableText: text as Postgres can hold it (client-safe)
   lib/calendar.ts                                   # pure calendar helpers for the date / month pickers
   lib/csv.ts  lib/backup-format.ts  lib/context-format.ts  # pure import/export formats
   app/api/health/route.ts                           # GET /api/health
@@ -442,7 +473,11 @@ retries), `createDatabase(url)` (async, for scripts), `setDb(db | undefined)` (t
 both fit) and `type DBOrTx`. `DATABASE_URL` is a `postgres://` / `postgresql://` URL (required in production; the
 development default is `postgres://expenses:expenses@localhost:5433/expenses`). The runtime driver is `pg`'s `Pool`
 (max 10, `connectionTimeoutMillis` 10 000: a host that drops packets fails the connection, and so the first
-`getDb()`, after 10 s instead of the OS TCP timeout; a request waiting for a free client gives up after the same 10 s). Migrations folder: `MIGRATIONS_DIR` or `<cwd>/drizzle`; `next.config.ts` traces `drizzle/**` into
+`getDb()`, after 10 s instead of the OS TCP timeout; a request waiting for a free client gives up after the same 10 s). `db.transaction` runs its callback again, at most
+five times in all, when it lost to an overlapping request with nothing written (`retryOverlaps`): Postgres cancelled it
+to end a deadlock (40P01), or a foreign key's row was deleted or put to use after the service had checked it (23503, or 23001 from PostgreSQL 18 on).
+The second run sees what the other request did, so it works or the service's own check answers. A callback must
+therefore do database work only and start from nothing each time. Migrations folder: `MIGRATIONS_DIR` or `<cwd>/drizzle`; `next.config.ts` traces `drizzle/**` into
 `.next/standalone`, so `node server.js` run from `.next/standalone` auto-migrates without extra copying. `src/db/test.ts` (not
 imported by the app) holds `createTestDatabase()` (async; in-memory PGlite plus its migrator, for tests).
 
@@ -491,7 +526,8 @@ export async function createThingAction(_prev: FormState, formData: FormData): P
 }
 
 // form.tsx ("use client")
-const [state, formAction] = useActionState(createThingAction, initialFormState);
+const [state, formAction] = useActionDone(createThingAction, ["The thing", "added"]);   // "Answers that come late" below;
+                                                                                        // signed out: useActionState
 <form action={formAction}> <FormError message={state.message} />
   <Field id="amount" label="Amount" error={state.fieldErrors?.amount}>
     <Input id="amount" name="amount" defaultValue={state.values?.amount} error={state.fieldErrors?.amount} />
@@ -504,7 +540,9 @@ Amount inputs are strings: parse them in the action with `parseAmount(value, wal
 with `getWallet` to know the currency) and return a `fieldErrors.amount` when it yields `null`. React resets
 uncontrolled forms after an action, hence `values` + `defaultValue`. For one-click actions (archive, delete) a plain
 `<form action={boundAction}>` with `<SubmitButton>` is fine; ask for confirmation first (e.g. a client
-`onSubmit={(e) => { if (!confirm("Delete?")) e.preventDefault(); }}`).
+`onSubmit={(e) => { if (!confirm("Delete?")) e.preventDefault(); }}`). An error on a field the form does not have (a
+`walletId` bound to the action: "Wallet not found.") must be shown too: `ActionButton`, the group's Edit form and the
+budget form show `state.message`, else that field error.
 
 ```ts
 // wallets.ts
@@ -538,8 +576,8 @@ reconcileWallet(userId, walletId, { actualBalanceMinor, date }, { today }):
 //   the rule under Domain rules → Reconciling. NOT_FOUND (no field) for a missing / another user's wallet; VALIDATION
 //   (no field) for an archived wallet or group, field `actualBalance` (not a safe integer, its absolute value or the
 //   difference above MAX_AMOUNT_MINOR),
-//   field `date` (invalid, or after `today`: "Choose today or an earlier date."). One DB transaction: the wallet row
-//   is locked FOR UPDATE, the balance read, the category found or created (insert … on conflict do nothing, then
+//   field `date` (invalid, or after `today`: "Choose today or an earlier date."). One DB transaction: the account's row
+//   is locked as for every change of a category (`lockAccount`), then the wallet row FOR UPDATE, the balance read, the category found or created (insert … on conflict do nothing, then
 //   read; read FOR SHARE like createTransaction) and the entry inserted, so two submissions cannot both add it.
 
 // categories.ts
@@ -550,13 +588,16 @@ seedDefaultCategories(userId, tx?)                                             /
 DEFAULT_CATEGORIES: Record<'expense' | 'income', string[]>
 type CategoryWithUsage = CategoryView & { transactionCount: number }
 listCategoriesWithUsage(userId, opts?): CategoryWithMonthUsage[]               // archived included; same order as listCategories
-createCategory(userId, { name, kind }): CategoryView                           // VALIDATION (field name | kind), CONFLICT (field name) on duplicate
+createCategory(userId, { name, kind }): CategoryView                           // VALIDATION (field name | kind), CONFLICT (field name) on duplicate. Adding,
+                                                                               // renaming, turning and removing one hold the account's row (`lockAccount`), as an
+                                                                               // import does: one after the other, each with the others' changes in view
 renameCategory(userId, categoryId, { name, color? }): CategoryView             // NOT_FOUND; same rules; changing only the letter case of its own name is allowed;
                                                                                // color omitted → unchanged, null / "" → none, outside GROUP_COLORS → VALIDATION (field color)
 changeCategoryKind(userId, categoryId, { kind }): CategoryView & { budgetRemoved: boolean }   // NOT_FOUND; same kind → no-op; in use → CONFLICT (field kind);
                                                                                // expense → income removes the category's budget in the same DB transaction;
                                                                                // name taken in the new kind → CONFLICT (field kind); the category row is locked
-                                                                               // FOR UPDATE and createTransaction reads it FOR SHARE, so no entry slips in between
+                                                                               // FOR UPDATE, and whatever files entries under a category (createTransaction, a
+                                                                               // removal's replacement, …) reads it FOR SHARE, so no entry slips in between
 archiveCategory(userId, categoryId): CategoryView / unarchiveCategory(userId, categoryId): CategoryView   // NOT_FOUND; idempotent (first archive date kept)
 deleteCategory(userId, categoryId, opts?: { moveToCategoryId?: number | null; moveToNewCategoryName?: string | null }):
   { movedTransactions: number; movedTo: CategoryView | null }
@@ -598,10 +639,12 @@ type TransactionInput = { walletId; kind: 'expense' | 'income'; categoryId; amou
 listTransactions(userId, filters?): { items: TransactionView[]; total: number }   // date desc, id desc; default limit 50, clamped to 1..200
 //   kind 'transfer' matches both legs; from/to inclusive (malformed → VALIDATION); q = case-insensitive substring of the note,
 //   the category name or one of the entry's tag names (transfer legs carry a copy of the transfer note and have neither of
-//   the others, so they match on the note); total = count of all matches ignoring limit/offset
+//   the others, so they match on the note), after the same `storableText` as those texts; total = count of all matches ignoring limit/offset
 getTransaction(userId, id): TransactionView | null                                 // includes transfer legs (use transferId to route to the transfer editor)
 createTransaction(userId, TransactionInput): TransactionView
 updateTransaction(userId, id, TransactionInput): TransactionView   // rejects transfer legs (VALIDATION)
+//   the view both return (and those of createTransfer / updateTransfer) is read in the DB transaction that wrote it, so
+//   it is what was saved also when another request deletes the row right after
 deleteTransaction(userId, id): void                                // rejects transfer legs (VALIDATION)
 // Rules: wallet owned (NOT_FOUND) and not archived, nor in an archived group (VALIDATION: "This wallet is archived." /
 // "This wallet is in the archived group “X”. Unarchive the group first.") — except that an existing transaction may stay
@@ -667,6 +710,7 @@ pickDefaultCurrency(userId, month): string | null
 //   none → the currency of the active wallet with the most transactions overall (then by code); no active wallets
 //   → null. A `?currency=` the user has no wallet in is ignored (falls back to this).
 listUserCurrencies(userId): string[]                                         // currencies of active wallets, by code
+                                                                             // (a wallet in an archived group is not active)
 getMonthTimeline(userId, { month; currency; walletId?; groupId?; categoryId?; tagId?; categoryIds?; tagIds?;
                            minAmount?; maxAmount?; convert? }): {          // the /transactions filters that narrow the strip;
                                                                             // walletId/categoryId not a positive
@@ -701,7 +745,7 @@ getCategoryMonthAmounts(userId, { month; currency; groupId?; convert? }): { amou
 //   expense + income per category in the month (archived wallets included); with convert every currency converted
 //   per category, date and currency at that date's rate, without it only wallets in `currency` (/categories)
 // exchange-rates.ts (provider rates, in the database; see "Exchange rates")
-getDailyRates(from, to, now?): DailyRates | null      // + `incomplete` when part could not be fetched now
+getDailyRates(from, to, now?): DailyRates | null      // + `unanswered`: the weekdays without rates it could not ask about now
 getConversion(userId, from, to, now?): Conversion     // getDailyRates + the user's manual rates
 getProviderCurrencies(now?): { date; currencies: Set<string> } | null   // the latest stored day's quotes + EUR
 // manual-rates.ts
@@ -712,7 +756,7 @@ setManualRate(userId, { currency, base, effectiveDate, rate }): ManualRateView
 //   currency: a held currency (archived wallets included), not EUR (field currency); base: EUR or another held
 //   currency, ≠ currency (field base); effectiveDate valid (field effectiveDate); rate a positive decimal, up to 12
 //   digits each side, decimal comma allowed (`parseRateInput`, field rate). Upsert on (user, currency, date)
-deleteManualRate(userId, id): void                    // NOT_FOUND for a missing or another user's rate
+deleteManualRate(userId, id): ManualRateView          // the rate removed; NOT_FOUND for a missing or another user's
 // transactions.ts additions
 listDayTotals(userId, filters: TransactionFilters, dates: string[]): { date; currency; netMinor }[]
 //   net per (date, currency) over ALL matches of the filters on those dates (limit/offset ignored); transfer legs count
@@ -782,7 +826,40 @@ All primitives are exported from `@/components/ui`. They take normal HTML props 
 - `Input`, `Textarea`, `Select` (native, children are `<option>`s) — `error?: string` sets `aria-invalid` and
   `aria-describedby="<id>-error"`.
 - `Field` `{ id; label; hint?; error?; className? }` — label + control + hint + inline error (`<id>-error`); `FieldError`,
-  `Label`.
+  `Label`. After a refused save every form puts the focus on its first control marked invalid: the error is read out with
+  its field, and the pressed button, disabled while the action ran, has lost the focus. `useFocusInvalid(state)`
+  (`src/components/ui/use-focus-invalid.ts`) gives the ref for the `<form>`: in a radio group the chosen or first radio
+  gets the focus, and it is never taken out of a field of another form, nor out of any field when the refusal came with
+  the page (posted before the scripts had loaded). Forms with more than one thing to focus do it themselves.
+- **Answers that come late, or not at all.** A form can be gone when its answer comes: its row, menu or dialog was closed, or
+  another page opened, while the save ran. The rules for every form of the signed-in app:
+  - **A refusal is never dropped.** The form that is gone says it under the row it was in, else over the page
+    (`useLateAnswer`, `src/components/ui/use-late-answer.ts`), after what it is about: "The wallet “Cash” was not archived.
+    Wallet not found." (`refusalOf`, `src/lib/lost-answer.ts`). `sayOnPage(message)` shows it in `PageNotices`
+    (`src/components/ui/page-notice.tsx`, in the `(app)` layout): a red box with a "Dismiss" ✕ above the Add button,
+    on every page until it is dismissed (the same words twice are two boxes); gone with the signed-in shell.
+  - **No answer is a message on the form, not the app's error page**, which would take everything typed with it
+    (`withLostAnswer`, `src/lib/lost-answer.ts`). Once the scripts run, an action that throws (no connection, a proxy's error
+    page, a server error) gives "No confirmation from the server: this may or may not have been saved. Check before you
+    try again.", since the connection may also break after the save; passwords are not kept. The page is refreshed as
+    soon as the server answers again, so that whoever checks sees what was saved (`refreshWhenAnswered` asks
+    `/api/health` every 5 s for 5 minutes: without a connection a refresh ends on the browser's own error page). When the
+    server does not know the action (the app was updated since the page was opened) the message asks for a reload.
+    Next.js's redirects pass through (`unstable_rethrow`). The form in the page's HTML has the bare Server Action, the
+    only one that can be posted without scripts.
+  - **No answer moves the focus away from where the user is by then.** It is placed only while it is still in the form's
+    area or on nothing in particular (`focusIsFree`, `src/components/ui/focus.ts`).
+  - **A field that nobody has changed follows the stored value** when that changes under the open form (a save that was
+    still on its way when the row was opened again, another tab): otherwise the next save would put the old value back.
+    So do the names (`useNameField`), a category's or group's colour, the budget (amount and currency together) and
+    every field of the entry form.
+
+  `useActionDone(action, about, onDone?, initialState?)` (`src/components/ui/use-action-done.ts`) is `useActionState` with
+  the first two of these rules. `about` is what the form changes and how (`["The wallet “Cash”", "archived"]`); `onDone(result, open)` runs
+  once per `ok` result, from the action itself (`open` false: the form is gone). Every form of the signed-in app uses it but the
+  entry form, which takes the next entry meanwhile, and the import panel; both follow the same rules in their own way.
+  Plain `<form action={serverAction}>` buttons that hold no text (Pause, the delete buttons of entries) and the signed-out
+  pages have the error page.
 - `DatePicker` (client) `{ id; name; today: 'YYYY-MM-DD' /* the user's, from the server */; defaultValue?: 'YYYY-MM-DD' | ''; required?; error?; allowEmpty?; max?;
   align?: 'start'|'end'; placeholder? }` — used for every date field instead of `<input type="date">`. Renders a
   trigger `<button type="button" id={id} role="combobox" aria-haspopup="dialog">` styled like `Input`, showing
@@ -820,12 +897,18 @@ All primitives are exported from `@/components/ui`. They take normal HTML props 
   no portal: an absolutely positioned panel under `anchor` (the trigger's `relative` wrapper). Renders nothing when
   closed; closes on Escape (unless the panel already handled it with `preventDefault`), on pointer-down outside
   `anchor` and when focus moves outside it; returns focus to `trigger` unless the user clicked or tabbed elsewhere.
-  It shifts itself sideways to stay 8px inside the viewport, so it never causes horizontal scroll at 375px. It
-  opens **above** the anchor instead (`bottom-full mb-2`, `data-placement="above"`) when the panel does not fit
+  An Escape that ends an input method's composition (Japanese, Chinese, …) closes nothing: neither this, nor the
+  `Dialog`, an `ExpandableRow` or "+ New category" (`isComposing(event)`, `lib/ime.ts`; there Enter is left alone too).
+  It shifts itself sideways (by its position, not by a transform) to stay 8px inside the viewport, so it never causes
+  horizontal scroll at 375px, and 8px inside every ancestor that clips overflow (the dialog would cut the arrow to the
+  next month off its calendar). It opens **above** the anchor instead (`bottom-full mb-2`, `data-placement="above"`) when the panel does not fit
   below and there is more room above (`choosePlacement`, a pure function exported from `popover.tsx`; room is
   measured against the viewport narrowed by every ancestor that clips overflow, e.g. the dialog's scrolling body,
-  with the 8px gap and 8px gutter). Measured before paint on open and again on window resize, on any scroll
-  (capture) and when the panel's own size changes (`ResizeObserver`; the date picker's month view is shorter).
+  with the 8px gap and 8px gutter). Above, a panel higher than that room is **cut to it and scrolls itself**
+  (`max-height`, `overflow-y: auto`): nothing scrolls back beyond its top, where the calendar has its month switch.
+  Below it keeps its height, since the page or the dialog can scroll on. The date picker keeps the focused day in the
+  view of a cut calendar. Measured before paint on open and again on window resize, on any scroll (capture) but the
+  panel's own, and when the panel's own size changes (`ResizeObserver`; the date picker's month view is shorter).
 - `FormError` `{ message? }` — form-level `role="alert"` banner. `Card`, `CardHeader { title; description?; actions? }`
   (title and description `wrap-anywhere`), `CardBody`. `Badge` `{ tone?: 'neutral'|'accent'|'income'|'expense'|'transfer'|'danger' }`
   (`accent` = `bg-accent-soft text-accent-soft-foreground`, 6.0:1; the accent itself is 3.8:1 on its soft fill).
@@ -842,15 +925,20 @@ All primitives are exported from `@/components/ui`. They take normal HTML props 
   at the bottom for the floating Add button) and the `@modal` slot — pages just render `PageHeader` + content.
 - Added by the redesign (see "UI direction" and "Screens"):
   - `Dialog` (client) `{ title; description?; onClose?; className?; children }` — the modal frame used by the
-    intercepted routes; a bottom sheet below `sm`. As built: `onClose` defaults to `router.back()`; `className`
+    intercepted routes; a bottom sheet below `sm`. As built: `onClose` defaults to `router.back()`, called **once**
+    however often the dialog is closed (the second click of a double click, Escape while a dismissed sheet still
+    slides out), or the page behind would be left as well; what is inside closes the dialog the same way with
+    `useCloseDialog()` (the Add form's Cancel, and its save). `className`
     replaces the desktop width (`sm:max-w-xl` by default; the Add dialog uses `sm:max-w-2xl`); the title is an
     `<h2>` the dialog is labelled by, `description` a line under it (`aria-describedby`). Focus goes to the panel
     on open and back to the previously focused element on close; Tab / Shift+Tab cycle inside; Escape is handled on
     `window`, after document-level handlers, so an open popover inside (the date picker) closes first and the
-    dialog stays. The page's scroll is locked on `<html>` (with scrollbar-width compensation). No portal (`fixed`,
-    `z-50`). **It renders nothing once `usePathname()` differs from the path it opened at**: a parallel slot keeps
-    its last content on a soft navigation to a URL it does not match, so a form that redirects on success, or a
-    link inside the dialog, would otherwise leave it open over the next page.
+    dialog stays; a click on the scrim while one is open does the same. The page's scroll is locked on `<html>` (with
+    scrollbar-width compensation). Only the body scrolls, never the panel: the body is `relative`, or the visually hidden
+    labels in it would hang from the panel and Safari's search on the page could scroll the header away for good. No
+    portal (`fixed`, `z-50`). **It renders nothing once `usePathname()` differs from
+    the path it opened at**: a parallel slot keeps its last content on a soft navigation to a URL it does not match, so
+    a form that redirects on success, or a link inside the dialog, would otherwise leave it open over the next page.
     **Drag to close (bottom sheet, below `sm`):** the handle and the header row are one drag area (`touch-action:
     none` there only, so the body keeps scrolling and the gesture never fights it). A primary-button pointer-down
     there that is not on a button / link / field captures the pointer; the panel follows it downwards
@@ -888,10 +976,12 @@ All primitives are exported from `@/components/ui`. They take normal HTML props 
     `aria-current="date"` on the selected one); without it the whole row is `aria-hidden`. `cap` adds a 24px label
     row at the top: the pill ("Rent €1,150.00", accent fill, 11px/700, `z-10` so lines drawn over the chart do not
     cover it) sits over the capped bar (aligned to its left edge in the first half of the month, its right edge in
-    the second), and the capped bar is drawn at full height with a square top and a 3px `--surface` gap near the
+    the second; at most 60% of the chart wide, less where the edge is nearer, then truncated), and the capped bar is drawn at full height with a square top and a 3px `--surface` gap near the
     top (a "broken axis" mark). Without `height` the row fills its parent: size it with a wrapper (the Overview
     puts it in an `absolute inset-0` div — do not pass `absolute` through `className`, `cn()` does not drop the
     row's own classes). The cap is decided by `pickScale` (`lib/chart-scale.ts`, below).
+  - `ChartAxis` `{ ticks; days; className? }` — the labels under a month chart (`axisTicks`), shared by the Overview, the
+    wallet page and the day strip; `aria-hidden`.
   - `RunningLine` — the SVG overlay: current, previous (dashed) or balance series scaled to the same box.
     As built (step 3): `{ series: { values; tone: 'foreground'|'muted'|'accent'; dashed? }[]; max; days; ariaLabel;
     className? }` — an `absolute inset-0` `<svg viewBox="0 0 <days*20> 200" preserveAspectRatio="none" role="img">`
@@ -920,8 +1010,16 @@ All primitives are exported from `@/components/ui`. They take normal HTML props 
     (outside the button), then — only while open — `<div role="region" aria-label={panelLabel}>` with `panel`, so a
     closed row costs nothing. Escape closes the open row and focuses its button when the event's target is inside
     the row and nothing handled it first (listened on `window`, like `Dialog`, so an open date picker inside closes
-    first). `useExpandableRow()` (inside a panel) gives `close({ restoreFocus? })` (Cancel; focus back to the row
-    button by default) and `saved(message?)` (close + announce). `toggleOpen(current, id)` is the pure click rule.
+    first). `useExpandableRow()` (inside a panel) gives `close({ restoreFocus? })` (Cancel; the focus goes back to the
+    row's button by default, only from the row itself or from nowhere; returns whether it was free to be placed),
+    `saved(message?, editorOpen = true)` (announce + close; the row **stays open** when its forms hold something else than
+    when the save was sent, since closing would drop what was typed meanwhile, and with `editorOpen` false, when the editor
+    that was saved has been closed since: the row that is open now is another one, or was opened again) and
+    `refused(message)` (the save of an editor that has been closed since was refused: a `FormError` under the row's button
+    until the row is opened or closed or something is saved in it; over the page when the row is gone too).
+    `useSayRefused()` gives a form `refused` in a row and `sayOnPage` elsewhere. The status line is emptied before each
+    message, so that the same words twice are read out twice.
+    `toggleOpen(current, id)` is the pure click rule.
   - `CurrencySwitch` `{ currencies; value; hrefFor(code) }`.
     As built (step 3): a `<nav aria-label="Currency">` (overridable with `aria-label`) holding a `Segmented`-styled
     track of `next/link`s (`scroll={false}`, `title` = the currency name, `aria-current="true"` on `value`); a `value`
@@ -946,8 +1044,10 @@ All primitives are exported from `@/components/ui`. They take normal HTML props 
     signToggle? = false }` and
     `amountPlaceholder(currency)` ("0.00" / "0"; safe for a half-typed code). `Popover` accepts `role="menu"`.
     `ActionButton` (`components/wallets/action-button.tsx`) gains `size`, `buttonClassName`, `role="menuitem"` and
-    `onDone()` (called once per `ok` result). `DayList` gains `aside?(date)` (replaces the day's net on the right of
-    the header) and `showWallet?` (default true); `totals` is optional. `lib/day-labels.ts` adds
+    `onDone(result)` (called once with each `ok` result, through `useActionDone` in `components/ui/use-action-done.ts`:
+    from the action itself, not from an effect on its state, because the refreshed page arrives with the result and a
+    form that is gone from it never runs the effect). `DayList` gains `aside?(date)` (replaces the day's net on the
+    right of the header) and `showWallet?` (default true); `totals` is optional. `lib/day-labels.ts` adds
     `balanceAfterLabel(closingMinor, currency)`. `lib/wallet-chart.ts` (pure): `balanceRange`, `isFlat`,
     `sparklinePoints`, `walletBars`, `changeLabel`, `entryCountLabel` (see the wallet screens).
   - `AccountMenu` (client, `components/shell/account-menu.tsx`) `{ displayName; username; email }` — the
@@ -962,7 +1062,9 @@ All primitives are exported from `@/components/ui`. They take normal HTML props 
     `NewEntryShortcut` (client, renders nothing) pushes the `href` of whichever Add button is shown when
     `isNewEntryShortcut(event)` (`lib/shortcuts.ts`) is true: key `n`/`N`, no Ctrl/Alt/Meta, not auto-repeat or IME
     composition, not already handled, target not an input, textarea, select or contenteditable and not inside an
-    open `aria-modal` dialog — and no modal dialog is open at all.
+    open `aria-modal` dialog — and no modal dialog is open at all. While a row is open for in-place editing
+    (`[data-expandable-open]`) and on the full Add page (`[data-add-page]`, where it would open an empty form over the
+    one being filled in) CSS hides the button and N does nothing.
   - Main menu (`components/shell/nav.tsx`): `NAV_ITEMS` is the single list of destinations; `MainMenu` marks the
     entry for the page in the layout's `children` slot (`useSelectedLayoutSegment()`), not the URL, so while a
     dialog route is intercepted the page behind stays highlighted.
@@ -1002,7 +1104,8 @@ at a time it has a currency switch (`?currency=XXX`, see `pickDefaultCurrency`).
   container (`max-w-[1240px]`, 32px side padding on desktop, 12–16px on phones).
   **Add button:** a floating pill "+ Add" fixed at the bottom-right of every signed-in page (on phones a 60px round
   button), linking to `/transactions/new` (which opens as a dialog, below). Pressing **N** anywhere outside a text
-  field does the same. Pages that preselect a wallet (wallet detail) point it at `?wallet=<id>`.
+  field does the same. Pages that preselect a wallet (wallet detail) point it at `?wallet=<id>`. The full
+  `/transactions/new` page is the form already: no button there, and N does nothing.
 - **Dialogs** — `/transactions/new` opens as a modal dialog over the page it was opened from (Next.js parallel
   route `@modal` + an intercepting route in `(app)`; read
   `node_modules/next/dist/docs/01-app/03-api-reference/03-file-conventions/intercepting-routes.md` and
@@ -1011,7 +1114,10 @@ at a time it has a currency switch (`?currency=XXX`, see `pickDefaultCurrency`).
   now (below). The dialog: `role="dialog"`, `aria-modal`, labelled by its heading, focus moved into it and
   trapped, Escape and the ✕ close it (`router.back()`), the page behind is dimmed (`--scrim`). On phones it is a
   bottom sheet (rounded top, drag handle, full width). After a successful save the dialog closes and the page
-  behind refreshes (`router.refresh()`); nothing redirects inside the dialog.
+  behind refreshes (`router.refresh()`); nothing redirects inside the dialog. A link in it that leads to another page
+  ("Manage categories", "Create a wallet") takes the dialog's place in the history (`replace`), so Back leads to the
+  page behind it: Next.js would show a dialog that Back brings back, but without the page it was opened over, and the
+  first refresh after a save or "+ New category" in it ends on the full `/transactions/new` page, empty.
   - As built (step 1; the wallet routes taken out 2026-12-09): `src/app/(app)/@modal/` has `default.tsx` (null),
     the intercepted `(.)transactions/new`, and **a `page.tsx` returning null at every other `(app)` route**
     (`page.tsx` for `/`, `transactions/`, `transactions/[id]/edit/`, `transactions/transfers/[id]/edit/`,
@@ -1021,7 +1127,7 @@ at a time it has a currency switch (`?currency=XXX`, see `pickDefaultCurrency`).
     pages. A new `(app)` page needs its null page here; `tests/shell.test.tsx` fails until it has one. The full page and its intercepted copy render one shared body from
     the page's folder, `NewEntry` (`transactions/new/new-entry.tsx`), so the form is not forked. The dialog
     calls `requireUser()` itself. Since step 6 the dialog closes itself after a save
-    (`router.back()`, then `router.refresh()`) and its Cancel is `router.back()`; see /transactions/new. The Add
+    (`router.back()`, then `router.refresh()`) and its Cancel closes it like the ✕; see /transactions/new. The Add
     dialog ignores `?returnTo=`.
   - **Only a route that can never sit behind the Add dialog may be intercepted** (so: only `/transactions/new`,
     where N does nothing; `tests/audit/LIVE2-dialog-routes.test.ts`). Next.js intercepts a route for any request
@@ -1084,8 +1190,17 @@ at a time it has a currency switch (`?currency=XXX`, see `pickDefaultCurrency`).
     converted. The month switcher and the currency switch keep `view=only`. A currency with no rate (not quoted by
     the provider and no own rate, rates switched off, or the provider unreachable with nothing stored) is left out,
     with a note naming it (`walletsTotalNotes` / `monthConversionNotes`; `missingCurrencies` from the month
-    services) and an "Enter a rate for KWD" link to `/rates` (`ConversionNotes`, `ratesNeeded`: the target currency
-    itself when it is the one without a rate).
+    services) and an "Enter a rate for KWD" link to `/rates?currency=KWD` (`ConversionNotes`, `ratesNeeded`: the target
+    currency itself when it is the one without a rate).
+    - **Left out only on some days** (`rateGap`): a currency that converts on some of the days lacks only its entries on
+      the others, and the note says which: "No exchange rate for KWD before 24 Dec 2026. Not included: KWD entries
+      before that day." (an own rate that starts inside the month), "… for BGN from 2 Jan 2026 on. …" (the provider
+      stopped quoting it) or "… from 2 Jan 2026 to 30 Jun 2026. …" (then an own rate). It names the one of the two
+      without a rate then, the target or the one left out, never EUR. Days before the first stored one in an outage read
+      "Exchange rates before 26 Oct 2026 are not available now. Not included: USD entries before that day.", without
+      the link to enter a rate. The same note appears when only the period compared with (the
+      previous month, or year on /reports) left something out; the /transactions strip compares nothing, so
+      `getMonthTimeline` names only what the shown month left out.
     - **Wallets card for a past month**: the balances at the end of that month's last day (`getDashboard` with
       `balanceOn` = that day;
       "Balances at the end of 31 Oct 2026" under the heading) converted at that day's rates (`tableFor(conv,
@@ -1093,7 +1208,9 @@ at a time it has a currency switch (`?currency=XXX`, see `pickDefaultCurrency`).
       today: future-dated entries left out, the same number as /wallets and the wallet page; no "projected" hint
       here) and today's (latest) rates. The month change column is the month's in − out either way.
     - **Notes**: "Rates of 6 Nov 2026 · <source>"; during an outage "Exchange rates could not be updated: rates
-      from 6 Nov 2026 · <source>" (and for the month figures "…: rates from 6 Nov 2026 stand in for later days.");
+      from 6 Nov 2026 · <source>" (and for the month figures "…: rates from 6 Nov 2026 stand in for later days."), only
+      when a weekday of the shown period, also one in the middle of a year, is without rates because of the outage
+      (`standInDate`), not when the days that failed are another period's;
       "KWD: your own rate." when a wallet was converted with the user's own rate; with no provider table at all but
       own rates, the month line reads "All wallets, converted at your own rates".
     - The same view and controls are on the **/transactions day strip** and **/categories** (below).
@@ -1102,18 +1219,22 @@ at a time it has a currency switch (`?currency=XXX`, see `pickDefaultCurrency`).
 
 - **Provider**: Frankfurter (`https://api.frankfurter.dev/v1/<from>..<to>?base=EUR`), ECB reference rates, no API
   key, cross rates through EUR. A converted view asks `getDailyRates(from, to)` for the days from a week before
-  `from` to `min(to, today)` (the Overview and the strip: the previous and the shown month; /categories: the shown
-  month; /reports: the previous and the shown year, or the previous and the shown month, one range). Requests are made only when something needs converting; 4 s timeout; never throws.
+  `from` to `min(to, today)`, where today is the **UTC** date (Frankfurter answers a range that starts later with 404,
+  which would read as an outage); for a range that starts after today, the week before today. The ranges: the Overview
+  and the strip, the previous and the shown month; /categories, the shown month; /reports, the previous and the shown
+  year, or the previous and the shown month, one range. Requests are made only when something needs converting; 4 s
+  timeout; never throws.
 - **Stored in the database, shared by every user and process**: each published day's rates in `exchange_rates`,
   each calendar day asked about in `exchange_rate_days`. The database is looked up first and only the days it has
   no current answer for are fetched (one request for the span from the first to the last such day). A day's answer
   is final once it was fetched after that day ended (UTC); a day fetched on or before itself (today) is fetched
-  again after 6 h. A response with no days is accepted for a weekend-only range, else it is a failure. Days before
+  again after 6 h, and so is a day whose answer is dated more than 5 minutes after now (stored while the server's clock
+  ran ahead). A response with no days is accepted for a weekend-only range, else it is a failure. Days before
   the provider's first day (`PROVIDER_FIRST_DATE`, 1999-01-04, the start of the ECB series; Frankfurter answers 404
   for a range entirely before it) are never asked for: the fetch range is clamped to start there, a range entirely
-  before it fetches nothing and is neither a failure nor `incomplete` (those days simply have no provider rate).
+  before it fetches nothing and is no failure and leaves nothing `unanswered` (those days simply have no provider rate).
 - **Outage**: the request fails → the most recent stored day on or before each date is used (the stored days of
-  the range plus the latest stored day before it), the result carries `incomplete: true`, the notes say "rates
+  the range plus the latest stored day before it), the result lists the weekdays it lacks (`unanswered`), the notes say "rates
   from <date>", and the next try waits 10 min (in memory, per process). A date before every stored day then has no
   rate (`tableOn` returns null for it): its currencies are left out and named, as with no rates at all. With complete
   rates a date before the first day uses the first day (only before the provider's first published day, since the
@@ -1136,16 +1257,18 @@ at a time it has a currency switch (`?currency=XXX`, see `pickDefaultCurrency`).
   note's "Enter a rate for …" (`?returnTo=` through `safeReturnTo`; a "← Back" link then). A status line (provider
   switched off / "The provider (…) quotes N currencies; its latest rates are of <date>" / not loaded yet). One card
   per currency from `currenciesNeedingRates(held, quoted, withManual)`: the currencies the user holds (archived
-  wallets included) that the provider's latest stored day does not quote, plus any with own rates, never EUR (with
-  nothing quoted — off or never loaded — every held currency but EUR). Each card: "KWD · Kuwaiti Dinar", the
+  wallets included) that the provider's latest stored day does not quote, plus any with own rates, plus the held ones
+  named in `?currency=KWD,ISK` (the link of a conversion note: the provider may quote them now but not in the month the
+  note is about), never EUR (with nothing quoted — off or never loaded — every held currency but EUR). Each card: "KWD · Kuwaiti Dinar", the
   existing rates ("From 1 Nov 2026: 1 KWD = 3.25 EUR", each with Remove), and the form "1 KWD = [rate] [currency ▾]
   From [date]" + "Save rate" (`RateForm`: fields `currency` (hidden), `rate`, `base` (EUR, then the other held
   currencies), `effectiveDate` (today by default); keyed on the action result). A currency the provider now quotes
-  says its own rates are only used on days the provider has none. No currency needing a rate → "The provider
+  says a rate of the user's own is only used on days the provider has none. No currency needing a rate → "The provider
   quotes every currency you hold". Actions `setManualRateAction` / `deleteManualRateAction` (`requireUser`, zod
   shape, service, `serviceErrorState`, `revalidatePath("/", "layout")`; success messages "Saved: from 1 Nov 2026,
-  1 KWD = 3.25 EUR." / "Rate removed."). `@modal/rates/page.tsx` returns null. Manual rates travel in the JSON
-  backup (`manualRates`, imported additively; see "Import / export"), not in the CSV.
+  1 KWD = 3.25 EUR." / "Removed: from 1 Nov 2026, 1 KWD = 3.25 EUR.", the later one in the card's status line; the
+  second names the rate because a live region says nothing when its text stays the same). `@modal/rates/page.tsx` returns null.
+  Manual rates travel in the JSON backup (`manualRates`, imported additively; see "Import / export"), not in the CSV.
   - As built (step 3; `page.tsx`, `components/dashboard/month-chart.tsx`, `overview-lists.tsx`):
     - **Currency**: `?currency=` is used when it is a valid code (`isValidCurrency`, uppercase only) of a wallet the
       user holds, archived included; anything else falls back to `pickDefaultCurrency(userId, month)`
@@ -1164,9 +1287,11 @@ at a time it has a currency switch (`?currency=XXX`, see `pickDefaultCurrency`).
       `future` (a future-dated entry shows as a `--chart-future` bar). Lines: max = the larger of the two plotted
       running totals' last values; this month's line stops at day N; the previous month's line is cut to this
       month's length (31 October is not drawn on a November chart).
-    - **Axis**: "1 Nov", 15, 22, the last day, and "<N> · today" for the current month; a fixed label closer than 4
-      days to today's is dropped (if that is "1 Nov", today's label becomes "2 Nov · today"). Labels sit under their
-      day's column; the first and last are aligned to the edges.
+    - **Axis**: "1 Nov", 15, 22, the last day, and "<N> · today" for the current month; a fixed label closer than 5
+      days to today's is dropped (7 for "1 Nov", and for all of them in the last three days of the month, when today's
+      label is moved in from the edge), so that no two touch on a phone 320px wide (if that is "1 Nov", today's label
+      becomes "2 Nov · today"). Labels sit under their day's column but never leave the
+      chart; the first and last are aligned to the edges.
     - **Text alternative**: the line SVG is the `role="img"` with the summary ("Spending in EUR, November 2026:
       €1,401.39 by 8 Nov, against €1,434.05 by 8 Oct. Largest day: 2 Nov, €1,150.00 (Rent). Bars show each day; the
       lines show running totals on their own scale."); the bars are `aria-hidden`; a `sr-only` table (Day / Spent /
@@ -1233,7 +1358,9 @@ at a time it has a currency switch (`?currency=XXX`, see `pickDefaultCurrency`).
     - **Chip row** (`FilterChips`, client): Month · Wallet · Type · Category · Tag · Amount pills (`pillClasses`; the selected
       style when set — the month chip only away from the current month), each opening a `Popover` (Tag only when the
       user has a tag or one is selected; ids that are no wallet / tag / category of theirs read "Unknown wallet" /
-      "Unknown tag" / "Unknown category" and match nothing). **Category and Tag are multi-select**: the listbox has `aria-multiselectable="true"`, an option
+      "Unknown tag" / "Unknown category" and match nothing). The row shows and builds on the list last asked for, which
+      is ahead of the list on screen while the answer is on its way (`useOptimistic`), so quick picks add up on a slow
+      connection. **Category and Tag are multi-select**: the listbox has `aria-multiselectable="true"`, an option
       toggles its id in the URL (`toggleIdHref`) and the panel stays open (the option keeps a stable key, so focus stays
       on it across the navigation); "All categories" / "All tags" clears and closes; categories with a colour show its dot.
       The chip reads the one name, "Food +2" for several. **Amount** (`aria-haspopup="dialog"`, panel "Choose an amount
@@ -1243,18 +1370,22 @@ at a time it has a currency switch (`?currency=XXX`, see `pickDefaultCurrency`).
       `role="alert"` line under the row ("Amount filter not applied: The minimum cannot be negative."); the panel shows
       it on its field (`aria-invalid`). Wallet,
       Type, Category and Tag: `aria-haspopup="listbox"`, a `role="listbox"` panel of `next/link` options (`role="option"`,
-      `aria-selected`, a ✓ on the chosen one; Category grouped Expense / Income in `role="group"`s; archived wallets
-      marked); opening focuses the selected option, Up / Down / Home / End move, Enter follows the link, Tab leaves.
+      `aria-selected`, a ✓ on the chosen one; Category grouped Expense / Income in `role="group"`s; archived wallets,
+      those of an archived group included, marked); opening focuses the selected option, Up / Down / Home / End move,
+      Enter follows the link, Tab leaves.
       A set chip shows the value ("Cash") with "Wallet:" visually hidden. **Month**: `aria-haspopup="dialog"` — a
       `MonthGrid` (its own ‹ year › stepper; picking pushes the URL) over a row of links "‹ Oct", "All time", "Dec ›".
       Its label is `viewLabel`: "November 2026", "All time", "5 Nov – 12 Nov", "3 Nov", "From 5 Nov", "Until 12 Nov"
       (the year is added outside the current year). "Clear" (a text link to `/transactions`) when `hasFilters`. The
       search (label "Search notes, categories and tags", placeholder "Search notes, tags…") is a GET
       `<form role="search" action="/transactions">` with hidden inputs for the other params, `select` included (no-JS)
-      and `onSubmit` pushing a clean URL (an empty search drops `q`); then the Export CSV pill (hidden when the list
+      and `onSubmit` pushing a clean URL (an empty search drops `q`); the box keeps the focus and what is typed on (a
+      letter typed outside a field may be a page shortcut), except on a touch screen, where it gives the focus up and
+      the keyboard closes; Clear, Back and links rewrite it; then the Export CSV pill (hidden when the list
       is empty). At 375px the chips wrap and the search + export share a full-width line.
       **Clean URLs**: a request with any empty (or blank) query value (`?q=`, `?wallet=` from a no-JS form) is
-      redirected to `listHref(parseListParams(query))` (`hasEmptyParams`).
+      redirected to `listHref(parseListParams(query))` (`hasEmptyParams`), with the bulk result (`done`) unless that is the
+      blank one.
       **Without JavaScript** (`NoScriptFilters`, server, rendered by the page inside `<noscript>`): a GET
       `<form action="/transactions" aria-label="Filters">` of native selects — Month (next month, the current month
       as the empty default, the 24 before it, the month in view if older, "All time"), Wallet ("All wallets", archived
@@ -1281,10 +1412,11 @@ at a time it has a currency switch (`?currency=XXX`, see `pickDefaultCurrency`).
       narrow phone. An empty month's empty state offers "‹ previous", "All time" and "next ›". The neighbours come from
       `neighbourMonths(params, month, thisMonth)` (`list-params.ts`), whose `prev` is null at `FIRST_PERIOD_MONTH`
       (1901-01): no "‹" link, `[` key or previous button there.
-    - **Keyboard** (`MonthStepShortcut`, client, renders nothing): `[` = previous, `]` = next month, `T` = back to
-      this month, through `monthStepShortcut(event)` (`lib/shortcuts.ts`; same guards as `isNewEntryShortcut`) and
-      `router.push(href, { scroll: false })`. `[` / `]` are off when the view is not a single month, `T` when it is
-      already the current month; all are off while a modal dialog is open or a row is open for editing.
+    - **Keyboard** (`MonthStepShortcut`, client, part of `FilterChips`, renders nothing): `[` = previous, `]` = next
+      month, `T` = back to this month, through `monthStepShortcut(event)` (`lib/shortcuts.ts`; same guards as
+      `isNewEntryShortcut`, but AltGr and a Mac's Option, with which many layouts write the brackets, are no modifiers). They step from the month the filter row shows, so quick presses add up like quick picks.
+      `[` / `]` are off when the view is not a single month, `T` when it is already the current month; all are off while
+      a modal dialog is open or a row is open for editing.
     - **Day strip** (`DayStrip`, server): shown when `stripMonth(view)` is a month — the month in view, or the month
       of a single selected day (`from = to`) — and the list is not empty or a day is selected (no strip for all
       time, other ranges or a month with no entries). Currency: the filtered wallet's (no switch then), else
@@ -1296,8 +1428,9 @@ at a time it has a currency switch (`?currency=XXX`, see `pickDefaultCurrency`).
       no-JS form and the search form, dropped from the CSV export link) counts only that currency. With a wallet
       filter there is no conversion (one wallet, one currency).
       `getMonthTimeline(userId, { month, currency, walletId, categoryIds, tagIds, minAmount, maxAmount, convert? })`; the type and
-      search filters do not apply (it always shows expenses); the categories, tags and amount range do (`categoryIds`,
-      `tagIds`, `minAmount`, `maxAmount`). `DayBars` 48px tall (72 with a cap), scaled with
+      search filters do not apply (it always shows expenses); the wallet, categories, tags and amount range do (`walletId`,
+      `categoryIds`, `tagIds`, `minAmount`, `maxAmount`), a wallet that does not exist included: nothing, like the list.
+      `DayBars` 48px tall (72 with a cap), scaled with
       `pickScale` (one huge day capped, labelled with its amount), days after today `future`, inside a
       `role="group"` labelled "Each day of November 2026: select a day to list only that day"; each bar links to
       `dayHref(…, date)` with the `aria-label` "3 November: €64.20 spent"; with a selected day that bar is the
@@ -1328,23 +1461,33 @@ at a time it has a currency switch (`?currency=XXX`, see `pickDefaultCurrency`).
       amount box with a 32px number, `space-y-4`, element ids prefixed `edit-<rowId>-` (names unchanged) so they
       cannot clash with the Add dialog opened over the list. A transaction keeps the edit page's Expense / Income
       switch; a transfer row (either leg) edits the whole transfer (From / To / Sent / Received, no switch). Wallets:
-      active plus the archived ones the entry uses. The footer sits outside the keyed form: Delete
+      active plus the archived ones the entry uses. The footer sits outside the form: Delete
       (`ConfirmDeleteForm`, danger text, `confirm()`, the delete action redirects back to the list URL) and "Open as
       page" (the edit page with `returnTo`) and **"Duplicate"** (`/transactions/new?from=<the row's id>` with `returnTo`;
       a transfer row passes its own leg) on the left, Cancel and Save (`form=`) on the right. Wallets, categories,
-      today and the list URL reach every panel once through `InlineEditProvider`. On `ok` the row closes, focus
-      returns to its button, the message is announced and `router.refresh()` runs; errors show inline and focus the
-      first invalid control.
+      today, the zone, the list URL and the user's id (for the draft keys) reach every panel once through
+      `InlineEditProvider`.
+      On `ok` the row closes, focus returns to its button, the message is announced and `router.refresh()` runs, also
+      when the save moves the entry to another day or out of the list (the form hears of it from the action itself,
+      before the refreshed list takes the row away); errors show inline and focus the first invalid control. What is
+      typed in the row while the save runs keeps it open, with the rest of the fields as saved. An answer
+      that comes once the row has been closed (Cancel, another row opened) leaves what is open and the focus alone; a
+      refusal is then said under the row it is about ("The expense of 20.005 was not saved. Enter a valid amount in EUR
+      (up to 2 decimals)."), or over the page when the row is gone (another month).
       **Focus** (`ExpandableRow`): opening a row by its button moves focus to the panel's first control (a radio
       group's checked option: the Expense / Income switch; a transfer's From). Each row button carries
       `data-expandable-row=<id>`. When a row that is open or holds the focus leaves the DOM (Delete; a Save that
-      moves the entry to another page or month) and focus has fallen to `<body>` on the same pathname, focus goes to
-      `pickFocusTarget(focusCandidates(order, id))`: the same row if it came back (moved to another day), else the
-      next row, else the previous one, else the list heading (`[data-list-heading]` — the wallet page's "Entries in
+      moves the entry to another page or month) and focus has fallen to `<body>` on the same pathname (and the same
+      query, unless a Delete or a Save took the row away: another month or filter is another list, and nothing is said
+      or focused then), focus goes to `pickFocusTarget(focusCandidates(order, id))`: the same row if it came back
+      (moved to another day), else the
+      next row, else the previous one, else the first row of the page of the list that has taken its place (the only entry
+      of the last page was deleted; it waits up to three seconds for that page), else the list heading
+      (`[data-list-heading]` — the wallet page's "Entries in
       …" — else the page's `<h1>`, given `tabindex=-1`). A polite live region outside React then says
       "<notice> Focus is on the next entry." / "… The list is empty." — the notice is "Expense deleted." /
-      "Income deleted." / "Transfer deleted." (set by `ConfirmDeleteForm`'s `onConfirmed`) or "<save message>. It is
-      no longer in this list.".
+      "Income deleted." / "Transfer deleted." (set by `ConfirmDeleteForm`'s `onConfirmed`), "<save message>. It is no
+      longer in this list." or, for an entry that went for another reason, "That entry is no longer in this list.".
     - **Selection mode** (`?select=1`; `components/transactions/bulk-edit.tsx`, `transactions/bulk-actions.ts`,
       `src/server/bulk.ts`, `src/lib/bulk-result.ts`): the day list's rows become `<label>`s around a checkbox
       (`name="ids"`, value the row's id, `form="bulk-edit"`: the bar's form, since forms cannot nest and the rows are
@@ -1355,17 +1498,25 @@ at a time it has a currency switch (`?currency=XXX`, see `pickDefaultCurrency`).
       shown)" (`scope=all`), then Action (`op`: Set category · Add tag · Remove tag · Delete; default Set category), its
       field — Category (active categories, grouped by kind), "Tag to add" (text with a `<datalist>` of the user's tags),
       or "Tag to remove" (select) — and Apply ("Delete…" for Delete). Without JavaScript all three fields show, labelled
-      "(for Set category)" etc. A hidden `list` carries the list's query string. With JavaScript the form posts through
-      `startTransition` (React does not reset it, so a refused action keeps the ticked boxes); without it the page
+      "(for Set category)" etc. Hidden fields say which list is meant: `list` (its query string), `group` (the wallet
+      group it is narrowed to, empty for All) and `thisMonth` (the month a list without one shows). The selection
+      belongs to that list: `BulkEditProvider` is keyed on the group and the list's URL without the page, so another
+      filter, month or group starts over, while "all matching" goes with the user through the pages. With JavaScript the
+      form posts through `startTransition` (React does not reset it, so a refused action keeps the ticked boxes);
+      without it the page
       rendered from the action's state ticks them again (`selectedIds`).
       `bulkEditAction(prev, formData)` → `BulkState` (`FormState & { confirm?: { entries; transfers; all };
       selectedIds? }`): `requireUser`; the target is the ticked ids, or with `scope=all` the `list` parsed with
-      `parseListParams` + `listFilters` (the user's today) + the selected wallet group — an invalid amount bound then
-      refuses ("Fix the amount filter first: …"). **Delete always asks first**: without `confirmed` it returns `confirm`
-      with `previewBulk`'s counts, shown in the bar as a `role="group"` "Confirm delete" (its heading takes focus): "Delete
+      `parseListParams` + `listFilters` (the month in `thisMonth`) + the wallet group in `group` — what the list on
+      screen was made with, whatever another tab has selected since; a missing field stands for the current month and
+      the selected group, and one that cannot be read refuses ("This list can't be read any more. Reload the page and
+      select again."), as an invalid amount bound does ("Fix the amount filter first: …"). **Delete always asks first**:
+      without `confirmed` it returns `confirm` with `previewBulk`'s counts, shown in the bar as a `role="group"`
+      "Confirm delete" (its heading takes focus): "Delete
       12 entries and 3 transfers? Each transfer goes with both of its sides (6 rows). There is no undo: download a backup
       on the Data page first if you may want them back." + "Go to Data", a danger "Delete 12 entries and 3 transfers"
-      (posts `confirmed=<entries>:<transfers>`) and Cancel (`intent=cancel`). The delete runs with those counts as
+      (posts `confirmed=<entries>:<transfers>`) and Cancel (`intent=cancel`). It shows only while the selection is the
+      one it was asked about: other ticks or another page's rows take it away. The delete runs with those counts as
       `expected`; a target changed since gets a new confirmation with "The selection has changed since you confirmed…".
       Errors land on `op`, `categoryId`, `tagName`, `tagId` or the form message ("Tick at least one entry first, or choose
       all matching.", the upper bound), values and the selection echoed; focus goes to the confirmation, the first
@@ -1377,7 +1528,8 @@ at a time it has a currency switch (`?currency=XXX`, see `pickDefaultCurrency`).
       "Added “trip” to 3 entries; 1 already had it; 2 entries skipped (already at 10 tags).", "Removed “trip” from 4
       entries; 1 did not have it." (`describeOutcome`; names looked up by the page). The shortcuts (N, `[`, `]`, T) still
       work while a row's checkbox has focus (`lib/shortcuts.ts` lets a checkbox through, except inside a modal).
-    - **Empty states**: no wallets / no transactions at all (as before); a month with nothing in it and no other
+    - **Empty states**: no wallets / no transactions at all in the selected group (as before; with a `wallet` filter in
+      any group, since the filter wins over it); a month with nothing in it and no other
       filter: "Nothing in December 2026." with "‹ November 2026" and "All time" buttons; otherwise "No matching
       transactions" + "Clear filters". The chip row shows whenever the user has any transaction.
 - **/wallets** — header with "+ New wallet" (a link to the `/wallets/new` page). With a wallet group selected only its wallets show;
@@ -1420,7 +1572,9 @@ at a time it has a currency switch (`?currency=XXX`, see `pickDefaultCurrency`).
     **Archived**: a muted `<h2>`, then one card of rows — the name (a link), "EUR · 18 entries · hidden from Overview
     and pickers" (plus " · €… projected after later entries" as on a card; the same in "Archived groups"), the
     balance (muted) and an Unarchive secondary pill (`unarchiveWalletAction`, no confirm). No
-    wallets: the empty state as before; only archived ones: "All your wallets are archived…" above the Archived list.
+    wallets: the empty state as before; only archived ones: "All your wallets are archived…" (with a group selected
+    "Every wallet in <name> is archived…") above the Archived list; only wallets of archived groups, which that list
+    does not hold: "Your wallets are all in archived groups. Unarchive a group below or create a new wallet."
     `WalletCard` / `WalletRow` were removed.
   - **/wallets/[id]** (`[id]/page.tsx`, `components/wallets/{wallet-month-chart,wallet-menu}.tsx`): a breadcrumb
     `<nav aria-label="Breadcrumb"><ol>` "Wallets / <name>" (`aria-current="page"`). The header card (20px radius):
@@ -1444,7 +1598,8 @@ at a time it has a currency switch (`?currency=XXX`, see `pickDefaultCurrency`).
     server): with `?reconcile=1` (ignored for an archived wallet or group) a `<section>` "Reconcile balance"
     (`bg-surface-open`, 16px radius) opens in the header card under the header row. A line explains that the
     difference becomes one entry in "Balance adjustment", dated that day, editable like any other. Fields: "Actual
-    balance" (`actualBalance`, `inputMode="decimal"`, hint "In EUR, up to 2 decimals. May be negative (use −).") and
+    balance" (`actualBalance`, `inputMode="decimal"`, hint "In EUR, up to 2 decimals. May be negative (use ±).", with
+    the starting balance's "±" toggle, `SignToggle`, left of the input) and
     "As of the end of" (`DatePicker` `date`, default and `max` = the user's today). Under them a polite live line:
     "Tracked balance at the end of today: €987.66." (or "of 10 Nov 2026") and, once the amount parses, "This adds an
     expense of €12.40." / "This adds income of €5.00." / "The balance already matches. Nothing will be added."; the
@@ -1506,7 +1661,8 @@ at a time it has a currency switch (`?currency=XXX`, see `pickDefaultCurrency`).
     on create and edit): a 44px `aria-pressed` button named "Minus sign" (`aria-controls` the input) that adds or
     removes the input's leading "-" (`toggleSign` in `lib/amount-sign.ts`; ASCII or U+2212 counts as a minus) and
     follows what is typed. Its `pointerdown` is prevented so a tap leaves focus, and the phone keyboard, in the
-    amount. The input keeps `inputMode="decimal"`.
+    amount. The input keeps `inputMode="decimal"`. It may be controlled (the reconcile panel's is): the toggle writes
+    through the prototype's `value` setter and fires `input`, which React takes for typing.
     **Edit**: the currency as fixed text in a muted box ("EUR · Euro", "A wallet's currency can't be changed."), the
     starting balance, then a muted section "Archive" with the explanation ("An archived wallet is hidden from the
     Overview and the pickers; its entries stay, and you can unarchive it at any time.") and Archive (confirm) — or
@@ -1529,30 +1685,63 @@ at a time it has a currency switch (`?currency=XXX`, see `pickDefaultCurrency`).
   - `?from=<transaction id>` ("Duplicate", dialog and full page; wins over `kind` / `wallet`): the form starts from that
     entry of the user's — kind, wallet, category, amount, note and tags; for a transfer leg its transfer's From, To, Sent
     and Received — with **today's** date (`duplicateInitial` in `transactions/form-options.ts`). An archived wallet or
-    category is not preselected (the form's usual default applies); Repeat stays Never (the rule is never copied).
-    Another user's or a missing id is ignored: the empty form shows.
+    category is not preselected (the form's usual default applies, From and To never the same wallet), and an amount
+    comes along only when the wallet the form shows instead has its currency (¥1,200 is not €1,200). Repeat stays Never
+    (the rule is never copied). A copy keeps no draft and shows none (below). Another user's or a missing id is
+    ignored: the empty form shows.
   Server Actions, field names and services are unchanged; the form still posts `walletId`, `categoryId`, `amount`,
   `date`, `note` (and the transfer fields), so the pills are radio inputs with those names.
   - As built (step 6): one `EntryForm` (`components/transactions/entry-form.tsx`) with `variant: 'page' | 'dialog'`
     serves the dialog (`NewEntry variant="dialog"` from the intercepted route), the full page and both edit pages;
-    it also takes `today` (the user's, `todayInZone(user.timeZone)` on the server, so the pills are in the account's zone and render the same on server and client).
+    it also takes `today` (the user's, `todayInZone(user.timeZone)` on the server, so the pills are in the account's zone
+    and render the same on server and client) and `timeZone`.
     **Dialog variant:** no `Card`; its element ids are prefixed `add-` (the `idPrefix` default for the dialog; names
     unchanged), since the Add button and N open it over any page, the full edit pages (entry, transfer, repeating
     entry) included, whose forms use the plain ids; posts a hidden `mode=dialog`. With it `createTransactionAction` /
     `createTransferAction` call `revalidatePath("/", "layout")` and return `{ ok: true, message }` instead of
     redirecting — `message` is "Added €12.40 to Food" or "Moved €20.00 from Cash to Revolut USD", formatted on the
-    server. On `ok`: with "Keep open for another" checked, the form remounts (amount and note empty; type, wallet,
-    category and date are React state and stay), focus goes to the amount and the message shows in a
-    `role="status"` line in the footer; unchecked, it calls `router.back()` and, on the `popstate` that follows,
-    `router.refresh()`. The footer (status line, checkbox, Cancel = `router.back()`, submit) sits outside the keyed
-    `<form>` so the checkbox and the status line survive the remount; the submit joins the form with `form=<id>`
-    (Enter in a field still submits) and shows the pending state from `useActionState`. **Page variant** (full page,
-    edit pages): a `Card`, Cancel links to `returnTo`, the actions redirect as before; the edit pages keep Delete
-    in their header. After any failed action the form remounts with the echoed values and focus moves to the first
-    `aria-invalid` control; the choices kept in React state (kind, wallet, category, the transfer's From / To, date,
-    Repeat) start from the result's echoed values when the first render already carries one — the server render after
-    a refused save without JavaScript — and from `initial` otherwise (the checked or first radio of a pill group), so it never drops to `<body>` inside the
-    dialog.
+    server. On `ok`: with "Keep open for another" checked, amount, Received and note are emptied (also the ones a
+    copy came with), Repeat goes back to Never (every 1, no end), the rest stays (the tags also over a transfer entered
+    in between), focus goes to the amount unless another control of the form has it, and the message shows in a
+    `role="status"` line in the footer (empty while a save runs, so that the same words twice in a row are said twice);
+    unchecked, it closes the dialog (`useCloseDialog`) and, on the `popstate` that
+    follows, calls `router.refresh()`. **The next entry may be typed while the save runs:** with "Keep open" on, the
+    amount is focused and selected as the form is sent, so typing replaces it, and what the person changed since
+    (`onInput`) is neither emptied nor loses the focus; it can be sent once the first is saved, whichever kind; the
+    status line confirms the last save, whichever kind is shown by then. **A refusal that comes when
+    the user has gone on** (a field changed since the form was sent, the kind switched, the focus moved to another
+    control) takes no focus and names the entry it is about, as it was sent: "The expense of 12.34 was not saved. Choose
+    a category." It stands in a list at the top of the form that
+    stays in view while the form scrolls (`sticky`), **until it is dismissed**: the entry is not stored, and with "Keep
+    open" the next one takes its place in the fields. The next save does not end it (without "Keep open" it does: that is
+    the same entry again). When the form goes, one that nobody has dismissed is said under its row or over the page. The
+    fields changed since are not marked with what was wrong with their older values, and once another entry is sent no field
+    is. The footer (status line,
+    checkbox, Cancel, submit) sits outside the `<form>`; the submit joins it with `form=<id>` (Enter in a field still
+    submits) and shows the pending state from `useActionState`. **Page variant** (full page, edit pages): a `Card`,
+    Cancel links to `returnTo`, the actions redirect as before; the edit pages keep Delete in their header.
+    **After a failed action nothing in the form changes**: React's reset of the form is cancelled (`onReset`), and
+    focus moves to the first `aria-invalid` control (the checked or first radio of a pill group; not when the user has
+    gone on, above); with a message only,
+    that is scrolled into view, and focused when nothing else is. The result is handled in a layout effect, once, in the
+    commit that brings it, so an Enter that is held down cannot save an entry twice. The choices kept in React state
+    (kind, wallet, category, the transfer's From / To, date, Repeat) and the text fields' defaults start from the
+    result's echoed values when the first render already carries one — the server render after a refused save without
+    JavaScript — else from the draft (below), else from `initial`.
+    **No answer** ("Answers that come late, or not at all" above; also for "+ New category"): the page behind the form is
+    refreshed once the form is closed (or had been before). After "+ New category" it is refreshed under the open form,
+    so that a category that was stored gets its pill. When only a reload helps, the form keeps a draft for it (also when
+    "+ New category" got that answer).
+    **Before the scripts run** the full pages can be used already: what was chosen and typed by then counts (the form
+    reads its own fields once on mount), also what the browser restores after Back. The type switch then changes no
+    fields, so an entry sent as another kind than the fields it was typed into is refused by both create actions (a
+    `kind` of the other sort: "The page was still loading. Check the entry and save it again.") and comes back as the
+    kind that was chosen, with the wallet that was chosen (a transfer's From, and back).
+    **An open form belongs to the link that opened it** (`key` in `new-entry.tsx`: "from-<id>" or "new"): it is not made
+    anew when the entry it copies is deleted meanwhile. **Over midnight** (`timeZone`, `useToday`; see Auth → "Today")
+    the date of an Add form that nobody has begun moves on to the new day; an entry that is half typed (also one that came
+    back as a draft), that was sent and not saved, or that is edited, keeps its date, which the pills then call
+    "Yesterday".
     **Layout:** type switch = `Segmented` `name="kind"` (the transaction edit page offers Expense / Income, the
     transfer edit page no switch). Without JavaScript a radio cannot swap the fields, so on the full pages (`kindHrefs`, built by
     `kindSwitchHrefs` in `transactions/form-options.ts`) the `Segmented` is hidden (`noscript:hidden!`; its checked
@@ -1589,23 +1778,38 @@ at a time it has a currency switch (`?currency=XXX`, see `pickDefaultCurrency`).
     `transactions/actions.ts`; fields `kind`, `name`; `requireUser`, `createCategory`, errors through
     `serviceErrorState` so they land on `name`; on success `revalidatePath("/", "layout")` and `{ ok, message,
     category: { id, name, kind } }`) inside a transition (Add shows "Adding…"). An error shows under the field
-    (`FieldError`, `aria-invalid`) and focus returns to it. On success the field closes, the new category is added
-    to the form's list (kept in state, deduped by id against the refreshed props), selected (the picker remounts
-    with it checked) and focused. The action is an `EntryForm` prop (`categoryAction`, default the real action).
-    **Manage categories keeps a draft:** before the link navigates, `saveEntryDraft(draftKey, kind, form)`
-    (`components/transactions/entry-draft.ts`) writes `{ kind, values, savedAt }` to sessionStorage under
-    `entry-draft:<draftKey>` — `values` are the non-empty posted `amount`, `receivedAmount`, `walletId`,
-    `categoryId`, `fromWalletId`, `toWalletId`, `date`, `note`, `tags`. On mount, a form with a `draftKey` takes (reads and
-    removes) that entry and applies it through `sanitizeDraft` — a kind the form offers, wallets that are in its
-    list, a category of the draft's kind that still exists, a `YYYY-MM-DD` date, strings of at most 500 characters,
-    at most an hour old; anything else is dropped (field by field, or the whole draft) — then remounts with those
-    values. Keys: the Add form, dialog and full page alike, `new`; the expense / income edit page `edit-<id>`; the
-    inline editor its `idPrefix`; no key, no draft. Every storage access is in `try/catch`: without storage the
-    link simply navigates. The "Create one" link of the old empty state is gone (the inline creator replaces it).
+    (`FieldError`, `aria-invalid`) and focus returns to it, unless another field of the form has it by then. On success
+    the field closes, the new category is added to the form's list (kept in state, deduped by id against the refreshed
+    props), selected unless another pill has been chosen since (the picker remounts with it checked), and the checked
+    pill takes the focus if nothing else has it. Cancelled, or with the kind switched, while it is being added, it only
+    joins the list.
+    The action is an `EntryForm` prop (`categoryAction`, default the real action).
+    **Manage categories keeps a draft:** when the link navigates in this tab (`onNavigate`, so not when it is opened in
+    a new one), `saveEntryDraft(draftKey, kind, form, now, stored, asked)` (`components/transactions/entry-draft.ts`)
+    writes `{ kind, values, savedAt, stored, asked }` to sessionStorage under `entry-draft:<draftKey>` — `values` are the
+    posted `amount`, `receivedAmount`, `walletId`, `categoryId`, `fromWalletId`, `toWalletId`, `date`, `note`, `tags`,
+    `frequency`, `interval`, `endDate`, emptied ones included; `stored` is the entry as it was when an edit form opened;
+    `asked` is what the Add form was opened for, below. The next
+    form with that `draftKey` takes it (reads and removes) through `sanitizeDraft` — a kind the form offers, wallets
+    that are in its list, a category of the draft's kind that still exists, `YYYY-MM-DD` dates, a frequency other than
+    Never, strings of at most 500 characters (the tags 1000), at most an hour old, and made on the same `stored` values
+    the entry has now; anything else is dropped (field by field, or the whole draft). An amount goes with its wallet: with
+    that archived meanwhile, the form would show it in another wallet's currency. A form that mounts in the browser (the
+    dialog, an open row, a page reached by a link) starts from it, so focus lands as in any other opening; a page the
+    server rendered applies it once the scripts run. **A form opened for one kind** (`?kind=`: the Expense, Income and
+    Transfer links of a wallet page) takes only a draft made in a form that was opened the same way (`asked` =
+    "<kind>:<wallet>"); any other one stays where it is for the next form opened without a kind (N, Add). **A draft made
+    while a save was running** goes when that save has gone through (`draftWasSaved`), or the saved entry would be
+    offered once more; what was typed for the next entry since stays. Keys, each starting with the user's id, since the
+    storage outlives
+    signing out: the Add form, dialog and full page alike, `<user id>:new` (none for a copy); the expense / income edit
+    page `<user id>:edit-<id>`, the transfer's `<user id>:transfer-<id>`; the inline editor `<user id>:edit-<row id>-`;
+    no key, no draft. Every storage access is
+    in `try/catch`: without storage the link simply navigates. The "Create one" link of the old empty state is gone
+    (the inline creator replaces it).
     **Switching the kind keeps what was typed:** Transfer and Expense / Income render different amount inputs, so
-    `changeKind` reads the current `amount` and `note` from the form and uses them as the defaults of the newly
-    mounted inputs (for that form instance only; the next action result remounts the form with its own echoed
-    values). The date is React state and already stayed; the wallet carries over as the transfer's From and back,
+    `changeKind` reads the current `amount`, `note` and `tags` from the form and uses them as the defaults of the newly
+    mounted inputs. The date is React state and already stayed; the wallet carries over as the transfer's From and back,
     the category only when it fits the new kind; Received is not carried.
 - **/categories** — month + currency switch at the top (default current month, `pickDefaultCurrency`). A "Spending
   split" card: the month's expense total and one segmented bar with a legend (one shade of the accent ramp per
@@ -1639,7 +1843,8 @@ at a time it has a currency switch (`?currency=XXX`, see `pickDefaultCurrency`).
       categories with an amount > 0, largest first (then name ignoring case, then id), ramp step `min(rank + 1, 5)`
       (`RAMP_BG`), an exact `fraction` for widths and whole `percent`s by largest remainder (they add up to exactly
       100; a non-zero share that rounds to 0 shows "<1%", `percentLabel`). The bar is a 14px `flex` row with 3px
-      gaps, one `rounded-[5px]` segment per category with `flex-grow` = its amount and a 4px minimum width,
+      gaps, one `rounded-[5px]` segment per category with `flex-grow` = its amount and a 4px minimum width (at most 20:
+      the smallest ones, which have one colour anyway, share the last segment, or a phone has no room for the shares),
       `aria-hidden` (`SplitBar`, `components/categories/split-bar.tsx`, shared with the /reports month view); the legend (`<ul>`, wrapping) carries the same data as text. Empty: "Nothing spent in August 2026
       in EUR."
     - **Lists**: one `<section>` card per kind — `<h2 tabIndex=-1>` "Expense · 5 categories" (active ones), a visible
@@ -1676,7 +1881,8 @@ at a time it has a currency switch (`?currency=XXX`, see `pickDefaultCurrency`).
       "Remove, moving its N transactions to a new expense category named". For an active category a muted line adds
       "(It is your only active expense category.) To keep its entries where they are, archive it instead." The
       action reads `parseReplacement` (select "new" or no select → the name). A rename closes the row (focus back to
-      its button) and announces in the section's status line; a removal and (un)archiving move the row out of its
+      its button; not when something was typed in the row since, `ExpandableRow` above) and announces in the section's
+      status line; a removal and (un)archiving move the row out of its
       list, so they close it without restoring focus, focus the section heading and announce ("Archived “Food”.",
       "Removed “Food” and moved 3 transactions to the new category “Meals”."). A kind change moves the row to the
       other kind's card: the row closes, that card is told through a window event (`categories:moved`,
@@ -1715,8 +1921,8 @@ at a time it has a currency switch (`?currency=XXX`, see `pickDefaultCurrency`).
   `/transactions/<id>/edit`, `/transactions/transfers/<transferId>/edit`,
   `/transactions?wallet=<id>&month=YYYY-MM`, `/wallets/<id>?month=YYYY-MM`, `/wallets/new`, `/wallets/<id>/edit`,
   `/?month=YYYY-MM&currency=XXX`, `/categories?month=…&currency=…`. The transaction form pages accept
-  `?returnTo=<path>` for their full-page form (only same-site relative paths starting with a single `/`; default
-  `/transactions`); the dialog ignores it and closes instead.
+  `?returnTo=<path>` for their full-page form (only same-site relative paths starting with a single `/`, also once `.` and
+  `..` are resolved, so not `/..//host`; default `/transactions`); the dialog ignores it and closes instead.
 
 ## Budgets
 
@@ -1794,12 +2000,14 @@ appends "Its budget was removed." when it was.
   "Not set" on the right and the meter under it; its panel is the budget form + Cancel. Every expense row with a
   budget shows "Budget:" (visually hidden) + the meter on a line of its own (the row button wraps, `flex-wrap`,
   indented to the name). The open row's **budget form** (`BudgetForm`, after the rename / colour form): label "Monthly
-  budget for “Food”" (overall: "… for all spending"), the amount (`inputMode="decimal"`, echoed after a refused
-  save), the currency (a `Select` keyed on its value when there are several held currencies, "Budget currency" for
-  screen readers; one currency: a hidden field and the code as text), "Set budget" / "Save budget"; a note "Now
+  budget for “Food”" (overall: "… for all spending"), the amount (`inputMode="decimal"`; what is typed stays after an
+  answer), the currency (a `Select` keyed on its value when there are several held currencies, "Budget currency" for
+  screen readers; one currency: a hidden field and the code as text; it stays the one the form was opened with when a
+  refresh brings a page in another currency), "Set budget" / "Save budget"; a note "Now
   €300.00 a month. The same amount every month, over all your wallets and groups; spending in other currencies is
   converted at each day's rate."; with a budget, "Remove the budget for Food" (ghost, danger, no confirm). Without
-  wallets: "Add a wallet to set a budget: …". Success closes the row and announces in the card's status line.
+  wallets: "Add a wallet to set a budget: …". Success closes the row (unless something was typed in it since) and
+  announces in the card's status line.
 - **Overview** `BudgetsCard` (`src/components/dashboard/budgets-card.tsx`), between the insight cards and Wallets /
   Latest when the account has a budget: heading "Budgets", a link to `/categories` (with the month in view)
   "Manage budgets" or "All budgets (N more)", then a grid (1 / 2 / 4 columns) of the overall budget ("All
@@ -1875,7 +2083,9 @@ per-bank presets) is **out of scope** for the app; the separate Statement Import
   `wallet` / `group` is given, for every wallet in that scope (unused ones too). Same-named wallets of one currency
   share one wallet row (a CSV merges them): initial balances summed, archived only when all are (latest date), the
   group of the wallet an import would send rows to (oldest active, else oldest); every row's `group` cell uses that
-  group too. `/transactions` gets an "Export CSV" action that carries
+  group too. All of them in the `wallet` / `group` scope count, also those none of the exported rows use, and none outside
+  it (of a name that only a transfer out of the scope brings in, all), so exports of single months describe the wallet
+  alike. `/transactions` gets an "Export CSV" action that carries
   its current filters. Since step 4 it also takes `month=YYYY-MM`; unlike the list, a missing `month` (or
   `month=all`) means all time, so the list's link always writes out the month it shows (`exportCsvHref`) and a bare
   `/api/export/transactions` still exports everything.
@@ -1883,7 +2093,8 @@ per-bank presets) is **out of scope** for the app; the separate Statement Import
   categories only** — `{ app: "expenses-tracker", kind: "context", version: 1, exportedAt, wallets: [{ name,
   currency, archived, group }], categories: [{ name, kind, archived }] }` (`group`, the wallet group's name, and the
   categories' `archived` flag were added later and are optional in the schema; the version stays 1; archived
-  categories are included and flagged, and the Statement Importer leaves them out) — small and free of transactions, so it can be handed
+  wallets and categories are included and flagged, a wallet also when only its group is archived, and the Statement
+  Importer leaves them out, as an import can add nothing to them) — small and free of transactions, so it can be handed
   to companion tools (the Statement Importer artifact) that need to know the user's wallets and categories
   without receiving their history. Same auth and headers as the other exports. The `/data` page offers it as a
   third download, "Wallets & categories (JSON)", with one sentence saying what it is for, next to a "Copy to clipboard"
@@ -1891,7 +2102,8 @@ per-bank presets) is **out of scope** for the app; the separate Statement Import
   when the clipboard is refused). As built: wallets and categories are listed in creation order (as in the backup);
   Copy starts the clipboard write inside the click (a `ClipboardItem` whose text is the pending fetch, which Safari
   needs) and falls back to `writeText`; when the browser refuses, the JSON appears selected in a read-only text box
-  under the buttons. A successful copy shows "Copied" for 2.5 s.
+  under the buttons. A successful copy shows "Copied" for 2.5 s; when the file cannot be fetched, "The wallets and
+  categories couldn't be loaded. Try again." (an ended session says that).
 
 ### Import
 
@@ -1905,10 +2117,25 @@ per-bank presets) is **out of scope** for the app; the separate Statement Import
   first 256 characters), so a large CSV is still refused by its size before it is parsed. A backup over its limit
   gets "The backup is 70.2 MB; a backup can be at most 64 MB." (no advice to split it). Raise the Server Action /
   request body limit accordingly and reject anything larger with a clear message.
+- **Encoding** (`expandUploads`): UTF-16 when the file starts with its byte order mark (Excel's "Unicode Text"), else
+  UTF-8, strictly. A file with other bytes (Excel's plain "CSV" on Windows writes accented letters in the system's old
+  code page) is refused before anything is parsed, with one message that names every such file of the selection and says
+  to save it as "CSV UTF-8". Which code page it is cannot be told from the bytes, and read as UTF-8 its letters would be
+  stored as replacement characters.
 - CSV reading is tolerant of what spreadsheets do to files: optional BOM, `,` / `;` / tab delimiter (auto-detected
-  from the header line, the first non-empty one), CRLF or LF, quoted cells with embedded newlines, header names case-insensitive and in
-  any order, unknown columns ignored, blank lines skipped. Broken quoting (a quote never closed, text after a closing
-  quote) is a problem at that line; the reader then drops that record and resyncs on the next physical line, so the
+  from the header line, the first one that is not blank), CRLF or LF, quoted cells with embedded newlines, header names case-insensitive and in
+  any order, unknown columns ignored, blank rows (nothing but empty cells or spaces, above the header too) skipped, cells
+  missing at the end of a row read as empty. A row with **more** cells than the header is a problem at that line, and the
+  only one reported for it: a separator in a cell without quotes (`12,50` in a comma-separated file) has moved its other
+  cells over. A blank extra cell counts too, since that is how such a row ends when its last column is empty. Where the
+  header has a column to spare the row is no longer than it, so in a comma-separated file a whole amount (`amount`, or a
+  transfer's `to_amount`) followed by one to three digits in the next column, when that is one of ours (but not a transfer's
+  other amount), is the row's only problem too (`12` + `50`, `1 234` + `50 €`, `1` + `234.50`): it asks for quotes or for the decimals of a whole amount
+  (`12.00`, as the export writes it). Decimals may follow three digits only, and after them the currency's code, the sign
+  the app writes for it (`lei`, `kr`) or a sign such as €; a cell that stands in quotes is never the rest of an amount. In
+  a currency without decimals only three digits count, and only in a row shorter than the header (the export's rows are
+  not). Spaces around the quotes are ignored when these hold the whole cell (`"Food" , "a, b"`); else
+  (`, "Lunch" with Bob`) they are text. Other broken quoting (a quote never closed, text after a closing quote) is a problem at that line; the reader then drops that record and resyncs on the next physical line, so the
   rows after it are still checked and every problem shows in one preview (a broken header stops there). Amounts go through `parseAmount` with the wallet's
   currency (so `12,50` works and too many decimals is an error). Dates: `YYYY-MM-DD` or `DD.MM.YYYY`; anything
   else (e.g. slashes, which are ambiguous) is an error that says which formats are accepted.
@@ -2160,12 +2387,14 @@ Date,Wallet,Type,Category name,Amount,Currency,Note,Labels,Author
   focus ring is drawn on the area); dropping files replaces the selection exactly as choosing them does. The chosen
   files are pills ("name · size", with a total line when there are several or a limit is exceeded); the longer
   format, limit and Spendee text moved into a closed "What can be imported" `<details>`. "Preview import" stays (the
-  preview is still an explicit step). The preview card's footer has Cancel (clears the preview **and** the chosen
-  files, focus returns to the file input) and, when there is anything to import, "Import N entries" ("Import" when
-  only wallets / categories would be created); with nothing to import the card says so and offers only Cancel. A
+  preview is still an explicit step; without JavaScript it cannot be pressed, and a line above it says why). The preview
+  card's footer has Cancel (clears the preview **and** the chosen files, focus returns to the file input) and, when there
+  is anything to import, "Import N entries" ("Import" when only wallets / categories would be created); with nothing to
+  import the card says so (everything is already in the account, or the files have no rows below the header) and offers
+  only Cancel. A
   category created under both kinds (Spendee's unpaired "Transfer") is listed with its kind. Problems use the same
   card shape with a `bg-danger-soft` band (heading in the text colour) and the line labels in `text-danger` on the
-  surface; problems have no Cancel (choosing other files or "Preview import" again is the way on). Rendering is
+  surface; problems have no Cancel ("Fix the file, choose it again and preview" is the way on). Rendering is
   covered by `tests/import-preview.test.tsx`.
 - Module layout: pure, dependency-free code for the formats in `src/lib/csv.ts` (parse / serialise) and
   `src/lib/backup-format.ts` / `src/lib/context-format.ts` (schema + types); `src/server/export.ts` and
@@ -2179,7 +2408,7 @@ Date,Wallet,Type,Category name,Amount,Currency,Note,Labels,Author
 ```ts
 // src/lib/csv.ts (pure)
 parseCsv(text, opts?: { delimiter?; maxRecords? }): { delimiter; records: { line; cells: string[] }[]; errors: { line; message }[] }
-//   (a broken record is left out of `records`; reading resumes on the next physical line)
+//   (a broken record is left out of `records`; reading resumes on the next physical line; blank rows are left out too)
 detectDelimiter(text) / stripBom(text) / toCsv(rows, opts?: { delimiter?; bom? = true; newline? = "\r\n" })
 escapeFormula(v) / unescapeFormula(v)
 // src/lib/backup-format.ts (pure): BACKUP_APP, BACKUP_VERSION = 1, BACKUP_LIMITS, backupSchema (zod), types Backup…,
@@ -2213,6 +2442,7 @@ type ImportPreview = { format: 'backup' | 'csv' | 'spendee' | null /* null also 
   formatLabel: string | null /* "Spendee export"; "Spendee export + Transactions (CSV)" */; files: ImportFileSummary[];
   ok; transactionsToAdd; transfersToAdd; duplicateTransactions; duplicateTransfers;
   walletsToCreate: { name; currency; archived; group; described /* the file gives its balance + archived state */ }[];
+  targetGroupId: number | null /* where a created wallet goes when the file names no group; null when nothing was planned */;
   groupsToCreate: string[]; categoriesToCreate: { name; kind; archived?: true }[]; manualRatesToAdd: number /* backup */;
   budgetsToAdd: number /* backup */; recurringToAdd: number; duplicateRecurring: number /* backup */;
   tagsToCreate: string[] /* tags the account lacks that added entries carry, plus a backup's listed ones */;
@@ -2243,7 +2473,7 @@ type BrokenTransferRow = { direction; walletKey | null; currency | null; amountM
 //   ParsedFile.brokenTransferRows; WalletSpec gains archivedAt?, groupLoc?, detailsLoc? (where the file describes it)
 // src/server/import-formats/spendee.ts: parseSpendeeTimestamp(value, zone) → { date /* local date in zone */; instant; converted; shifted /* local date ≠ written date */ } | null,
 //   TRANSFER_PAIR_WINDOW_MS = 10 000, UNPAIRED_TRANSFER_CATEGORY = "Transfer"
-// helpers: readCsvTable (quoting errors, header → column map, missing columns, row limit), cellReader, specBuilder
+// helpers: readCsvTable (quoting errors, header → column map, missing columns, row limit, rows longer than the header), cellReader, specBuilder
 //   (walletFor / categoryFor by key), currencyCell, check, normalizeWalletName / normalizeCategoryName
 // src/server/import.ts: FORMATS = [backupFormat, spendeeFormat, transactionsCsvFormat] — first `detect` wins; the
 //   native CSV accepts anything, so it is last. planImport / summarize / writePlan never look at `format`.
@@ -2255,7 +2485,11 @@ type BrokenTransferRow = { direction; walletKey | null; currency | null; amountM
   file parses it, with zod + the `_validate` helpers the services use) → `planImport`
   (one query each for the user's wallets, categories, grouped non-transfer entries and transfers-with-legs; the
   multiset is a `Map<key, count>` consumed per file entry) → `writePlan`. `runImport` re-parses and re-plans inside
-  the same DB transaction it writes in; with any problem it writes nothing and returns `imported: false`.
+  the same DB transaction it writes in; with any problem it writes nothing and returns `imported: false`. It first locks
+  the account's `users` row (`FOR NO KEY UPDATE`, which does not hold up entries being saved), so overlapping imports of
+  one account run one after the other and the second skips the entries of the first; a category's kind change waits for it
+  too, like whatever else adds, renames or removes one. `previewImport` plans in a
+  repeatable-read, read-only transaction.
   Inserts are chunked multi-row `INSERT`s (≤ 1000 rows); transfer ids come back from `RETURNING`, sorted (assigned
   in VALUES order). Measured on SQLite before the move to Postgres: 50 000 CSV rows (45 000 entries + 5 000 transfers, 2.5 MB) into a
   file-backed DB in ≈ 1 s; preview ≈ 0.1 s; re-import of the same file (all duplicates) ≈ 0.25 s. On PGlite (the
@@ -2265,12 +2499,19 @@ type BrokenTransferRow = { direction; walletKey | null; currency | null; amountM
   `runImportAction(formData)` → `ImportActionState = { error?; fileNames?; preview?; result? }`). The FormData has
   one `file` entry per selected file, `skipDuplicates` (`off` turns it off), `unpairedTransfers` (`on` turns it on)
   and `timeZone` (`Intl.DateTimeFormat().resolvedOptions().timeZone`); both steps send all of them and the service
-  re-validates everything. The panel (`<input type="file" multiple>`) keeps the chosen `File`s in state, lists them
+  re-validates everything. The confirmation also sends `groupId`, the preview's `targetGroupId` (see "Wallet groups").
+  The panel (`<input type="file" multiple>`) keeps the chosen `File`s in state, lists them
   with their sizes, and sends a fresh `FormData` for each step (a `<form action>` would reset the file input after
-  the preview). The preview lists the files with their detected format and row count (several files), shows
+  the preview). A preview reads the files, and the confirmation sends the contents it read, whatever became of the files
+  since. A file that was saved again after it was chosen may be unreadable (Chromium always refuses it, WebKit when its
+  size changed, Firefox reads the new contents), and a dropped folder is: the panel then names it and says to choose it
+  again. The input is emptied when its picker opens, or choosing the same, corrected file would be no `change`. The
+  preview lists the files with their detected format and row count (several files), shows
   `notices` under "Good to know" (also next to problems) and after a successful import, prefixes problems with their
   file, and shows the "Import unpaired transfers as income / expense" checkbox whenever `unpairedTransfers > 0` or
-  it is on; toggling it re-runs the preview, choosing other files turns it off.
+  it is on; toggling it re-runs the preview, choosing other files turns it off. Choosing other files or changing an
+  option discards the preview, also one still being prepared (its late answer is dropped); while an import is being
+  written the file input, the drop area and the duplicates option are disabled.
   `experimental.serverActions.bodySizeLimit = "65mb"` (one 64 MB backup + multipart overhead; this limit applies to
   all actions), and `experimental.proxyClientMaxBodySize = "65mb"` (with a proxy, Next.js buffers request bodies and
   silently truncates them past this size, 10 MB by default). The 5 MB / 50-file caps are checked in the browser
@@ -2286,8 +2527,13 @@ type BrokenTransferRow = { direction; walletKey | null; currency | null; amountM
   but a `/data` action, the sign-in and register forms included) to `ACTION_MAX_REQUEST_BYTES` (1 MiB, Next's
   default; no other form posts a file or long text): a larger declared `Content-Length` gets a 413 `text/plain`
   `REQUEST_TOO_LARGE_MESSAGE` ("The request is too large."). Requests without a `Content-Length` are left to Next's
-  limit (a reverse proxy may re-chunk a body). Anything else that makes the action call fail shows "The upload failed. Check your connection (and any
-  proxy upload limit)…". The panel's file input accepts `.zip` too, and the "What can be imported" disclosure links
+  limit (a reverse proxy may re-chunk a body). Anything else that makes the action call fail shows its known cause
+  (`knownActionFailure`: the app was updated since the page was opened, or a proxy drops `Host`), else for a preview "The
+  upload failed. Check your connection (and any proxy upload limit)…". An import that got no answer may be stored, and trying
+  again with duplicates not skipped would add everything twice: "No confirmation from the server: the import may or may not
+  have been saved. Preview it again with “Skip transactions that already exist” ticked to see what is missing."; the page is
+  refreshed once the server answers. An import that was refused or got no answer is said over the page when /data has been left
+  since. The panel's file input accepts `.zip` too, and the "What can be imported" disclosure links
   to the user guide `docs/IMPORTING.md` (on GitHub: the app does not serve its docs).
 - Rules settled while building:
   - **Archived wallets**: an import never adds a *new* entry to a wallet that is archived in the account, or that is
@@ -2321,7 +2567,7 @@ type BrokenTransferRow = { direction; walletKey | null; currency | null; amountM
     minor units, otherwise the file is rejected at that path.
   - Transfers: same currency ⇒ the received amount may be omitted (backup `receivedAmountMinor`, CSV `to_amount`) and,
     if given, must equal the amount sent; different currencies ⇒ required. CSV `to_currency` defaults to `currency`.
-    A category on a transfer row is a problem.
+    A category on a transfer row is a problem, and so is a filled `to_*` cell on an expense or income row.
   - CSV header: `date,type,wallet,currency,amount` are required (`category,note,to_wallet,to_currency,to_amount,group,archived,kind,tags`
     optional); `type` and header names are case-insensitive; rows whose cells are all blank are skipped; negative
     amounts are rejected with "amounts are positive; the type says which way the money goes".
@@ -2373,8 +2619,8 @@ renameTag(userId, tagId, { name }): { tag: TagView; mergedFrom: string | null }
 //   renamed tag's old name when it was merged into `tag`
 deleteTag(userId, tagId): { name; transactionCount }      // NOT_FOUND for a missing / another user's tag
 normalizeTagName(value, field = "name"): string; normalizeTagList(value): string[]   // VALIDATION on `name` / `tags`
-// internal: resolveTagIds / setEntryTags (entry services), ensureTagIds (import), loadEntryTags (one query per 10 000
-// entry ids) / loadAllEntryTags (backup)
+// internal: resolveTagIds / setEntryTags (entry services), missingTagNames (the names ensureTagIds will create: the
+// import's preview) / ensureTagIds (import), loadEntryTags (one query per 10 000 entry ids) / loadAllEntryTags (backup)
 ```
 
 Changed elsewhere: `TransactionView.tags`, `TransactionInput.tags` (create / update / `createRecurringEntry`, field
@@ -2410,7 +2656,8 @@ query (not one per row).
   tag merges the two.", Save / Cancel (`renameTagAction(tagId, prev, formData)` → "Renamed to “y”." / "Saved “y”." /
   "Merged “x” into “y”." with `merged: true`); under a divider "Delete x" (danger ghost button, `confirm()`,
   `deleteTagAction(tagId)` → "Deleted “x” and took it off N entries.") and "Show its N entries ›"
-  (`/transactions?month=all&tag=<id>`; "No entry carries it." when unused). A rename closes the row and returns focus
+  (`/transactions?month=all&tag=<id>`; with a wallet group selected "Show its entries ›", since the list it opens is the
+  group's and the count is not; "No entry carries it." when unused). A rename closes the row and returns focus
   to it; a merge or a deletion removes the row, so focus goes to the heading. Both actions revalidate the layout.
   Counts are all time and not narrowed by the wallet-group scope. No new route.
 
@@ -2423,7 +2670,8 @@ query (not one per row).
   duplicate does **not** add its tags to the existing entry ("import adds, never changes"); a tag only skipped rows
   name is not created. A `tags` cell on a transfer row is a **problem** ("Transfers cannot have tags; leave it
   empty."), as on wallet and category rows. A file without the column imports as before. Across files of one
-  selection a tag is one tag per name ignoring case. The Statement Importer's CSV does not write the column.
+  selection a tag is one tag per name ignoring case, as the database's `lower()` sees it (its unique index;
+  JavaScript's `toLowerCase` differs for a few letters). The Statement Importer's CSV does not write the column.
 - **Backup**: per transaction `tags` (names) and a top-level `tags: [{ name }]` with every tag of the account (unused
   ones survive a round trip); both optional, version 1. Import: names checked like the services (problems at
   `tags[i].name` / `transactions[i].tags`); a listed tag the account lacks is created even when unused; entry tags as
@@ -2462,7 +2710,11 @@ ordinary entry on each of its dates. Built 2026-11-25 (decisions in DECISIONS "R
 - **Editing a rule changes future entries only.** The kind cannot change. Keeping frequency, interval and next date
   keeps the anchor (`startDate`); changing any of them restarts the schedule at the new next date (`startDate :=
   nextDate`), which must then be today or later. An end date before the next date ends the rule; one before the
-  anchor is refused. An ended rule continues when given a next date.
+  anchor is refused. An ended rule continues when given a next date, also when it was paused before it ended.
+  A next date the user **left as the form showed it** is not a change, even when the rule has moved on since (on that
+  day every request, the save included, first makes the entry) or is paused with a next date that has passed: the form
+  posts the date it was opened with (`shownNextDate`), and the rule then keeps its own next date, or with a new rhythm
+  continues after today. A date the user did pick is taken, today included.
 - **Paused rules create nothing and do not backfill.** Resuming continues from the first occurrence on or after the
   later of today and the stored next date (so pause + resume on one day never repeats today's entry); an occurrence
   on the day of resuming is created at once.
@@ -2509,8 +2761,8 @@ transaction with the caller's today (a Server Action's redirect renders in the s
   (`validateTransactionInput`, now exported from `transactions.ts`), inserts the rule (`startDate` = the entry's date,
   `nextDate` = the occurrence after it) and the entry with `recurringId`, then catches up to `today` (`added`), all in
   one DB transaction.
-- `updateRecurring(userId, id, { walletId; categoryId; amountMinor; note?; frequency; interval; nextDate; endDate? },
-  today): RecurringView`; `pauseRecurring(userId, id)` (idempotent; an ended rule is left alone);
+- `updateRecurring(userId, id, { walletId; categoryId; amountMinor; note?; frequency; interval; nextDate;
+  shownNextDate?; endDate? }, today): RecurringView`; `pauseRecurring(userId, id)` (idempotent; an ended rule is left alone);
   `resumeRecurring(userId, id, today)` (VALIDATION with the reason while blocked); `deleteRecurring(userId, id)`.
 - `materializeDueRecurring(userId, today, { limitPerRule? }): { created; paused }` — the hook.
 - Errors use the fields `frequency`, `interval`, `endDate`, `nextDate` plus the entry fields (`walletId`,
@@ -2526,8 +2778,9 @@ transaction with the caller's today (a Server Action's redirect renders in the s
   wrapping row, "Every [N] <unit>" (`name="interval"`, default 1) and "Until" (a `DatePicker` with `allowEmpty`,
   `name="endDate"`, "No end date"), and, when the entry's date is in the past, "The date is in the past: saving also
   adds N more entries for the dates up to today." (`countOccurrencesAfter`, on the client, from the server's
-  `today`). Frequency, every and until are React state (they survive a refused save; a first render carrying a
-  result starts from its echoed values); a "Keep open for another" save resets Repeat to Never. Without JavaScript
+  `today`; an emptied "Every" counts as the 1 it is saved as). Frequency, every and until are React state (they survive
+  a refused save; a first render carrying a result starts from its echoed values, "Never" included) and part of the
+  "Manage categories" draft; a "Keep open for another" save resets Repeat to Never. Without JavaScript
   only the select is there (every 1, no end) unless the page preselected a frequency. `?repeat=monthly` (any
   frequency) preselects it. `createTransactionAction` reads `frequency` ("never" / absent = a plain entry),
   `interval` and `endDate`, and calls `createRecurringEntry` with `todayInZone(user.timeZone)`; the dialog's message
@@ -2548,7 +2801,8 @@ transaction with the caller's today (a Server Action's redirect renders in the s
 - **/recurring/<id>/edit** (full page only; null page at `@modal/recurring/[id]/edit/page.tsx`): `RecurringForm`
   (`components/recurring/recurring-form.tsx`) — amount (`BigAmount`, the chosen wallet's currency), category pills
   (the rule's kind, plus its own archived one), wallet pills, Repeat (no Never) + Every N, "Next entry" (required),
-  "Until (optional)", note, a line on what editing changes, Cancel / Save changes. Keyed per result; errors on their
+  "Until (optional)", note, a line on what editing changes, Cancel / Save changes. Keyed per result; what was chosen
+  before the scripts ran counts for the currency and the unit too (read from the fields once, on mount); errors on their
   fields; `updateRecurringAction(ruleId, prev, formData)` parses the amount with the chosen wallet's currency and
   redirects to `/recurring#rule-<id>`. `pauseRecurringAction`, `resumeRecurringAction`, `deleteRecurringAction` take
   `id` and redirect back (a refused resume or a missing rule just reloads). All revalidate the layout.
@@ -2615,12 +2869,22 @@ Purpose: keep personal and business money apart in one account and look at each 
 - The top bar shows a **group switcher** next to the account menu, **only when the user has two or more unarchived
   groups**: "All groups", then each unarchived group by position, with the selected group's colour dot in front.
   With one unarchived group nothing in the interface changes (no switcher, no group field, no headings).
-- The choice is stored in the cookie `et_group` (the group id; no cookie, an empty value, or an id that is not one
-  of the user's unarchived groups means **All**). `httpOnly`, `sameSite=lax`, `secure` like the session cookie
-  (`shouldUseSecureCookie`), `path=/`, one year. Set by `selectGroupAction` (`src/app/(app)/actions.ts`), which
-  then calls `revalidatePath("/", "layout")` and goes back to the page it came from (`returnTo` through
+- The choice is stored in the cookie `et_wallet_group` (the group id; no cookie, an empty value, or an id that is not one
+  of the user's unarchived groups means **All**). `sameSite=lax`, `path=/`, one year; never `Secure` (it is
+  no secret, and a browser that holds a `Secure` one ignores a choice made over plain HTTP; the older `et_group` was
+  `Secure` over HTTPS, hence the new name) and not `httpOnly` (the switcher reads it, see below). Set by
+  `selectGroupAction` (`src/app/(app)/actions.ts`), which then calls `revalidatePath("/", "layout")` and goes back to the page it came from (`returnTo` through
   `safeReturnTo`). Works without JavaScript (a form with a submit button; with JavaScript the select submits on
   change and the button is visually hidden).
+- The cookie is one for every open tab, and a navigation inside the app does not render the top bar again. So the
+  switcher tells the other tabs which group it shows (a `BroadcastChannel`; nothing happens in a browser without one),
+  when it opens and when that changes, and a tab that shows another one refreshes its page, so that the bar names the
+  group the page is about. A tab that has only followed says nothing: a change is one refresh in each other tab. A page
+  whose cookie changed while it was loading, when its switcher could not listen yet, notices that on its own: the
+  layout passes the cookie it was made with, and the switcher compares it with `document.cookie`. Its form has
+  `autocomplete="off"`, or the browser would put the old choice back after Back to a page that it loads again. The
+  refresh keeps what is being typed in a form, except in the open row of an entry that is not in the group chosen (it
+  leaves the list); a bulk selection starts over, being about another list.
 - `getGroupScope(): Promise<{ groups: WalletGroupView[]; archivedGroups: WalletGroupView[]; selected:
   WalletGroupView | null }>` in `src/lib/group-scope.ts` (server-only, React `cache`, calls `requireUser()`) is the
   one place that reads the cookie. `groups` are the unarchived groups (what everything that offers a group uses),
@@ -2725,13 +2989,13 @@ As built (step 1, data model and services):
   match an existing one never move.
 - The backup writes `group` for every wallet. `GET /api/export/transactions` reads `group` straight from the query
   string (positive integer, else ignored); `buildTransactionsCsv` just passes `groupId` to `filterConditions`.
-  The context export is unchanged (no groups).
+  The context export names each wallet's group and flags the wallets of an archived group as archived.
 - The wallets form actions, the switcher and the pages are step 2 (below).
 
 As built (step 2, interface):
 
 - `src/lib/group-scope.ts` exports `getGroupScope`, `parseGroupCookie(value)` (positive integer or null) and
-  re-exports `GROUP_COOKIE` (`"et_group"`), which lives in `src/lib/group-cookie.ts` so client code can import it.
+  re-exports `GROUP_COOKIE` (`"et_wallet_group"`), which lives in `src/lib/group-cookie.ts` so client code can import it.
   `selectGroupAction(formData)` reads `groupId` and `returnTo` (fallback `/`, not `/transactions`), validates the
   id with `getWalletGroup`, sets the cookie (`maxAge` one year) or deletes it, revalidates, redirects.
 - `GroupSwitcher` is a client component (it needs `usePathname` / `useSearchParams` for `returnTo`); the layout
@@ -2742,9 +3006,13 @@ As built (step 2, interface):
   `focusSwitcherAfterChange`, a one-shot; a page load, a navigation or a group pill on /reports never takes focus). `returnTo` drops the `page` and `wallet` query parameters: a new group starts on page 1,
   and a `wallet` filter would override the new group (an explicit wallet wins).
 - Overview: the group name is appended to the small heading ("November 2026 · EUR · Business"); with a group that has
-  no wallets the empty state reads "No wallets in <name>" under the group's name as the title. Wallets and Transactions
+  no wallets the empty state reads "No wallets in <name>" under the group's name as the title; with archived ones only
+  (and with All, once every wallet is archived) it is "No active wallets", "Every wallet in <name> is archived…" / "All
+  your wallets are archived…" (all of them in archived groups: "Your wallets are all in archived groups. Create a new
+  one or unarchive a group on the Wallets page."), never "Create your first wallet". Wallets and Transactions
   also say so in their empty states / descriptions; Categories says in its description whose amounts these are.
-- Transactions: `anyAtAll` is scoped too, so an empty group shows "No transactions yet" rather than "No matching".
+- Transactions: `anyAtAll` is scoped too, so an empty group shows "No transactions yet" rather than "No matching" (not
+  with a `wallet` filter, which wins over the group).
   The inline row editor gets every wallet (`toWalletOptions`), not the narrowed filter options. `exportCsvHref(params,
   thisMonth, groupId?)` appends `group=<id>`.
 - Entry pickers: `WalletOption.groupName` is set only with two or more unarchived groups; the transfer From / To
@@ -2772,7 +3040,7 @@ As built (step 2, interface):
   The "New group" form has the same colour radios: name, then a closed `<details>` "Move wallets into it" with the
   same checklist over every wallet (only when the account has a wallet), then Colour, then Add (on screen and in Tab
   order); a success resets the form, ticks included. The new-group form posts its Server Action as it is
-  (`useActionState(createGroupAction)`, the status line set from an effect), so it also works without JavaScript.
+  (`useActionDone(createGroupAction, …)`, the status line set from an effect), so it also works without JavaScript.
   The move form calls its action from a client wrapper, like rename (moving the last outside wallets in unmounts the
   form with the refreshed page, before an effect could run); a group's row only opens with JavaScript anyway.
   The page passes the card every wallet of the account (`listWallets` with `includeArchived`, no `groupId`, whatever
@@ -2783,8 +3051,12 @@ As built (step 2, interface):
   wallets to X." / "Those wallets are already in X.". The ticked ids are parsed with zod (`walletIdsField`; a value
   that is not an id is "Choose at least one wallet." on `walletIds`) and echoed back in `values.walletIds`
   (comma-separated) after an error. No new route, so no new `@modal` page.
-- Import: `previewImportAction` / `runImportAction` set `opts.groupId` from the scope. `ImportPanel` takes `groupCount`
-  and `targetGroup` (the selected group, else the oldest) and, from two groups, says where created wallets go.
+- Import: `previewImportAction` sets `opts.groupId` from the scope; `runImportAction` takes the group the confirmed
+  preview resolved (`groupId`, its `targetGroupId`), because another tab may have switched the scope since. When that
+  group is no longer one of the user's open groups nothing is imported and the message asks for a new preview.
+  `ImportPanel` takes `groupCount`
+  and `targetGroup` (the selected group, else the oldest) and, from two groups, says where created wallets go; not beside
+  a preview, which names each wallet's group and keeps it when another tab switches the scope.
   `PreviewCard` takes `groupCount`: a created wallet is shown "Till · EUR in Business" from two groups or when a group
   is created; "New groups: …" is listed whenever `groupsToCreate` is non-empty and counts as something to import.
 
@@ -2794,7 +3066,9 @@ As built (order, colour, archive):
   `groupColorField` (no field → undefined, i.e. unchanged on rename; `""` → none); `moveGroupAction(groupId,
   direction)` (a plain form action returning nothing: moves, `revalidatePath("/", "layout")`, `redirect("/wallets")`;
   a missing group or a bad direction just reloads); `archiveGroupAction(groupId)` / `unarchiveGroupAction(groupId)`
-  (FormState, "Archived the group “X”." / "Unarchived the group “X”."). All revalidate the layout.
+  (FormState, "Archived the group “X”." / "Unarchived the group “X”."). All revalidate the layout. What they and a
+  Delete did is said in the Groups card's status line, also for a group of the "Archived groups" section, whose row is
+  gone by then (`ArchivedGroupButton`; the section is passed to `GroupsCard` as its `children`).
 - Backup: `buildBackup` writes `groups: [{ name, color, archived }]` in position order (array order = position). The
   backup parser reads it when present (`ParsedFile.groups`, backup only): names normalized like the service (a bad
   one is a problem on `groups[i].name`), duplicates ignoring case dropped (first wins), an unknown colour reads as
@@ -2848,7 +3122,8 @@ by category. The year view was added 2026-11-25, the month view 2026-12-02.
   <currency>" (default when a wallet, archived included, is in another currency) → every currency, each day's sums
   converted at that day's rate (`tableFor`: provider rate, else the user's own). The totals, the months and the
   comparison add sums per date, kind and currency, each rounded once (as the Overview, so the same month has the same
-  converted total on both pages); the category and group rows convert their own sums per category / group, so the
+  converted total on both pages); the category and group rows convert their own sums per category / group
+  (`convertedSums`), so a row equals the category on /categories and the group's own report, and the
   rows may differ from the total by a minor unit. A currency without a rate is left
   out and named (`monthConversionNotes`, `ratesNeeded`, "Enter a rate for …"). One `getConversion(userId,
   <previous year>-01-01, <year>-12-31)` serves the year view (the month view: `getConversion(userId, <first day of
@@ -2936,7 +3211,8 @@ fraction; percent } | null }`: with `limit + 1` or fewer all are shown; with mor
   actions: `PeriodSwitcher`, the `CurrencySwitch` (Overview rule for showing it) and the `ConvertSwitch` (when another
   currency is held), all keeping the period. `ConversionNotes` under the header. No wallets → "Create your first
   wallet" (or "No wallets in <group>"). A period with no counted entry → an empty state "No entries in 2024" / "No
-  entries in March 2024" (no chart, no tables, no cards).
+  entries in March 2024" (no chart, no tables, no cards); when there are entries but their currency has no rate,
+  "Nothing to show for March 2024" and "No income or expense dated in March 2024 could be converted into EUR."
 - **Period dropdown** (`components/reports/period-switcher.tsx`, client; props are plain data: `period`, `maxMonth`,
   `currency` (only when it came from the URL), `view`): a bordered control — previous arrow (plain link, 44px), the
   label button, next arrow (inert at the current year / month). Year view: "2026", the arrows step years (1901 to the
@@ -2951,7 +3227,7 @@ fraction; percent } | null }`: with `limit + 1` or fewer all are shown; with mor
 - **Totals**: a muted `<h2>` "2026 so far, against the same period of 2025 (1 Jan – 25 Nov)" or "The whole of 2025,
   against 2024", then three `InsightCard`s — Income (income tone), Expenses, Net (signed, `toneOf`) — each with
   `comparisonSub`: "vs €9,100.00 in 2025 · +12%" (net: "vs +€900.00 in 2025", no percentage), "nothing in 2025"
-  when there was nothing. Two columns on phones (Net spans both), three from `sm`.
+  when there was nothing ("nothing by 25 Nov 2025" for the current year, compared to that day only). Two columns on phones (Net spans both), three from `sm`.
 - **Month by month** card (`components/reports/year-chart.tsx`): legend (Income · Expenses · Net (own scale)), then
   twelve columns each with two bars from a shared baseline — income `bg-income`, expenses `bg-accent` — on one scale
   (the largest month; its compact amount labels the top-left), 150px tall (220px from `sm`); a month with nothing
@@ -2981,8 +3257,8 @@ fraction; percent } | null }`: with `limit + 1` or fewer all are shown; with mor
 - **Totals**: a muted `<h2>` "The whole of October 2026, against September" or "December 2026 so far, against the
   same days of November (1 – 2 Dec)" ("1 Dec" on the 1st), with a plain link "Day by day on the Overview"
   (`overviewHref(month, currency, …, "/", view)`) at the right of the same line; then the three `InsightCard`s as in
-  the year view, `comparisonSub` naming the previous month ("vs €1,200.00 in October · +12%", "nothing in October",
-  "€88.00 by 2 Dec vs …").
+  the year view, `comparisonSub` naming the previous month ("vs €1,200.00 in October · +12%", "nothing in October" or,
+  for the current month, "nothing by 2 Nov 2026"; "€88.00 by 2 Dec vs …").
 - A grid, one column below `lg`, three from `lg` (`items-start`): **Where it went** spans two, **Income** the third.
 - **Where it went** (`MonthBreakdown`, `components/reports/month-breakdown.tsx`, server; the "Month by month" card
   style): the heading and, right, "All categories" → `/categories` for the same month, currency and view.
@@ -3026,8 +3302,8 @@ Vercel or any hosted platform; remove any create-next-app Vercel boilerplate (RE
     is not set"); in development it defaults to `postgres://expenses:expenses@localhost:5433/expenses`. The Compose
     files build it from `POSTGRES_PASSWORD` (a Compose variable, default `expenses`).
   - `COOKIE_SECURE` — `auto` (default: mark the session cookie `secure` only when the request arrived over
-    HTTPS, judged by `x-forwarded-proto`), `true`, or `false`. Many homelabs serve plain HTTP on the LAN; a
-    hard-coded `secure` cookie would silently break sign-in there.
+    HTTPS, judged by `x-forwarded-proto`; the plain one has another name, see Auth), `true`, or `false`. Many homelabs
+    serve plain HTTP on the LAN; a hard-coded `secure` cookie would silently break sign-in there.
   - `TRUST_PROXY` — unset / `false` (default; also `0`, `no`, `off`, and anything not recognised), `true`, or a whole
     number N from 1 to 999: which `X-Forwarded-For` hop is the client for the per-address sign-in limit (Auth →
     "Rate limiting"). The Compose files pass `${TRUST_PROXY:-false}` (`deploy/compose.yaml`) / `"false"`
@@ -3050,11 +3326,14 @@ Vercel or any hosted platform; remove any create-next-app Vercel boilerplate (RE
   mismatch, logs `[origin-check] Refused a form post to <path>: the browser's Origin "<host>" does not match the
   host "<host>". A reverse proxy in front of the app must pass the original Host header or set X-Forwarded-Host
   (docs/SELF-HOSTING.md, "Behind a reverse proxy").` and answers 403: for a fetch action a `text/plain` body with
-  `HOST_MISMATCH_MESSAGE` (the Next.js client throws it as the error message; `src/app/error.tsx`, the app's error
-  boundary, shows it under "Request refused"), for a form post without JavaScript a small self-contained HTML page
-  with the same text. Everything else passes through unchanged. `serverActions.allowedOrigins` is not configured
-  (the check would have to honour it too). `src/app/error.tsx` shows "Something went wrong" + "Try again"
-  (`retry()`) for any other error.
+  `HOST_MISMATCH_MESSAGE` (the Next.js client throws it as the error message; a form of the signed-in app shows it like
+  any refusal, signing in and registering through `src/app/error.tsx`, the app's error boundary, under "Request refused"), for a form
+  post without JavaScript a small self-contained HTML page with the same text. Everything else passes through
+  unchanged. `serverActions.allowedOrigins` is not configured (the check would have to honour it too).
+  The other failure with a known cause is a form sent from a page that was opened before the app was updated: the server
+  does not know its actions any more. `knownActionFailure(err)` (`src/lib/action-failure.ts`) gives the message for
+  both, or null; the forms, the import panel and the error page show it. The error page then says "This page is out
+  of date" with a "Reload" button. `src/app/error.tsx` shows "Something went wrong" + "Try again" (`retry()`) for any other error.
 - **Password reset script.** The image also holds `/app/scripts/reset-password.mjs` (see Auth → "Forgotten
   password"); the Dockerfile copies it and fails the build if `node_modules/pg` is missing from the standalone output.
 - `Dockerfile`: multi-stage on `node:26-bookworm-slim` (a literal `FROM node:26-bookworm-slim AS base` that the
@@ -3071,7 +3350,7 @@ Vercel or any hosted platform; remove any create-next-app Vercel boilerplate (RE
   ${POSTGRES_PASSWORD:-expenses}`; healthcheck `pg_isready -U expenses -d expenses`; **no host port published**,
   so the default password is reachable only from the Compose network). The app service has `depends_on: db:
   condition: service_healthy`, `DATABASE_URL: postgres://expenses:${POSTGRES_PASSWORD:-expenses}@db:5432/expenses`
-  (the password must be URL-safe or URL-encoded), the port mapping, the other env vars above with their defaults and
+  (the password must be URL-safe: `db` gets it as written, the app decodes it from the URL), the port mapping, the other env vars above with their defaults and
   `restart: unless-stopped`. There is no `expenses-data` volume any more. `docker compose up -d` must be all a user
   needs, with no `.env` (default password).
 - **Backup services** (identical in both Compose files; `tests/ops.test.ts` keeps them in step). Two services share
@@ -3203,7 +3482,9 @@ edited in place. Light and dark follow `prefers-color-scheme`. Fully usable at 3
 use `tabular-nums`. As built: the variable font (one file per subset covers 200–800), subsets `latin` +
 `latin-ext`, `display: swap`, CSS variable `--font-jakarta` on `<html>`, which `--font-sans` in `@theme` puts first
 in its fallback stack; the `.woff2` files land in `.next/static/media` and the CSS has no Google URL. Scale: page title 28px/800; big numbers 40–44px/800 (−0.03em); card numbers 26–28px/800; card
-titles 13px/600 muted; body 14px; small 12–13px.
+titles 13px/600 muted; body 14px; small 12–13px. The text in a field is 14px with a mouse and 16px on a touch screen
+(`fieldText` in `components/ui/input.tsx`): Safari on an iPhone zooms the page in on a focused field with smaller text and
+leaves it zoomed.
 
 **Theme tokens** (`src/app/globals.css`; the existing token names stay, so components keep using `bg-surface`,
 `text-muted-foreground` etc.; new tokens are added with matching `@theme inline` entries):

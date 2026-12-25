@@ -110,29 +110,32 @@ export function addMonths(date: string, delta: number): string {
   return `${month}-${pad(Math.min(Number(date.slice(8)), last))}`;
 }
 
+/** True when [from, to] holds a Monday–Friday: a day the exchange-rate provider may publish on. */
+export function hasWeekday(from: string, to: string): boolean {
+  for (let date = from; date <= to; date = addDays(date, 1)) {
+    const weekday = new Date(`${date}T00:00:00Z`).getUTCDay();
+    if (weekday !== 0 && weekday !== 6) return true;
+  }
+  return false;
+}
+
+/**
+ * Short month names, January first. The app's own, not `Intl`'s: engines disagree ("Sept" in Node, Chrome and Firefox,
+ * "Sep" in Safari), and a page whose server HTML and browser disagree is thrown away and rendered again.
+ */
+export const MONTH_LABELS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"] as const;
+
 /** Display a `YYYY-MM-DD` date, e.g. "5 Nov 2026". */
 export function formatDate(date: string): string {
   if (!isValidDate(date)) return date;
   const [y, m, d] = date.split("-").map(Number);
-  return new Intl.DateTimeFormat("en-GB", {
-    day: "numeric",
-    month: "short",
-    year: "numeric",
-    timeZone: "UTC",
-  }).format(new Date(Date.UTC(y, m - 1, d)));
+  return `${d} ${MONTH_LABELS[m - 1]} ${y}`;
 }
 
 /** Display an instant as a date and time in a valid IANA time zone, e.g. "5 Nov 2026, 14:03". */
 export function formatDateTime(instant: Date, timeZone: string): string {
-  return new Intl.DateTimeFormat("en-GB", {
-    day: "numeric",
-    month: "short",
-    year: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-    hourCycle: "h23",
-    timeZone,
-  }).format(instant);
+  const time = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone });
+  return `${formatDate(dateInTimeZone(instant.getTime(), timeZone))}, ${time.format(instant)}`;
 }
 
 /** Display a `YYYY-MM` month, e.g. "November 2026". */

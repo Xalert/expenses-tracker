@@ -3,31 +3,14 @@ import { sql, type SQL } from "drizzle-orm";
 import { transactions } from "@/db/schema";
 import { boundToMinor, parseAmountRange, type AmountBound } from "@/lib/amount-filter";
 import { ServiceError } from "@/lib/errors";
-import { currencyDecimals } from "@/lib/money";
+import { OTHER_DECIMALS } from "@/lib/money";
 
 // Internal: the amount-range condition shared by `filterConditions` (the list, its day totals, the CSV export, bulk
 // edits) and the day strip (`getMonthTimeline`).
 
-/** Every currency the runtime knows whose decimals are not 2, grouped by decimals (JPY… 0, KWD… 3). */
-const OTHER_DECIMALS: [number, string[]][] = (() => {
-  const groups = new Map<number, string[]>();
-  let codes: string[] = [];
-  try {
-    codes = Intl.supportedValuesOf("currency");
-  } catch {
-    codes = [];
-  }
-  for (const code of codes) {
-    if (!/^[A-Z]{3}$/.test(code)) continue;
-    const d = currencyDecimals(code);
-    if (d !== 2) groups.set(d, [...(groups.get(d) ?? []), code]);
-  }
-  return [...groups.entries()].sort((a, b) => a[0] - b[0]);
-})();
-
 /**
  * `amount_minor <op> (the bound in the minor units of the entry's wallet currency)`: a correlated lookup of the wallet's
- * currency, so it works in queries that do not join `wallets`. The codes are ISO letters from Intl, inlined.
+ * currency, so it works in queries that do not join `wallets`. The codes are the table's own letters, inlined.
  */
 function boundCondition(bound: AmountBound, side: "min" | "max"): SQL {
   const minor = (d: number) => sql`${boundToMinor(bound, d, side)}::bigint`;

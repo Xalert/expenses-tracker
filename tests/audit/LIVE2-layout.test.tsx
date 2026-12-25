@@ -134,7 +134,7 @@ describe("LIVE2: long unbroken names on a phone", () => {
     expect(classAround(empty, name)).toContain("wrap-anywhere");
     expect(classAround(empty, `Nothing in ${name}.`)).toContain("wrap-anywhere");
     const archive = renderToStaticMarkup(
-      <ActionButton action={async () => ({})} label={`Archive ${name}`} buttonClassName="max-w-full" />,
+      <ActionButton action={async () => ({})} label={`Archive ${name}`} about={[name, "archived"]} buttonClassName="max-w-full" />,
     );
     expect(classAround(archive, `Archive ${name}`)).toContain("truncate");
     expect(classOf(archive, "button", "")).toContain("max-w-full");

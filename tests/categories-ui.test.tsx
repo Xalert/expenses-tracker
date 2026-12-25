@@ -11,6 +11,7 @@ import { spendingSplit } from "@/lib/category-split";
 import { overviewHref } from "@/lib/overview";
 import type { CategoryWithMonthUsage } from "@/server/categories";
 
+vi.mock("next/navigation", () => ({ useRouter: () => ({ back() {}, refresh() {}, push() {} }) }));
 vi.mock("@/app/(app)/categories/actions", () => ({
   createCategoryAction: async () => ({}),
   renameCategoryAction: async () => ({}),

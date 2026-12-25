@@ -60,6 +60,8 @@ export async function loginAction(_prev: FormState, formData: FormData): Promise
   // The browser's zone (hidden field) becomes the account's only when it has none yet; invalid values are ignored.
   await adoptTimeZoneIfUnset(user.id, formData.get("timeZone"));
   await deleteExpiredSessions(); // every account's; createSession then only adds one
-  await createSession(user.id);
+  // The password was changed since it was checked above: that change signed every other device out, so this one too.
+  const signedIn = await createSession(user.id, { ifPasswordHash: user.passwordHash });
+  if (signedIn === false) return { message: INVALID, values };
   redirect("/");
 }

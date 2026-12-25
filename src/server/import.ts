@@ -6,7 +6,6 @@ import {
   categories,
   manualRates,
   recurringTransactions,
-  tags,
   transactions,
   transactionTags,
   transfers,
@@ -14,8 +13,7 @@ import {
   wallets,
   type CategoryKind,
 } from "@/db/schema";
-import { tagKey } from "@/lib/tags";
-import { ensureTagIds } from "./tags";
+import { ensureTagIds, missingTagNames } from "./tags";
 import { parseCsv, stripBom } from "@/lib/csv";
 import {
   IMPORT_MAX_BACKUP_BYTES,
@@ -29,6 +27,7 @@ import { looksLikeBackup } from "@/lib/backup-format";
 import { resolveTimeZone } from "@/lib/dates";
 import { parseRateInput } from "@/lib/fx";
 import { listTransferRows } from "./export";
+import { lockAccount } from "./_lock";
 import { assertId } from "./_validate";
 import { getUserTimeZone } from "./users";
 import { getDefaultGroupId, getOpenGroupRow, nextGroupPosition } from "./wallet-groups";
@@ -118,6 +117,11 @@ export type ImportPreview = {
    */
   walletsToCreate: { name: string; currency: string; archived: boolean; group: string; described: boolean }[];
   /**
+   * The group a created wallet goes into when the file names none (`ImportOptions.groupId`, else the default group). The
+   * confirmation sends it back, so the wallets land where the preview said; null when the file could not be read.
+   */
+  targetGroupId: number | null;
+  /**
    * Groups named by a backup (its `groups` list, then its wallets' `group`) or by a CSV's `group` cells that the account does not have yet;
    * created by the import, last in the order, with the list's colour and archived state.
    */
@@ -165,18 +169,25 @@ export async function previewImport(userId: number, input: ImportInput, opts: Im
   if (parsed.file.problems.length) return summarize(parsed, null);
   const db = await getDb();
   // A transaction only so the read-only plan sees one consistent snapshot of the account.
-  return await db.transaction(async (tx) => summarize(parsed, await planImport(tx, userId, parsed.file, opts)));
+  return await db.transaction(async (tx) => summarize(parsed, await planImport(tx, userId, parsed.file, opts)), {
+    isolationLevel: "repeatable read",
+    accessMode: "read only",
+  });
 }
 
 /**
  * Re-run the whole validation and planning (nothing from a previous preview is trusted) and, when there are no
  * problems, write everything in one DB transaction. With problems nothing is written and `imported` is false.
+ * One import at a time per account: an overlapping one waits, then plans with this one's entries in view.
  */
 export async function runImport(userId: number, input: ImportInput, opts: ImportOptions = {}): Promise<ImportResult> {
   const parsed = parseImportFiles(input, opts, await getUserTimeZone(userId));
   if (parsed.file.problems.length) return { ...summarize(parsed, null), imported: false };
   const db = await getDb();
   return await db.transaction(async (tx) => {
+    // Or two overlapping runs of a file (a second tab, or "try again" after a proxy gave up on the first) would each find
+    // none of its entries in the account and both add them.
+    await lockAccount(tx, userId);
     const plan = await planImport(tx, userId, parsed.file, opts);
     const summary = summarize(parsed, plan);
     if (!summary.ok) return { ...summary, imported: false };
@@ -337,7 +348,8 @@ export function parseImportFiles(
     );
     combined.transferLegs.push(...parsed.transferLegs.map((l) => ({ ...l, wallet: walletMap[l.wallet], loc: tag(l.loc) })));
     combined.brokenTransferRows.push(...parsed.brokenTransferRows.map((b) => ({ ...b, loc: tag(b.loc) })));
-    combined.problems.push(...parsed.problems.map(tag));
+    // One by one: a large file with a wrong layout has more problems than a call can take arguments.
+    for (const p of parsed.problems) combined.problems.push(tag(p));
     combined.notices.push(...parsed.notices.map(tag));
     combined.rowCount += parsed.rowCount;
     for (const [k, n] of parsed.tallies) addTally(combined, k, n);
@@ -465,6 +477,7 @@ type Plan = {
   /** Per file category: true when it matched an archived category of the account. */
   categoryArchived: boolean[];
   categoriesToCreate: number[];
+  targetGroupId: number;
   manualRatesToAdd: ManualRateSpec[];
   /** Per file repeating entry: the account's identical rule (skipped, entries link to it), or null → created. */
   recurringTargets: (number | null)[];
@@ -473,8 +486,8 @@ type Plan = {
   budgetsToAdd: BudgetSpec[];
   /** Non-blocking notes from planning (e.g. rates the account already had for a date). */
   notices: ImportNotice[];
-  /** File tag indexes the account lacks that the import creates (used by an added entry, or listed by a backup). */
-  tagsToCreate: number[];
+  /** Names of the tags the account lacks that the import creates (used by an added entry, or listed by a backup). */
+  tagsToCreate: string[];
   entriesToAdd: EntrySpec[];
   transfersToAdd: TransferSpec[];
   duplicateTransactions: number;
@@ -796,15 +809,9 @@ async function planImport(tx: DBOrTx, userId: number, parsed: ParsedFile, opts: 
 
   // Tags: matched by name ignoring case; a missing one is created when an entry the import adds carries it, or when a
   // backup lists it. A duplicate entry adds nothing, not even its tags (import adds, never changes).
-  const existingTagIds = new Map<string, number>();
-  if (parsed.tags.length > 0) {
-    for (const t of await tx.select({ id: tags.id, name: tags.name }).from(tags).where(eq(tags.userId, userId))) {
-      existingTagIds.set(tagKey(t.name), t.id);
-    }
-  }
   const neededTags = new Set<number>(parsed.tags.flatMap((t, i) => (t.listed ? [i] : [])));
   for (const e of entriesToAdd) for (const i of e.tags ?? []) neededTags.add(i);
-  const tagsToCreate = [...neededTags].filter((i) => !existingTagIds.has(parsed.tags[i].key)).sort((a, b) => a - b);
+  const tagsToCreate = await missingTagNames(userId, [...neededTags].sort((a, b) => a - b).map((i) => parsed.tags[i].name), tx);
 
   // Report problems in file order (entries and transfers are interleaved in a CSV).
   const sortedProblems = sortByLocation(problems);
@@ -818,6 +825,7 @@ async function planImport(tx: DBOrTx, userId: number, parsed: ParsedFile, opts: 
     categoryTargets,
     categoryArchived,
     categoriesToCreate,
+    targetGroupId,
     manualRatesToAdd,
     recurringTargets,
     recurringToCreate,
@@ -862,6 +870,7 @@ function summarize({ file: parsed, files }: ParsedSelection, plan: Plan | null):
         described: w.detailsLoc !== undefined,
       };
     }),
+    targetGroupId: plan?.targetGroupId ?? null,
     groupsToCreate: plan?.groupsToCreate ?? [],
     categoriesToCreate: (plan?.categoriesToCreate ?? []).map((i) => ({
       name: parsed.categories[i].name,
@@ -872,7 +881,7 @@ function summarize({ file: parsed, files }: ParsedSelection, plan: Plan | null):
     recurringToAdd: plan?.recurringToCreate.length ?? 0,
     duplicateRecurring: plan ? plan.recurringTargets.length - plan.recurringToCreate.length : 0,
     budgetsToAdd: plan?.budgetsToAdd.length ?? 0,
-    tagsToCreate: (plan?.tagsToCreate ?? []).map((i) => parsed.tags[i].name),
+    tagsToCreate: plan?.tagsToCreate ?? [],
     problems: problems.slice(0, MAX_PROBLEMS_SHOWN).map(publicLocation),
     problemCount: problems.length,
     notices: [...parsed.notices, ...(plan?.notices ?? [])].map(publicLocation),
@@ -1014,13 +1023,9 @@ async function writePlan(tx: DBOrTx, userId: number, parsed: ParsedFile, plan: P
   }
 
   // Tags: the ones to create (unused ones a backup lists too) and those the added entries carry, by name.
-  const tagNames = new Set<number>(plan.tagsToCreate);
-  for (const e of plan.entriesToAdd) for (const i of e.tags ?? []) tagNames.add(i);
-  const tagIdOf = await ensureTagIds(
-    userId,
-    [...tagNames].map((i) => parsed.tags[i].name),
-    tx,
-  );
+  const tagNames = new Set(plan.tagsToCreate);
+  for (const e of plan.entriesToAdd) for (const i of e.tags ?? []) tagNames.add(parsed.tags[i].name);
+  const tagIdOf = await ensureTagIds(userId, [...tagNames], tx);
 
   for (const chunk of chunks(plan.entriesToAdd)) {
     // Identity values are assigned in VALUES order within one INSERT, so the ascending ids line up with `chunk`.

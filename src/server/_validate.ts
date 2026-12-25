@@ -3,6 +3,7 @@ import { isValidDate } from "@/lib/dates";
 import { ServiceError } from "@/lib/errors";
 import { MAX_ID } from "@/lib/ids";
 import { MAX_AMOUNT_MINOR } from "@/lib/money";
+import { storableText } from "@/lib/text";
 
 // Internal helpers shared by the services. Not part of the public service API.
 
@@ -40,7 +41,7 @@ export function assertDate(value: unknown, field = "date"): string {
 export function normalizeNote(value: unknown): string | null {
   if (value === undefined || value === null) return null;
   if (typeof value !== "string") throw new ServiceError("VALIDATION", "Invalid note.", "note");
-  const note = value.trim();
+  const note = storableText(value).trim();
   if (note.length > MAX_NOTE_LENGTH) {
     throw new ServiceError("VALIDATION", `Keep the note to ${MAX_NOTE_LENGTH} characters or fewer.`, "note");
   }
@@ -48,7 +49,7 @@ export function normalizeNote(value: unknown): string | null {
 }
 
 export function normalizeName(value: unknown, field = "name", maxLength = MAX_NAME_LENGTH): string {
-  const name = typeof value === "string" ? value.trim().replace(/\s+/g, " ") : "";
+  const name = typeof value === "string" ? storableText(value).trim().replace(/\s+/g, " ") : "";
   if (!name) throw new ServiceError("VALIDATION", "Enter a name.", field);
   if (name.length > maxLength) {
     throw new ServiceError("VALIDATION", `Keep the name to ${maxLength} characters or fewer.`, field);

@@ -34,6 +34,10 @@ const nextConfig: NextConfig = {
   // The app serves no optimised images, so the image optimiser is switched off.
   images: { unoptimized: true },
   experimental: {
+    // Upgrades come from Dependabot, a week after a release at the earliest (docs/DECISIONS.md). With the default, a
+    // coding agent's `next dev` / `next build` asks npm for advisories and may stop with upgrade instructions, and
+    // `next dev` writes a block into AGENTS.md telling agents to follow them.
+    agentUpgrade: false,
     serverActions: {
       // Import uploads (/data) are capped by the app itself (src/server/import.ts): 5 MB, or 64 MB for a single
       // backup; this leaves room for the multipart overhead. Next's default is 1 MB. A reverse proxy in front needs

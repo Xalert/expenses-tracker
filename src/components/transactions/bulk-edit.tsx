@@ -4,7 +4,6 @@ import Link from "next/link";
 import {
   createContext,
   startTransition,
-  useActionState,
   useContext,
   useEffect,
   useRef,
@@ -14,6 +13,8 @@ import {
 } from "react";
 import type { BulkState } from "@/app/(app)/transactions/bulk-actions";
 import { Button, Field, FormError, Input, Select, SubmitButton, buttonClasses } from "@/components/ui";
+import { useActionDone } from "@/components/ui/use-action-done";
+import { useHydrated } from "@/components/ui/use-hydrated";
 import { deleteConfirmText, selectionText } from "@/lib/bulk-result";
 import { cn } from "@/lib/cn";
 
@@ -34,6 +35,13 @@ type Action = (prev: BulkState, formData: FormData) => Promise<BulkState>;
 type BarProps = {
   /** The list's query string (`month=…&category=…`), re-evaluated by the action for "all matching". */
   list: string;
+  /**
+   * What the query string leaves open: the wallet group the list is narrowed to (`""` = all groups) and the month an
+   * omitted `month` stands for. Posted along, so "all matching" means the list shown here even when another tab has
+   * changed the group, or midnight the month, since.
+   */
+  group?: string;
+  thisMonth?: string;
   /** Rows on this page. */
   shown: number;
   /** Every match of the filters. */
@@ -62,7 +70,7 @@ export function BulkEditProvider({
   preselectAll?: boolean;
   children: ReactNode;
 }) {
-  const [state, formAction, pending] = useActionState(action, {} as BulkState);
+  const [state, formAction, pending] = useActionDone(action, ["The bulk edit", "applied"]);
   return (
     <BulkContext.Provider value={{ state, preselectAll }}>
       <BulkBar {...bar} state={state} formAction={formAction} pending={pending} />
@@ -92,16 +100,6 @@ function tickedRows(): HTMLInputElement[] {
   return [...document.querySelectorAll<HTMLInputElement>(`input[name="ids"][form="${BULK_FORM_ID}"]`)];
 }
 
-const noopSubscribe = () => () => {};
-/** False during SSR and hydration, true afterwards (as in tags-field.tsx). */
-function useHydrated(): boolean {
-  return useSyncExternalStore(
-    noopSubscribe,
-    () => true,
-    () => false,
-  );
-}
-
 function subscribeToRowChanges(onChange: () => void): () => void {
   function listener(e: Event) {
     const t = e.target;
@@ -111,11 +109,15 @@ function subscribeToRowChanges(onChange: () => void): () => void {
   return () => document.removeEventListener("change", listener);
 }
 
-/** How many row checkboxes are ticked (null before hydration). */
-function useTickedCount(): number | null {
+/** The ids of the ticked row checkboxes, comma-separated in list order (null before hydration). */
+function useTickedIds(): string | null {
   return useSyncExternalStore(
     subscribeToRowChanges,
-    () => tickedRows().filter((b) => b.checked).length,
+    () =>
+      tickedRows()
+        .filter((b) => b.checked)
+        .map((b) => b.value)
+        .join(),
     () => null,
   );
 }
@@ -136,6 +138,8 @@ function BulkBar({
   formAction,
   pending,
   list,
+  group,
+  thisMonth,
   shown,
   total,
   categories,
@@ -150,10 +154,19 @@ function BulkBar({
   const v = state.values ?? {};
   const err = state.fieldErrors ?? {};
   const hydrated = useHydrated();
-  const count = useTickedCount();
+  const ticked = useTickedIds();
+  const count = ticked === null ? null : ticked === "" ? 0 : ticked.split(",").length;
   const [, bump] = useState(0);
   const [op, setOp] = useState<Op>(v.op !== undefined && Object.hasOwn(OP_LABEL, v.op) ? (v.op as Op) : "category");
-  const [all, setAll] = useState(v.scope === "all");
+  const [allChosen, setAll] = useState(v.scope === "all");
+  // Without the checkbox (everything fits on this page) Apply posts the ticked rows, so that is what the bar says.
+  const all = allChosen && total > shown;
+  // A confirmation is about the selection it was asked for: another page's rows, or other ticks, take it away.
+  const confirm =
+    state.confirm && (state.confirm.all ? all : !all && (ticked === null || ticked === state.selectedIds?.join()))
+      ? state.confirm
+      : undefined;
+  const message = state.confirm && !confirm ? undefined : state.message;
   const formRef = useRef<HTMLFormElement>(null);
   const confirmRef = useRef<HTMLHeadingElement>(null);
   const messageRef = useRef<HTMLDivElement>(null);
@@ -204,6 +217,8 @@ function BulkBar({
         className="flex flex-col gap-3"
       >
         <input type="hidden" name="list" value={list} />
+        {group !== undefined && <input type="hidden" name="group" value={group} />}
+        {thisMonth !== undefined && <input type="hidden" name="thisMonth" value={thisMonth} />}
         <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
           <h2 id="bulk-heading" className="text-sm font-bold text-foreground">
             Bulk edit <span className="font-semibold text-muted-foreground">·</span>{" "}
@@ -339,13 +354,13 @@ function BulkBar({
           </div>
         </div>
 
-        {state.message && (
+        {message && (
           <div ref={messageRef} tabIndex={-1} className="outline-none">
-            <FormError message={state.message} />
+            <FormError message={message} />
           </div>
         )}
 
-        {state.confirm && (
+        {confirm && (
           <div
             role="group"
             aria-labelledby="bulk-confirm-heading"
@@ -356,7 +371,7 @@ function BulkBar({
               Confirm delete
             </h3>
             <p id="bulk-confirm-text" className="text-sm text-foreground">
-              {deleteConfirmText(state.confirm)}{" "}
+              {deleteConfirmText(confirm)}{" "}
               <Link href="/data" className="font-semibold text-accent-hover underline">
                 Go to Data
               </Link>
@@ -365,10 +380,10 @@ function BulkBar({
               <SubmitButton
                 variant="danger"
                 name="confirmed"
-                value={`${state.confirm.entries}:${state.confirm.transfers}`}
+                value={`${confirm.entries}:${confirm.transfers}`}
                 pendingLabel="Deleting…"
               >
-                Delete {selectionText(state.confirm)}
+                Delete {selectionText(confirm)}
               </SubmitButton>
               <Button type="submit" variant="secondary" name="intent" value="cancel" formNoValidate>
                 Cancel

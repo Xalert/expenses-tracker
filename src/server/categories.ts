@@ -8,6 +8,7 @@ import { isGroupColor, type GroupColor } from "@/lib/group-colors";
 import { isValidMonth, monthRange } from "@/lib/dates";
 import { ServiceError } from "@/lib/errors";
 import { usageText } from "@/lib/usage-text";
+import { lockAccount } from "./_lock";
 import { MAX_ID, assertId, isPgId, isUniqueViolation, normalizeName } from "./_validate";
 
 /**
@@ -231,6 +232,17 @@ async function assertNameFree(
 
 const normalizeCategoryName = (value: unknown, field = "name") => normalizeName(value, field, MAX_CATEGORY_NAME_LENGTH);
 
+/**
+ * One change of the account's categories at a time, and none while an import runs (`lockAccount`): each reads what there
+ * is (is the name free in any letter case? of what kind is this one?) before it writes.
+ */
+async function changingCategories<T>(userId: number, change: (tx: DBOrTx) => Promise<T>): Promise<T> {
+  return await (await getDb()).transaction(async (tx) => {
+    await lockAccount(tx, userId);
+    return await change(tx);
+  });
+}
+
 async function insertCategory(tx: DBOrTx, userId: number, kind: CategoryKind, name: string, field = "name") {
   await assertNameFree(tx, userId, kind, name, undefined, field);
   const [row] = await tx.insert(categories).values({ userId, kind, name }).returning(viewColumns);
@@ -242,8 +254,7 @@ export async function createCategory(userId: number, input: { name: string; kind
   const kind = assertKind(input.kind);
   const name = normalizeCategoryName(input.name);
   try {
-    const db = await getDb();
-    return await db.transaction((tx) => insertCategory(tx, userId, kind, name));
+    return await changingCategories(userId, (tx) => insertCategory(tx, userId, kind, name));
   } catch (err) {
     if (isUniqueViolation(err)) throw duplicateError(name, kind);
     throw err;
@@ -264,8 +275,7 @@ export async function renameCategory(
   const color = normalizeColor(input.color);
   let kind: CategoryKind | undefined;
   try {
-    const db = await getDb();
-    return await db.transaction(async (tx) => {
+    return await changingCategories(userId, async (tx) => {
       const current = await ownedCategory(tx, userId, categoryId);
       kind = current.kind;
       const nextColor = color === undefined ? current.color : color;
@@ -297,8 +307,7 @@ export async function changeCategoryKind(
   const kind = assertKind(input.kind);
   let name: string | undefined;
   try {
-    const db = await getDb();
-    return await db.transaction(async (tx) => {
+    return await changingCategories(userId, async (tx) => {
       const current = await ownedCategory(tx, userId, categoryId, true);
       name = current.name;
       if (current.kind === kind) return { ...current, budgetRemoved: false };
@@ -383,8 +392,7 @@ export async function deleteCategory(
   const newName = opts.moveToNewCategoryName;
   let pendingName: { name: string; kind: CategoryKind } | undefined;
   try {
-    const db = await getDb();
-    return await db.transaction(async (tx) => {
+    return await changingCategories(userId, async (tx) => {
       // Locked (FOR UPDATE) like a kind change: an entry being filed under it finishes first and is counted below.
       const category = await ownedCategory(tx, userId, categoryId, true);
       const usage = await usageOf(tx, userId, category.id);
@@ -428,11 +436,13 @@ export async function deleteCategory(
               "moveToCategoryId",
             );
           }
+          // FOR SHARE, as `validateTransactionInput`: a concurrent kind change waits for this transaction.
           const [row] = isId(moveTo)
             ? await tx
                 .select(viewColumns)
                 .from(categories)
                 .where(and(eq(categories.id, moveTo), eq(categories.userId, userId)))
+                .for("share")
             : [];
           if (!row || row.kind !== category.kind) {
             throw new ServiceError(

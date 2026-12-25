@@ -441,7 +441,7 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
     <p class="msg" id="export-msg" aria-live="polite"></p>
     <textarea id="export-text" hidden readonly aria-label="CSV text"></textarea>
     <p class="small muted" id="export-how">Rows marked suggested or best guess are exported with the category shown; only rows that need a choice hold the download back. A suggestion Claude was sure of is remembered once you export it.</p>
-    <p class="next muted" id="export-next">Next: in your tracker open Import &amp; export (/data), choose this file, check the preview, then import. Rows you imported before are skipped, so overlapping statements are safe.</p>
+    <p class="next muted" id="export-next">Next: in your tracker open Import &amp; export (/data), choose this file, check the preview, then import. A row the tracker already has (same date, amount, category and note) is skipped. A row that two statements of one account share is ticked once: matched by date, amount, balance and text, or by date and amount alone when Claude read one of them. Tick it again if it is a payment of its own.</p>
   </section>
 </div>
 <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
@@ -472,23 +472,23 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
   var supportedCurrencies = (function () {
     try { return new Set(Intl.supportedValuesOf("currency")); } catch (e) { return null; }
   })();
-  var decimalsCache = new Map();
-  /** Decimals of a currency, as the tracker computes them (JPY 0, EUR 2, KWD 3); null for an unknown code. */
+  // Fixed lists, the same as the tracker's (src/lib/money.ts; a test compares them), because `Intl` does not answer alike
+  // everywhere: HUF has 0 decimals in Chrome and 2 in Firefox and Safari, and the tracker refuses an amount with more
+  // decimals than it counts itself.
+  var NO_DECIMALS = new Set(("AFN ALL BIF CLP COP DJF GNF HUF IDR IQD IRR ISK JPY KMF KPW KRW LAK LBP MGA MMK PKR PYG RWF SLL SOS SYP " +
+    "UGX VND VUV XAF XOF XPF YER").split(" "));
+  var THREE_DECIMALS = new Set("BHD JOD KWD LYD OMR TND".split(" "));
+  /** Decimals of a currency, as the tracker counts them (JPY 0, EUR 2, KWD 3); null for anything but a three-letter code. */
   function currencyDecimals(code) {
-    if (decimalsCache.has(code)) return decimalsCache.get(code);
-    var d = null;
-    try { d = new Intl.NumberFormat("en-US", { style: "currency", currency: code }).resolvedOptions().maximumFractionDigits; } catch (e) { d = null; }
-    if (typeof d !== "number") d = null;
-    decimalsCache.set(code, d);
-    return d;
+    if (!/^[A-Z]{3}$/.test(code)) return null;
+    return NO_DECIMALS.has(code) ? 0 : THREE_DECIMALS.has(code) ? 3 : 2;
   }
   /** Upper-case 3-letter ISO code the runtime supports (the tracker's rule), else null. */
   function normCurrency(v) {
     if (typeof v !== "string") return null;
     var c = v.trim().toUpperCase();
     if (!/^[A-Z]{3}$/.test(c)) return null;
-    if (supportedCurrencies && !supportedCurrencies.has(c)) return null;
-    return currencyDecimals(c) === null ? null : c;
+    return supportedCurrencies && !supportedCurrencies.has(c) ? null : c;
   }
 
   function isIsoDate(s) {
@@ -514,11 +514,15 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
     if (/^0+(\.0+)?$/.test(s)) return null;
     return s;
   }
-  /** "1234.5" in EUR → 123450. Null when the string has more (non-zero) decimals than the currency allows. */
+  /**
+   * "1234.5" in EUR → 123450. Null when the string has more (non-zero) decimals than the currency allows, and for "12.000"
+   * in a currency without three decimals: that is twelve thousand as many statements print it, not 12.
+   */
   function decimalToMinor(str, currency) {
     var m = AMOUNT_RE.exec(String(str));
     var d = currencyDecimals(currency);
     if (!m || d === null) return null;
+    if (d < 3 && /^[1-9]\d{0,2}\.\d{3}$/.test(m[0])) return null;
     var frac = (m[2] || "").replace(/0+$/, "");
     if (frac.length > d) return null;
     var minor = Number(m[1]) * Math.pow(10, d) + (d ? Number((frac + "000000").slice(0, d)) : 0);
@@ -656,8 +660,8 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
     return into;
   }
   /**
-   * Settle a statement's currency and each row's amount in it. Foreign rows use accountAmount; a foreign row
-   * without one, or an amount with too many decimals, is dropped.
+   * Settle a statement's currency and each row's amount in it: accountAmount when the row has one, whatever currency it
+   * names for the other amount. A foreign row without one, or an amount with too many decimals, is dropped.
    */
   function settleStatement(account, rows) {
     var currency = account.currency;
@@ -671,10 +675,9 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
     if (!currency) return { error: "The statement's currency could not be found." };
     var out = [], dropped = [];
     rows.forEach(function (r) {
-      var amountStr = r.amount, foreign = null;
+      var amountStr = r.accountAmount || r.amount, foreign = null;
       if (r.currency && r.currency !== currency) {
         if (!r.accountAmount) { dropped.push({ summary: r.date + " · " + r.description + " · " + r.amount + " " + r.currency, reason: "an amount in " + r.currency + " with no amount in " + currency }); return; }
-        amountStr = r.accountAmount;
         foreign = { amount: r.amount, currency: r.currency };
       }
       var minor = decimalToMinor(amountStr, currency);
@@ -839,25 +842,30 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
     }
     return out;
   }
-  /** Validate a categorisation answer → Map(index → { category, kind, confidence, reason }). */
-  function readSuggestions(data, count, categories) {
+  /**
+   * Validate a categorisation answer → Map(index → { category, named, confidence, reason }). kinds: for every asked row
+   * the kind its direction needs. The page knows that kind, so an answer that leaves it out or writes "Expense" still
+   * counts; one that says the other kind names no category for the row.
+   */
+  function readSuggestions(data, kinds, categories) {
     var list = Array.isArray(data) ? data : isPlainObject(data) && Array.isArray(data.suggestions) ? data.suggestions : [];
-    var out = new Map();
+    var out = new Map(), count = kinds.length;
     list.slice(0, count * 2 + 10).forEach(function (s) {
       if (!isPlainObject(s)) return;
       var i = s.index;
       if (typeof i === "string" && /^\d+$/.test(i)) i = Number(i);
       if (!Number.isInteger(i) || i < 0 || i >= count || out.has(i)) return;
-      var kind = s.kind === "expense" || s.kind === "income" ? s.kind : null;
+      var said = cleanText(s.kind, 20).toLowerCase();
+      var kind = (said === "expense" || said === "income") && said !== kinds[i] ? null : kinds[i];
       var conf = typeof s.confidence === "number" && isFinite(s.confidence) ? Math.max(0, Math.min(1, s.confidence)) : 0;
       var category = null;
       if (kind && typeof s.category === "string") {
-        var want = cleanText(s.category, 60).toLowerCase();
+        var want = cleanName(s.category, LIMITS.categoryName).toLowerCase();
         var hit = categories.find(function (c) { return c.kind === kind && c.name.toLowerCase() === want; });
         category = hit ? hit.name : null;
       }
       // `named`: Claude did name a category, whether or not the list has it for this kind
-      out.set(i, { kind: kind, category: category, named: typeof s.category === "string" && cleanText(s.category, 60) !== "",
+      out.set(i, { category: category, named: typeof s.category === "string" && cleanText(s.category, 60) !== "",
         confidence: category ? conf : Math.min(conf, 0.3), reason: cleanText(s.reason, LIMITS.reason) });
     });
     return out;
@@ -1007,7 +1015,8 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
 
   // --- Setup and memory files ----------------------------------------------------------------------------------
 
-  function cleanName(v, max) { var s = cleanText(v, 1000); return s && s.length <= max ? s : ""; }
+  /** A wallet's or category's name by the tracker's own rule (`normalizeName`): nothing but spaces changes, or it would be another name there. */
+  function cleanName(v, max) { var s = typeof v === "string" ? v.trim().replace(/\s+/g, " ") : ""; return s.length <= max ? s : ""; }
   function walletKey(w) { return w ? w.name.toLowerCase() + "|" + w.currency : ""; }
   function readWallet(w) {
     if (!isPlainObject(w) || typeof w.name !== "string") return null;
@@ -1040,7 +1049,8 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
    * A tracker export (text of a file or a paste) → { source: "context" | "backup", wallets, categories, archivedSkipped,
    * archivedCategoriesSkipped, unreadable, exportedAt } or { error }. `kind: "context"` is the small Wallets & categories
    * file; anything else from the tracker with wallets[] and categories[] is read as a backup. Only names, currencies and
-   * kinds are read (unknown fields ignored); archived wallets and categories (`archived: true`) are left out; invalid or
+   * kinds are read (unknown fields ignored); archived wallets and categories (`archived: true`) are left out, and so are
+   * the wallets of a group the backup says is archived (the tracker hides them and refuses entries in them); invalid or
    * repeated entries are counted in `unreadable`.
    */
   function readTrackerExport(text) {
@@ -1054,9 +1064,12 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
     if (!Array.isArray(data.wallets) || !Array.isArray(data.categories)) {
       return { error: source === "context" ? "This Wallets & categories file is incomplete: it has no wallets or categories list. Download or copy it again." : NOT_EXPORT };
     }
-    var archived = data.wallets.filter(function (w) { return isPlainObject(w) && w.archived === true; }).length;
+    var closed = new Set((Array.isArray(data.groups) ? data.groups : []).filter(function (g) { return isPlainObject(g) && g.archived === true; })
+      .map(function (g) { return cleanName(g.name, 1000).toLowerCase(); }));
+    var wallets = data.wallets.map(function (w) { return isPlainObject(w) && w.group && closed.has(cleanName(w.group, 1000).toLowerCase()) ? Object.assign({}, w, { archived: true }) : w; });
+    var archived = wallets.filter(function (w) { return isPlainObject(w) && w.archived === true; }).length;
     var archivedCats = data.categories.filter(function (c) { return isPlainObject(c) && c.archived === true; }).length;
-    var cfg = readConfig({ wallets: data.wallets, categories: data.categories });
+    var cfg = readConfig({ wallets: wallets, categories: data.categories });
     return {
       source: source, wallets: cfg.wallets, categories: cfg.categories, archivedSkipped: archived, archivedCategoriesSkipped: archivedCats,
       unreadable: Math.max(0, data.wallets.length - archived - cfg.wallets.length) + Math.max(0, data.categories.length - archivedCats - cfg.categories.length),
@@ -1165,15 +1178,25 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
   //              Wise paid by card are not marked)
   // and skipped rows ({ summary, reason }) are never offered (reverted, pending, a duplicate statement).
 
-  /** RFC 4180 CSV with a chosen separator: quoted cells may hold separators, quotes ("") and newlines. */
+  /**
+   * RFC 4180 CSV with a chosen separator: quoted cells may hold separators, quotes ("") and newlines. As in the
+   * tracker's reader (src/lib/csv.ts) only a quote at the start of a cell opens one, and here only when it is closed: a
+   * lone quote in a payment's text would otherwise swallow the rows up to the next one.
+   */
   function parseCsv(text, sep) {
     var rows = [], row = [], cell = "", q = false, s = String(text).replace(/^﻿/, "");
+    /** Is the quote at `i` closed at the end of a cell, or at least on its own line (`"Casa" SRL`)? */
+    function closed(i) {
+      var j = s.indexOf('"', i + 1);
+      while (j >= 0 && s[j + 1] === '"') j = s.indexOf('"', j + 2);
+      return j >= 0 && (j + 1 === s.length || [sep, "\n", "\r"].indexOf(s[j + 1]) >= 0 || !/[\n\r]/.test(s.slice(i, j)));
+    }
     for (var i = 0; i < s.length; i++) {
       var c = s[i];
       if (q) {
         if (c === '"') { if (s[i + 1] === '"') { cell += '"'; i++; } else q = false; }
         else cell += c;
-      } else if (c === '"') q = true;
+      } else if (c === '"' && cell === "" && closed(i)) q = true;
       else if (c === sep) { row.push(cell); cell = ""; }
       else if (c === "\n" || c === "\r") {
         if (c === "\r" && s[i + 1] === "\n") i++;
@@ -1184,15 +1207,20 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
     return rows;
   }
   /** "1.746,05" / "-14329,00" / "1,234.56" / "€1,234.56" / "AU$12.50" → "1746.05" (unsigned) or null. */
-  function plainAmount(v, decimalComma) {
+  function plainNumber(v, decimalComma) {
     var s = String(v == null ? "" : v).replace(/[^\d.,]/g, "");
     if (!s) return null;
     if (decimalComma) s = s.replace(/\./g, "").replace(",", ".");
     else s = s.replace(/,/g, "");
     var m = /^(\d+)(?:\.(\d+))?$/.exec(s);
-    if (!m) return null;
-    var out = m[1].replace(/^0+(?=\d)/, "") + (m[2] ? "." + m[2] : "");
-    return readAmount(out);
+    return m ? m[1].replace(/^0+(?=\d)/, "") + (m[2] ? "." + m[2] : "") : null;
+  }
+  /** The same for a row's amount: null for zero as well. */
+  function plainAmount(v, decimalComma) { return readAmount(plainNumber(v, decimalComma)); }
+  /** A printed running balance, with its sign. Zero counts: without it the payment that empties an account has none to compare. */
+  function plainBalance(v, decimalComma) {
+    var n = plainNumber(v, decimalComma);
+    return n && /^\s*-/.test(v) ? "-" + n : n;
   }
   function rowSummary(date, text, amount) { return [date || "?", cleanText(text, 60) || "?", amount || "?"].join(" · "); }
   function dmyToIso(s) {
@@ -1208,7 +1236,7 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
     var merchant = cleanText(o.merchant, LIMITS.merchant) || description.split(" ").slice(0, 3).join(" ");
     return { date: o.date, description: description, merchant: merchant, amount: o.amount, direction: o.direction,
       currency: o.currency || null, accountAmount: o.accountAmount || null, counterparty: cleanText(o.counterparty, LIMITS.counterparty) || null,
-      booked: o.booked && o.booked !== o.date ? o.booked : null, balance: o.balance || null, fx: o.fx || null, leftOut: o.leftOut || null,
+      booked: o.booked && o.booked !== o.date ? o.booked : null, balance: o.balance || null, bankId: o.bankId || null, fx: o.fx || null, leftOut: o.leftOut || null,
       card: !!o.card && !/revo|revolut|transferwise|\bwise\b/i.test(o.merchant || "") };
   }
 
@@ -1244,7 +1272,7 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
         flush();
         var iso = m[3] + "-" + String(RO_MONTHS[m[2].toLowerCase()]).padStart(2, "0") + "-" + m[1].padStart(2, "0");
         cur = { booked: isIsoDate(iso) ? iso : null, type: cleanText(r[3], 80), debit: plainAmount(r[4], true), credit: plainAmount(r[6], true),
-          balance: plainAmount(r[7], true), details: {} };
+          balance: plainBalance(r[7], true), details: {} };
         if (!cur.booked) { skipped.push({ summary: rowSummary(first, r[3], r[4] || r[6]), reason: "the date is not a real date" }); cur = null; }
         return;
       }
@@ -1276,13 +1304,14 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
       if (!booked || !amount) { skipped.push({ summary: rowSummary(r[col("book date")], details, amt), reason: "unreadable date or amount" }); return; }
       ident = ident || (r[col("account number")] || "").trim() || null;
       currency = currency || normCurrency(r[col("currency")]);
-      var card = /Date: (\d{2}-\d{2}-\d{4})/.exec(details || "");
       var fx = /Amount: ([\d.,]+) ([A-Z]{3})/.exec(details || "");
       var party = cleanText(r[col("counterparty's name")], 80);
       var type = cleanText(r[col("transaction type")], 60);
-      var row = { date: (card && dmyToIso(card[1])) || booked, booked: booked, merchant: party || type, description: [type, party, details].filter(Boolean).join(" · "),
+      var card = /\bPOS\b|Card No:/i.test(type + " " + (details || ""));
+      var paid = card ? /Date: (\d{2}-\d{2}-\d{4})/.exec(details || "") : null;   // in another row a "Date:" is part of the message
+      var row = { date: (paid && dmyToIso(paid[1])) || booked, booked: booked, merchant: party || type, description: [type, party, details].filter(Boolean).join(" · "),
         amount: amount, direction: /^-/.test(amt) ? "out" : "in", counterparty: (r[col("counterparty's account")] || "").trim() || null,
-        balance: plainAmount(r[col("balance after transaction")], true), card: /POS|Card No:/i.test(type + " " + (details || "")) };
+        balance: plainBalance(r[col("balance after transaction")], true), card: card };
       if (fx && fx[2] !== currency) { var fa = plainAmount(fx[1], true); if (fa) { row.currency = fx[2]; row.accountAmount = amount; row.amount = fa; } }
       out.push(bankRow(row));
     });
@@ -1310,6 +1339,8 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
     if (/^Moved [\d,.]+ [A-Z]{3} (to|from) /.test(desc)) { row.merchant = "Wise jar move"; return true; }
     return false;
   }
+  /** The transaction's id in either export. The PDF prints a payment's fee as a row of its own: it carries the payment's id ("FEE-CARD-2" → "CARD-2"). */
+  function wiseId(s) { return cleanText(s, 60).replace(/^FEE-/, ""); }
   function isWise(text) { return /^﻿?"?TransferWise ID"?,Date,"?Date Time"?,Amount,Currency,Description/.test(String(text).slice(0, 300)); }
   function parseWise(text, fileName) {
     var rows = parseCsv(text, ","), head = rows[0].map(function (h) { return h.trim(); });
@@ -1327,7 +1358,7 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
       var ref = cleanText(r[col("Payment Reference")], 120);
       var holder = cleanText(r[col("Card Holder Full Name")], 60);
       var row = { date: date, merchant: party || desc, description: [desc, ref, holder ? "card: " + holder : ""].filter(Boolean).join(" · "),
-        amount: amount, direction: /^-/.test(amt) ? "out" : "in", counterparty: (r[col("Payee Account Number")] || "").trim() || null,
+        amount: amount, direction: /^-/.test(amt) ? "out" : "in", bankId: wiseId(r[col("TransferWise ID")]), counterparty: (r[col("Payee Account Number")] || "").trim() || null,
         balance: (r[col("Running Balance")] || "").trim() || null, card: (r[col("Transaction Details Type")] || "").trim() === "CARD" || /^Card transaction/.test(desc || "") };
       if (!tagWiseRow(row)) {
         var exFrom = normCurrency(r[col("Exchange From")]), exTo = normCurrency(r[col("Exchange To")]), exAmt = plainAmount(r[col("Exchange To Amount")], false);
@@ -1389,7 +1420,7 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
       var ref = get("Reference:");
       var byCard = t.details.some(function (d) { return /^Card ending in/.test(d); });
       var cardHolder = byCard ? cleanText(t.details.find(function (d) { return !/^(Card ending in|Transaction:|Reference:)/.test(d); }), 60) : "";
-      var row = { date: t.date, amount: amount, direction: /^-/.test(t.amount) ? "out" : "in", balance: t.balance.replace(/,/g, ""), merchant: desc,
+      var row = { date: t.date, amount: amount, direction: /^-/.test(t.amount) ? "out" : "in", balance: t.balance.replace(/,/g, ""), bankId: wiseId(t.id), merchant: desc,
         description: [desc, ref, cardHolder ? "card: " + cardHolder : ""].filter(Boolean).join(" · ") };
       var m;
       if ((m = /^Card transaction of ([\d,]+\.\d+) ([A-Z]{3}) issued by (.+?)(?: \(fee: [^)]*\))?$/.exec(desc))) {
@@ -1433,8 +1464,9 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
           return;
         }
         if (!tx || tx.date) return;
-        if (date) { tx.date = date; cells.slice(1).forEach(function (c) { tx.details.push(c.s); }); }
-        else tx.desc += " " + text;                                 // the description (or its reference) runs on
+        var id = date && /\bTransaction:\s*(\S*)/.exec(text);
+        if (id) { tx.date = date; tx.id = id[1]; cells.slice(1).forEach(function (c) { tx.details.push(c.s); }); }
+        else tx.desc += " " + text;                                 // the description (or its reference) runs on, perhaps with a date
       });
     });
     flush();
@@ -1458,7 +1490,8 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
   // and per Revolut entity (Revolut Ltd, Payments UAB, Bank UAB), each with a "Balance summary" and sections:
   // "Account transactions" (read), "Pending" and "Reverted" (skipped: not final / undone), "Personal and Group
   // Pockets", "Deposit" (savings) and "Investment" (skipped: sub-accounts; the moves into them are in the account
-  // section, offered unticked). Columns are found from the "Money out / Money in / Balance" header on each page.
+  // section, offered unticked). Columns are found from the "Money out / Money in / Balance" header on each page; the
+  // detail lines of a transaction may follow it onto the next page.
   /** pdf.js text items → [{ y, cells: [{ x, w, s }] }], top to bottom, cells left to right, empty items dropped. */
   function pdfLines(items) {
     var rows = [];
@@ -1496,7 +1529,12 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
     return { amount: plainAmount(num, false), value: Number(num), currency: c };   // amount is null for 0.00
   }
   var REV_SECTION = /^(Account transactions|Reverted|Pending|Personal and Group Pockets transactions|Deposit transactions|Investment transactions|Savings transactions|Crypto transactions|Commodities transactions)\b.*\bfrom\b/;
-  var REV_POCKET = /^(To pocket|From pocket|Pocket Withdrawal|To [A-Z]{3} \S|From [A-Z]{3} Savings|To Metal Cashback|To USD Investment|Moved to|Moved from)/;
+  var REV_POCKET = /^(To pocket|From pocket|Pocket Withdrawal|From [A-Z]{3} Savings|To Metal Cashback|To USD Investment|Moved to|Moved from)/;
+  /**
+   * A move into or out of a pocket, savings vault or investment account. "To RON Holiday" is one in a RON account, whose pockets
+   * are in RON; "To DHL Express", "To ALL Sports" and "To SOS Satele Copiilor" are payments (ALL and SOS are currencies too).
+   */
+  function isRevPocket(desc, currency) { var m = /^To ([A-Z]{3}) \S/.exec(desc); return REV_POCKET.test(desc) || !!(m && m[1] === currency); }
   var REV_NAMELESS = /^(Revolut Bank UAB|Revolut Payments UAB|Revolut Ltd|Revolut Technologies Inc|Revolut Payments Australia Pty Ltd)$/;
   /**
    * pages: [lines from pdfLines] for every page, in order. → { format, label, statements (one per currency),
@@ -1524,7 +1562,6 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
           return;
         }
         if (l.cells.some(function (c) { return c.s === "Money out"; }) && l.cells.some(function (c) { return c.s === "Money in"; })) {
-          flushTx();
           cols = { date: l.cells[0].x, desc: (l.cells.find(function (c) { return c.s === "Description"; }) || l.cells[1]).x };
           l.cells.forEach(function (c) { if (c.s === "Money out") cols.out = c.x; if (c.s === "Money in") cols.in = c.x; if (c.s === "Balance") cols.bal = c.x; });
           return;
@@ -1537,11 +1574,10 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
           tx = { date: date, section: section, currency: st.currency, desc: "", out: null, in: null, bal: null, details: [] };
           l.cells.slice(1).forEach(function (c) {
             var money = revMoney(c.s);
-            if (money && !money.amount) money = null;
             if (money && c.x > cols.desc + 60) {
               var k = ["out", "in", "bal"].filter(function (n) { return cols[n] != null; })
                 .sort(function (a, b) { return Math.abs(cols[a] - c.x) - Math.abs(cols[b] - c.x); })[0];
-              tx[k] = money;
+              if (money.amount || k === "bal") tx[k] = money;   // a zero is a balance, not an amount
             } else if (Math.abs(c.x - cols.desc) < 12 || (!tx.desc && c.x < (cols.out || 1e9) - 20)) tx.desc = tx.desc ? tx.desc + " " + c.s : c.s;
           });
           return;
@@ -1557,18 +1593,39 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
       });
     });
     flushTx();
-    // A statement that only passes money through (opening and closing 0, in = out) next to another statement of the
-    // same currency covering the same days is Revolut's e-money mirror of the bank account: the same payments twice.
-    var notes = [], mirrors = new Set();
-    stmts.forEach(function (s, i) {
-      var acc = s.products.find(function (p) { return /^Account/.test(p.name); });
-      var rows = s.tx.filter(function (t) { return t.section === "Account"; });
-      if (!acc || !rows.length || acc.opening !== 0 || acc.closing !== 0 || acc.out !== acc.in) return;
-      var from = rows[0].date, to = rows[rows.length - 1].date;
-      var twin = stmts.some(function (o, j) {
-        return j !== i && o.currency === s.currency && o.tx.some(function (t) { return t.section === "Account" && t.date >= from && t.date <= to; });
+    // A statement that only passes money through (opening and closing 0, in = out) and whose payments are in another
+    // statement of the same currency is Revolut's e-money mirror of the bank account: the same payments twice. An account
+    // that was emptied into a new one (Revolut moved its customers between its companies) passes nothing through: its
+    // payments are printed nowhere else. The mirror's lines to and from Revolut itself are the money passing through, so
+    // they are not compared; and it dates a payment differently now and then, so most of the others are enough.
+    var notes = [], mirrors = new Map();   // number of a statement left out → its payments that the other one does not have
+    function accountTx(s) { return s.tx.filter(function (t) { return t.section === "Account"; }); }
+    function ofRevolut(s) { return accountTx(s).filter(function (t) { return REV_NAMELESS.test(t.desc); }).length; }
+    function moves(s, side) { return accountTx(s).filter(function (t) { return t[side] && !REV_NAMELESS.test(t.desc); }); }
+    /** The payments of `s` (the money in, when it has none) that `o` does not have on the same day; null when that is half of them or more. */
+    function notIn(s, o) {
+      var side = moves(s, "out").length ? "out" : "in", own = moves(s, side), left = new Map();
+      var key = function (t) { return t.date + "|" + t[side].amount; };
+      moves(o, side).forEach(function (t) { left.set(key(t), (left.get(key(t)) || 0) + 1); });
+      var missing = own.filter(function (t) { var n = left.get(key(t)) || 0; left.set(key(t), n - 1); return n < 1; });
+      return missing.length * 2 < own.length ? missing : null;
+    }
+    // The bank account may open and close at 0 as well: of two that repeat each other the mirror is the one with more lines
+    // to and from Revolut (or, when they say nothing, with more lines: it has two for each payment).
+    var through = stmts.map(function (s, i) { return i; }).filter(function (i) {
+      var acc = stmts[i].products.find(function (p) { return /^Account/.test(p.name); });
+      return acc && accountTx(stmts[i]).length && acc.opening === 0 && acc.closing === 0 && acc.out === acc.in;
+    }).sort(function (a, b) { return ofRevolut(stmts[b]) - ofRevolut(stmts[a]) || accountTx(stmts[b]).length - accountTx(stmts[a]).length; });
+    through.forEach(function (i) {
+      var s = stmts[i], rows = accountTx(s), missing = null;
+      stmts.forEach(function (o, j) {
+        var m = j !== i && !mirrors.has(j) && o.currency === s.currency ? notIn(s, o) : null;
+        if (m && (!missing || m.length < missing.length)) missing = m;
       });
-      if (twin) { mirrors.add(i); notes.push(s.currency + ": a pass-through statement (" + from + " → " + to + ", " + rows.length + " lines) repeats the bank account's payments and was left out."); }
+      if (!missing) return;
+      mirrors.set(i, missing);
+      notes.push(s.currency + ": a pass-through statement (" + rows[0].date + " → " + rows[rows.length - 1].date + ", " + rows.length + " lines) repeats the bank account's payments and was left out." +
+        (missing.length ? " " + missing.length + " of its payments " + (missing.length === 1 ? "is" : "are") + " not there with the same date and amount: see the top of the rows not offered." : ""));
     });
     var byCur = new Map(), seenIds = new Set();
     stmts.forEach(function (s, i) {
@@ -1578,7 +1635,11 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
       s.tx.forEach(function (t) {
         var amountObj = t.out || t.in;
         var summary = rowSummary(t.date, t.desc, amountObj ? amountObj.amount + " " + (amountObj.currency || s.currency) : "");
-        if (mirrors.has(i)) { bucket.skipped.push({ summary: summary, reason: "repeated in Revolut's pass-through statement" }); return; }
+        if (mirrors.has(i)) {
+          if (mirrors.get(i).indexOf(t) >= 0) bucket.skipped.unshift({ summary: summary, reason: "only in Revolut's pass-through statement" });   // the list shows 50 rows: these first
+          else bucket.skipped.push({ summary: summary, reason: "repeated in Revolut's pass-through statement" });
+          return;
+        }
         if (t.section === "Reverted") { bucket.skipped.push({ summary: summary, reason: "reverted by Revolut" }); return; }
         if (t.section === "Pending") { bucket.skipped.push({ summary: summary, reason: "still pending" }); return; }
         if (t.section !== "Account") { bucket.skipped.push({ summary: summary, reason: "inside a pocket, savings or investment account" }); return; }
@@ -1592,14 +1653,14 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
         var nameless = REV_NAMELESS.test(t.desc) || /^(Transfer (to|from)|To |From |Payment from)/.test(t.desc);
         var merchant = nameless && (party || ref) ? (party || ref) : t.desc;
         var row = { date: t.date, merchant: merchant, description: [t.desc, party, ref].filter(Boolean).filter(function (v, k, a) { return a.indexOf(v) === k; }).join(" · "),
-          amount: amountObj.amount, direction: t.out ? "out" : "in", balance: t.bal ? t.bal.amount : null, card: !!get("Card:"),
+          amount: amountObj.amount, direction: t.out ? "out" : "in", balance: t.bal ? t.bal.amount || "0.00" : null, card: !!get("Card:"),
           counterparty: (/([A-Z]{2}\d{2}[A-Z0-9]{8,30})$/.exec(get("To:") || get("From:") || "") || [])[1] || null };
         var other = t.otherMoney && t.otherMoney.currency && t.otherMoney.currency !== s.currency ? t.otherMoney : null;
         if (/^Exchanged to [A-Z]{3}$/.test(t.desc) || /^Exchanged to/.test(t.desc)) {
           row.merchant = "Revolut exchange";
           if (other) row.fx = other;
         } else if (other) { row.currency = other.currency; row.accountAmount = amountObj.amount; row.amount = other.amount; }
-        if (REV_POCKET.test(t.desc)) row.leftOut = "a move between this account and one of its pockets or savings vaults";
+        if (isRevPocket(t.desc, s.currency)) row.leftOut = "a move between this account and one of its pockets or savings vaults";
         bucket.rows.push(bankRow(row));
       });
     });
@@ -1612,9 +1673,63 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
     return { format: "revolut", label: "Revolut (PDF)", statements: statements, notes: notes };
   }
 
-  /** The key two exports of the same account share for the same row (dates, amount, balance, text). */
-  function overlapKey(sigId, r) {
-    return r.balance == null ? null : [sigId, r.booked || r.date, r.date, r.direction, r.minor, r.balance, r.description].join("|");
+  /** What two statements print alike for one payment, however they word it: the day it was booked, its direction and amount. */
+  function dayKey(r) { return [r.booked || r.date, r.direction, r.minor].join("|"); }
+  /**
+   * Which rows of one account's statements are the same payment. statements: a list of rows for each. → a list of
+   * payments, each the list of its rows. By what the rows print, the surest first:
+   * - Wise's id: the rows with one id on one day (in the PDF a payment and its fee) add up to the same amount in both. The
+   *   id alone is not enough: on another day it may be a refund, or a part charged later.
+   * - The balance after the row: same dates, amount, balance and text, the n-th such row for the n-th.
+   * - A statement Claude read has no balances and words a line differently from one time to the next: of its rows with one
+   *   day, direction and amount as many are the same payments as there are in the others, those of the same merchant first.
+   *   (Rows with two different ids of Wise's never are.)
+   */
+  function samePayments(statements) {
+    var payments = [], known = new Set(), byId = new Map(), byBalance = new Map(), slots = new Map(), bare = new Map();
+    function list(map, key) { if (!map.has(key)) map.set(key, []); return map.get(key); }
+    function groups(rows, key) { var m = new Map(); rows.forEach(function (r) { list(m, key(r)).push(r); }); return m; }
+    statements.forEach(function (rows) {
+      groups(rows.filter(function (r) { return r.bankId; }), function (r) { return r.bankId + "|" + r.date; }).forEach(function (g, k) {
+        list(byId, k + "|" + g.reduce(function (sum, r) { return sum + (r.direction === "in" ? r.minor : -r.minor); }, 0)).push(g);
+      });
+    });
+    byId.forEach(function (gs) {
+      if (gs.length < 2) return;
+      var p = [].concat.apply([], gs), most = new Map();   // most: how many equal rows one statement has in it
+      gs.forEach(function (g) { groups(g, dayKey).forEach(function (rs, k) { most.set(k, Math.max(most.get(k) || 0, rs.length)); }); });
+      most.forEach(function (n, k) { while (n--) list(slots, k).push(p); });
+      payments.push(p); p.forEach(function (r) { known.add(r); });
+    });
+    statements.forEach(function (rows) {
+      groups(rows.filter(function (r) { return r.balance != null && !known.has(r); }), function (r) { return [dayKey(r), r.date, r.balance, r.description].join("|"); }).forEach(function (g, k) {
+        g.forEach(function (r, n) {
+          var p = list(byBalance, k + "|" + n);
+          if (!p.length) { payments.push(p); list(slots, dayKey(r)).push(p); }
+          p.push(r); known.add(r);
+        });
+      });
+    });
+    statements.forEach(function (rows) {
+      var own = new Set(rows), all = groups(rows, dayKey);
+      groups(rows.filter(function (r) { return !known.has(r); }), dayKey).forEach(function (g, k) { list(bare, k).push({ rows: g, own: own, of: all.get(k).length }); });
+    });
+    bare.forEach(function (lists, k) {
+      // the statement with the most such rows first: each of them is a payment of its own, and those of the others are among them
+      lists.sort(function (a, b) { return b.of - a.of; }).forEach(function (l) {
+        var free = list(slots, k).filter(function (p) { return !p.some(function (r) { return l.own.has(r) && dayKey(r) === k; }); });
+        function take(r, fits) {
+          var i = free.findIndex(function (p) { return fits(p) && !p.some(function (x) { return x.bankId && r.bankId && x.bankId !== r.bankId; }); });
+          if (i >= 0) free.splice(i, 1)[0].push(r);
+          return i >= 0;
+        }
+        l.rows.filter(function (r) { return !take(r, function (p) { return p.some(function (x) { return x.key === r.key; }); }); }).forEach(function (r) {
+          if (take(r, function () { return true; })) return;
+          payments.push([r]); slots.get(k).push(payments[payments.length - 1]);
+        });
+      });
+    });
+    return payments;
   }
 
   root.ImporterCore = {
@@ -1630,7 +1745,7 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
     readTrackerExport: readTrackerExport, compareConfig: compareConfig, readLoaded: readLoaded,
     readRule: readRule, plainRule: plainRule, packDocId: packDocId, buildPacks: buildPacks, readPack: readPack, readAccount: readAccount, buildMemoryFile: buildMemoryFile, readMemoryFile: readMemoryFile,
     parseCsv: parseCsv, accountFromFileName: accountFromFileName, tagWiseRow: tagWiseRow, parseKnownText: parseKnownText, parseIngRo: parseIngRo, parseIngBusiness: parseIngBusiness, parseWise: parseWise,
-    pdfLines: pdfLines, isRevolutPdf: isRevolutPdf, parseRevolut: parseRevolut, isWisePdf: isWisePdf, parseWisePdf: parseWisePdf, overlapKey: overlapKey,
+    pdfLines: pdfLines, isRevolutPdf: isRevolutPdf, parseRevolut: parseRevolut, isWisePdf: isWisePdf, parseWisePdf: parseWisePdf, dayKey: dayKey, samePayments: samePayments,
   };
 })(globalThis);
 </script>
@@ -1671,7 +1786,7 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
   };
   var resolveMemory;
   var memoryReady = new Promise(function (r) { resolveMemory = r; });
-  var pendingWrites = [];
+  var pendingWrites = [];          // [document, write] made before memory loaded
   var active = 0;
 
   // --- small helpers ------------------------------------------------------------------------------------------
@@ -1716,10 +1831,10 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
   function saveRule(rule) {
     var id = ruleSlot(rule), prev = S.docRules.get(id), body = Core.plainRule(rule);
     S.docRules.set(id, Object.assign({ docId: id }, body)); S.ruleDocIds.add(id); mergeRules();
-    memWrite(function () { return rulesCol().doc(id).set(body); });
+    memWrite("rules/" + id, function () { return rulesCol().doc(id).set(body); });
     if (prev && prev.docId && prev.docId !== id) {   // written before rules had a direction: moved to the new id
       var old = prev.docId; S.ruleDocIds.delete(old);
-      memWrite(function () { return rulesCol().doc(old).delete(); });
+      memWrite("rules/" + old, function () { return rulesCol().doc(old).delete(); });
     }
   }
   /** Replace the imported rules: packs p-000, p-001, … are rewritten and any left over are deleted. */
@@ -1728,18 +1843,59 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
     packs.forEach(function (p, i) {
       var id = Core.packDocId(i); ids.push(id);
       p.rules.forEach(function (r) { var v = Object.assign({ pack: id }, r); m.set(ruleSlot(v), v); });
-      memWrite(function () { return packsCol().doc(id).set(p); });
+      memWrite("packs/" + id, function () { return packsCol().doc(id).set(p); });
     });
-    old.forEach(function (id) { if (ids.indexOf(id) < 0) memWrite(function () { return packsCol().doc(id).delete(); }); });
+    old.forEach(function (id) { if (ids.indexOf(id) < 0) memWrite("packs/" + id, function () { return packsCol().doc(id).delete(); }); });
     S.packRules = m; S.packIds = ids; mergeRules();
+  }
+  /**
+   * Delete one imported rule. Only its own pack is written: were they all filled up again, one refused write would leave
+   * the rule that moved out of the next pack in neither.
+   */
+  function deletePacked(rid) {
+    var id = S.packRules.get(rid).pack;
+    S.packRules.delete(rid);
+    var left = Array.from(S.packRules.values()).filter(function (r) { return r.pack === id; });
+    if (!left.length) S.packIds = S.packIds.filter(function (x) { return x !== id; });
+    memWrite("packs/" + id, function () { return left.length ? packsCol().doc(id).set(Core.buildPacks(left, new Date().toISOString())[0]) : packsCol().doc(id).delete(); }, "delete");
   }
 
   var writeChain = Promise.resolve();
-  /** Queue one db write (one at a time). Session-only memory skips it; before memory loads it waits. */
-  function memWrite(fn) {
+  // Writes go one at a time, and each brings a snapshot of its whole collection, without the changes still waiting in
+  // the queue. Taken as it is, it would undo them on the page, and the next write would store that. So the page keeps
+  // its own version of a document until the store has taken the newest write of it, and for good when the store refused
+  // that one (not a deletion: see memWrite): document ("config", "accounts/…", "rules/…", "packs/…") → number of its
+  // newest write.
+  var unsaved = new Map(), writeNo = 0;
+  var showStored = {};   // collection → shows its last snapshot again
+  /**
+   * Queue one db write of `doc` (one at a time). Session-only memory skips it; before memory loads it waits. `kind`:
+   * "delete" (the user deletes something) or "date" (only the date of last use). When such a write is refused, what is
+   * stored counts and not the page's version: a rule that could not be deleted is listed again, and one that another tab
+   * deleted is gone here too.
+   */
+  function memWrite(doc, fn, kind) {
+    var no = ++writeNo;
+    unsaved.set(doc, no);
     if (S.memory === "session") return;
-    if (S.memory === "pending") { pendingWrites.push(fn); return; }
-    writeChain = writeChain.then(function () { return attempt(fn, true); }).catch(onMemError);
+    if (S.memory === "pending") { pendingWrites.push([doc, fn, kind]); return; }
+    writeChain = writeChain.then(function () { return attempt(fn, true); })
+      .then(function () { if (unsaved.get(doc) === no) unsaved.delete(doc); }).catch(function (e) {
+        if (kind !== "date") onMemError(e);
+        if (!kind || S.memory !== "saved" || unsaved.get(doc) !== no) return;
+        unsaved.delete(doc);
+        if (kind === "delete") { S.ui.memMsg = "Not everything could be deleted. What is listed here is still stored: try again in a moment."; S.ui.memTone = "err"; }
+        showStored[doc.split("/")[0]](); renderMemory();
+      });
+  }
+  /** A collection's snapshot (document id → value) with the page's own version of every document in `unsaved`. */
+  function keepUnsaved(kind, stored, mine) {
+    unsaved.forEach(function (no, doc) {
+      if (doc.indexOf(kind + "/") !== 0) return;
+      var id = doc.slice(kind.length + 1);
+      if (mine.has(id)) stored.set(id, mine.get(id)); else stored.delete(id);
+    });
+    return stored;
   }
   function attempt(fn, retry) {
     return Promise.resolve().then(function () { return fn(); }).catch(function (e) {
@@ -1763,10 +1919,8 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
     if (S.config.loaded) body.loaded = Object.assign({}, S.config.loaded);
     return body;
   }
-  function saveConfig() {
-    var body = configBody();
-    memWrite(function () { return configRef().set(body); });
-  }
+  /** The lists as they are when the write runs: one made before memory loaded has been joined with the stored lists by then. */
+  function saveConfig() { memWrite("config", function () { return configRef().set(configBody()); }); }
   function startMemory(db, uid) {
     S.db = db; S.uid = uid;
     var waiting = { config: true, accounts: true, rules: true, packs: true };
@@ -1781,9 +1935,9 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
         if (S.memory === "pending") {
           S.memory = "saved"; S.memoryNote = "";
           var queued = pendingWrites; pendingWrites = [];
-          queued.forEach(memWrite);
+          queued.forEach(function (w) { memWrite(w[0], w[1], w[2]); });
         }
-        resolveMemory(); renderAll();
+        resolveMemory(); listsChanged(); renderAll();
       }
     }
     function failed(e) {
@@ -1792,58 +1946,61 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
       S.memoryNote = e && e.code === "revoked" ? "Memory is no longer available on this page; choices apply until you close it." : "Your saved choices couldn't be loaded. Choices apply until you close this page.";
       resolveMemory(); renderAll();
     }
+    function listen(kind, col, show) {
+      col.onSnapshot(function (snap) { showStored[kind] = function () { show(snap); }; show(snap); }, failed);
+    }
     try {
       configRef().onSnapshot(function (snap) {
         var local = S.config;
-        if (snap.exists) {
+        if (!waiting.config && unsaved.has("config")) return;
+        if (snap.exists && !(waiting.config && local.loaded)) {   // "Use these" pressed before memory arrived replaces the stored lists
           var cfg = Core.readConfig(snap.data());
-          cfg.loaded = Core.readLoaded(snap.data()) || (waiting.config ? local.loaded : null);
+          cfg.loaded = Core.readLoaded(snap.data());
           if (waiting.config) { // keep wallets/categories typed before memory arrived
             var added = false;
             local.wallets.forEach(function (w) { if (!cfg.wallets.some(function (x) { return wkey(x) === wkey(w); })) { cfg.wallets.push(w); added = true; } });
             local.categories.forEach(function (c) { if (!cfg.categories.some(function (x) { return x.kind === c.kind && x.name.toLowerCase() === c.name.toLowerCase(); })) { cfg.categories.push(c); added = true; } });
             S.config = cfg;
-            if (added) pendingWrites.push(function () { return configRef().set(configBody()); });
+            if (added) saveConfig();
           } else S.config = cfg;
-        } else if (waiting.config && (local.wallets.length || local.categories.length)) {
-          pendingWrites.push(function () { return configRef().set(configBody()); });
-        }
-        arrived("config");
+        } else if (waiting.config && (local.wallets.length || local.categories.length)) saveConfig();
+        if (waiting.config) arrived("config"); else listsChanged();   // later: changed in another tab
         if (!waiting.accounts && !waiting.rules && !waiting.packs) renderAll();
       }, failed);
-      accountsCol().onSnapshot(function (snap) {
+      listen("accounts", accountsCol(), function (snap) {
         var m = new Map();
         snap.docs.forEach(function (d) { var v = Core.readAccount(d.data()); if (v) m.set(d.id, v); });
-        S.accounts = m;
+        S.accounts = keepUnsaved("accounts", m, S.accounts);
         arrived("accounts");
         renderMemory();
-      }, failed);
-      rulesCol().onSnapshot(function (snap) {
-        var m = new Map(), legacy = [], ids = new Set();
-        snap.docs.forEach(function (d) {
-          ids.add(d.id);
-          var v = Core.readRule(d.data());
+      });
+      listen("rules", rulesCol(), function (snap) {
+        var m = new Map(), legacy = [], docs = new Map(), mine = new Map();
+        snap.docs.forEach(function (d) { docs.set(d.id, Core.readRule(d.data())); });   // null: unreadable, but "Forget everything" deletes it too
+        S.docRules.forEach(function (r) { mine.set(r.docId, r); });
+        keepUnsaved("rules", docs, mine).forEach(function (v, docId) {
           if (!v) return;
-          v.docId = d.id;
+          v.docId = docId;
           var id = ruleSlot(v);
-          if (d.id === id) m.set(id, v); else legacy.push([id, v]);
+          if (docId === id) m.set(id, v); else legacy.push([id, v]);
         });
         // a document written before rules had a direction keeps working until it is next confirmed
         legacy.forEach(function (e) { if (!m.has(e[0])) m.set(e[0], e[1]); });
-        S.docRules = m; S.ruleDocIds = ids; mergeRules();
+        S.docRules = m; S.ruleDocIds = new Set(docs.keys()); mergeRules();
         arrived("rules");
         renderMemory();
-      }, failed);
-      packsCol().onSnapshot(function (snap) {
-        var m = new Map(), ids = [];
-        snap.docs.forEach(function (d) {
-          ids.push(d.id);
-          Core.readPack(d.data()).forEach(function (v) { v.pack = d.id; m.set(ruleSlot(v), v); });
+      });
+      listen("packs", packsCol(), function (snap) {
+        var m = new Map(), docs = new Map(), mine = new Map();
+        snap.docs.forEach(function (d) { docs.set(d.id, Core.readPack(d.data())); });
+        S.packRules.forEach(function (r) { if (!mine.has(r.pack)) mine.set(r.pack, []); mine.get(r.pack).push(r); });
+        keepUnsaved("packs", docs, mine).forEach(function (rules, id) {
+          rules.forEach(function (v) { v.pack = id; m.set(ruleSlot(v), v); });
         });
-        S.packRules = m; S.packIds = ids; mergeRules();
+        S.packRules = m; S.packIds = Array.from(docs.keys()); mergeRules();
         arrived("packs");
         renderMemory();
-      }, failed);
+      });
     } catch (e) { failed(e); }
   }
 
@@ -2091,8 +2248,8 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
       target.account = st.account; target.currency = settled.currency; target.dropped = st.skipped.concat(settled.dropped);
       target.signature = Core.accountSignature(st.account); target.sigId = Core.signatureId(target.signature); target.label = Core.accountLabel(st.account);
       createRows(target, settled.rows);
-      markOverlaps(target);
       assignRememberedWallet(target);
+      markOverlaps(target);
     });
     applyFromDate();
     runPairing();
@@ -2106,44 +2263,48 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
     S.files = S.files.filter(function (g) { return g.parentId !== f.id; });
   }
   /**
-   * The same row in two exports of the same account (overlapping periods) is offered once. `others` are the files
-   * to compare with (default: every other finished file of the account). A row left out here is marked
-   * (`offOverlap`) so it can be let back in when the other file goes away; rows the user ticked or unticked are not touched.
+   * The account a statement is of; "" when nothing on it says. A bank and a holder alone (ING Romania's CSV prints no
+   * number) fit every account that person has there, so statements that were given different wallets are different ones.
    */
-  function markOverlaps(f, others) {
-    if (!f.sigId) return;
-    var seen = new Map();
-    (others || S.files).forEach(function (g) {
-      if (g === f || g.status !== "done" || g.sigId !== f.sigId) return;
-      rowsOf(g).forEach(function (r) { var k = Core.overlapKey(g.sigId, r); if (k) seen.set(k, g); });
+  function accountOf(f) { return f.sigId ? [f.sigId, f.currency, /^bn:/.test(f.signature) && f.wallet || ""].join("|") : ""; }
+  /**
+   * A payment that several statements of one account print (`Core.samePayments`) is offered in one of them. In the others
+   * it is a copy: unticked, with the id of the file that offers it (`offOverlap`). Worked out again when a statement was
+   * read (`read`), removed or given another wallet, and when a row is ticked. What is offered then stays, what the user
+   * ticked or unticked stays as it is, and a copy that has lost its original comes back in.
+   */
+  function markOverlaps(read) {
+    var accounts = new Map();
+    S.files.forEach(function (f) {
+      var a = f.status === "done" && (!read || read.sigId === f.sigId) ? accountOf(f) : "";
+      if (a) accounts.set(a, (accounts.get(a) || []).concat(f));
     });
-    rowsOf(f).forEach(function (r) {
-      if (r.userInclude || (!r.include && !r.offByDate && !r.offOverlap)) return;   // the user's call, or left out for another reason
-      var k = Core.overlapKey(f.sigId, r), g = k && seen.get(k);
-      if (!g) return;
-      if (r.pair) unpair(r, false);
-      r.include = false; r.offReason = "also in " + (g.displayName || g.name); r.offOverlap = true; r.offByDate = false;
+    /** Which of a payment's rows is the one to offer: the lowest, then the one read first. */
+    function rank(r) {
+      var on = r.include || r.pair;
+      if (r.offOverlap || r.fileId === (read && read.id)) return !r.userInclude ? 5 : on ? 4 : 6;   // 4: a copy the user ticked all the same
+      if (r.userInclude) return on ? 0 : 3;
+      if (!on && !r.offByDate && !r.offSameWallet) return 3;                                        // left out by the user, or by the reader (a pocket)
+      return r.userSet || r.pair ? 1 : 2;                                                           // 1: there is work of the user's in it
+    }
+    accounts.forEach(function (files) {
+      Core.samePayments(files.map(rowsOf)).forEach(function (rows) {
+        var first = rows.reduce(function (a, b) { return (rank(a) - rank(b) || a.id - b.id) < 0 ? a : b; }), home = fileOf(first);
+        rows.forEach(function (r) {
+          if (r.userInclude) { if (r === first && rows.length > 1) r.offOverlap = null; return; }   // a copy the user ticked that offers the payment now
+          if (r.fileId === home.id) { if (r.offOverlap) { r.offOverlap = null; letBackIn(r); } return; }
+          if (!r.offOverlap && !r.include && !r.pair && !r.offByDate && !r.offSameWallet) return;   // left out for another reason
+          unpair(r, false);
+          r.include = r.offByDate = r.offSameWallet = false; r.offOverlap = home.id;
+          r.offReason = (r.balance != null && first.balance != null ? "also in " : "a row with the same date and amount is in ") + (home.displayName || home.name);
+        });
+      });
     });
   }
   /** Rows the page itself left out come back in (still subject to "Only from"). */
   function letBackIn(r) {
     r.include = true; r.offReason = null;
     if (S.fromDate && r.date < S.fromDate) { r.include = false; r.offReason = "before " + S.fromDate; r.offByDate = true; }
-  }
-  /** After a file of these accounts is removed or read again: undo the overlap marks and mark again in file order. */
-  function remarkOverlaps(sigIds) {
-    sigIds.forEach(function (sid) {
-      if (!sid) return;
-      var files = S.files.filter(function (g) { return g.status === "done" && g.sigId === sid; });
-      files.forEach(function (g) {
-        rowsOf(g).forEach(function (r) { if (r.offOverlap && !r.userInclude) { r.offOverlap = false; letBackIn(r); } });
-      });
-      files.forEach(function (g, i) { markOverlaps(g, files.slice(0, i)); });
-    });
-  }
-  /** The account signatures of a file and the statements split from it. */
-  function sigIdsOf(f) {
-    return [f.sigId].concat(S.files.filter(function (g) { return g.parentId === f.id; }).map(function (g) { return g.sigId; })).filter(Boolean);
   }
   async function processFile(f) {
     renderFiles();
@@ -2170,7 +2331,8 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
         if (e && e.code === "prompt_too_large" && u.type === "text" && u.text.length > 4000) {
           var halves = Core.chunkText(u.text, Math.ceil(u.text.length / 2) + 1);
           if (halves.length > 1) {
-            units.splice.apply(units, [k, 1].concat(halves.map(function (t) { return { type: "text", text: t, header: u.header }; })));
+            var header = u.header || Core.headLines(u.text, 3);   // the first piece has none: it starts with those lines
+            units.splice.apply(units, [k, 1].concat(halves.map(function (t, i) { return { type: "text", text: t, header: i > 0 ? header : u.header }; })));
             k--; continue;
           }
         }
@@ -2198,6 +2360,7 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
     f.signature = Core.accountSignature(account); f.sigId = Core.signatureId(f.signature); f.label = Core.accountLabel(account);
     createRows(f, settled.rows);
     assignRememberedWallet(f);
+    markOverlaps(f);
     applyFromDate();   // "Only from" also holds for a statement Claude read
     runPairing();
     renderAll();
@@ -2254,7 +2417,7 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
         foreign: r.foreign, counterparty: r.counterparty, include: true, kind: r.direction === "out" ? "expense" : "income",
         category: null, other: null, otherMinor: null, otherText: "", note: note.slice(0, 500), status: "needs-choice",
         hint: "", confidence: null, userSet: false, ruleId: null, pair: null, asked: false, open: false,
-        booked: r.booked || null, balance: r.balance || null, offReason: null, userInclude: false, card: !!r.card,
+        booked: r.booked || null, balance: r.balance || null, bankId: r.bankId || null, offReason: null, userInclude: false, card: !!r.card,
         fx: r.fx && r.fx.amount ? { currency: r.fx.currency, minor: Core.decimalToMinor(r.fx.amount, r.fx.currency) } : null };
       if (r.leftOut) { row.include = false; row.offReason = r.leftOut; }
       applyRule(row);
@@ -2269,14 +2432,14 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
     if (!rule) return false;
     if (rule.kind === "transfer") {
       if (rule.direction !== row.direction) return false;
-      var k = wkey(rule.toWallet);
-      if (!walletByKey(k)) return false;   // the wallet is no longer in the list (archived in the tracker, or removed here)
+      var k = wkey(rule.toWallet), f = fileOf(row);
+      if (!walletByKey(k) || (f && f.wallet === k)) return false;   // no longer in the list (archived in the tracker, or removed here), or the statement's own
       row.kind = "transfer"; row.category = null; row.other = k;
     } else {
       if (rule.kind !== defaultKind(row)) return false;
       var cat = categoryFor(rule.kind, rule.category);
       if (!cat) return false;
-      row.kind = rule.kind; row.category = cat;
+      row.kind = rule.kind; row.category = cat; row.other = null;
     }
     row.ruleId = id;
     row.status = rule.confirmations >= 2 ? "remembered" : "remembered-once";
@@ -2298,7 +2461,7 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
       var acc = { label: f.label, wallet: { name: w.name, currency: w.currency }, lastUsedAt: today() };
       S.accounts.set(f.sigId, acc);
       var sid = f.sigId;
-      memWrite(function () { return accountsCol().doc(sid).set(acc); });
+      memWrite("accounts/" + sid, function () { return accountsCol().doc(sid).set(acc); });
     }
     if (key && source !== "same-account") {
       S.files.forEach(function (g) {
@@ -2307,7 +2470,7 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
         }
       });
     }
-    if (!quiet) { revalidatePairs(); runPairing(); renderAll(); }
+    if (!quiet) { revalidatePairs(); markOverlaps(); runPairing(); renderAll(); }
   }
 
   /** The user confirmed this row's choice: write or strengthen the merchant's rule (once per page visit). */
@@ -2351,8 +2514,8 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
   }
   function displayStatus(r) {
     if (r.pair && r.pair.role === "in") return "mirror";
+    if (rowProblem(r)) return "needs-choice";   // before "paired": the received amount of a pair can be cleared
     if (r.pair) return "paired";
-    if (rowProblem(r)) return "needs-choice";
     return r.status === "needs-choice" ? "confirmed" : r.status;
   }
   var STATUS_LABEL = { remembered: "remembered", "remembered-once": "remembered once", suggested: "suggested", guess: "best guess", "needs-choice": "needs choice",
@@ -2407,7 +2570,19 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
       });
     });
   }
+  /**
+   * Rows nobody has decided follow their merchant's rule as it is now: since they were read it may have come, changed, or
+   * named the statement's own wallet of the time. A merchant confirmed on this visit is left alone, because its other rows
+   * were offered that choice at that moment ("Apply my choice", perhaps undone).
+   */
+  function applyRules() {
+    allRows().forEach(function (r) {
+      if (r.userSet || r.pair || r.status === "confirmed" || S.confirmedKeys.has(Core.ruleDocId(r.key, r.direction))) return;
+      if (applyRule(r)) { r.hint = ""; r.confidence = null; }
+    });
+  }
   function runPairing() {
+    applyRules();
     leaveOutSameWalletMoves();
     var cands = [];
     S.files.forEach(function (f) {
@@ -2428,16 +2603,19 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
       i.pair = { role: "in", with: o.id, saved: snapRow(i) };
       o.kind = "transfer"; o.category = null; o.other = fileOf(i).wallet; o.otherMinor = p.otherMinor || null; o.include = true; o.status = "paired";
       if (p.otherMinor) o.otherText = Core.minorToDecimal(p.otherMinor, walletByKey(fileOf(i).wallet).currency);
+      if (p.otherMinor && o.typed && o.typed.with === i.id) { o.otherMinor = o.typed.minor; o.otherText = o.typed.text; }
       i.include = false; i.status = "mirror";
     });
   }
   /** Rows dated before "Only from" are left out (and back in when the date moves), unless ticked or unticked by hand. */
   function applyFromDate() {
+    function before(r) { return !!S.fromDate && r.date < S.fromDate; }
+    // Transfers dated before are split first: that gives back their other rows, which may come earlier in the list.
+    allRows().forEach(function (r) { if (r.pair && r.pair.role === "out" && !r.userInclude && before(r)) unpair(r, false); });
     allRows().forEach(function (r) {
       if (r.userInclude) return;
-      var before = !!S.fromDate && r.date < S.fromDate;
-      if (before && r.include) { if (r.pair) unpair(r, false); r.include = false; r.offReason = "before " + S.fromDate; r.offByDate = true; }
-      else if (!before && r.offByDate) { r.include = true; r.offReason = null; r.offByDate = false; }
+      if (before(r) && r.include) { r.include = false; r.offReason = "before " + S.fromDate; r.offByDate = true; }
+      else if (!before(r) && r.offByDate) { r.include = true; r.offReason = null; r.offByDate = false; }
     });
   }
   function unpair(r, block) {
@@ -2446,6 +2624,7 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
     var i = r.pair.role === "in" ? r : S.rows.get(r.pair.with);
     if (o && o.pair) restoreRow(o, o.pair.saved);
     if (i && i.pair) restoreRow(i, i.pair.saved);
+    [o, i].forEach(function (x) { if (x && x.include && !x.userInclude) letBackIn(x); });   // each by its own date: the pair may have kept one dated before "Only from"
     if (block && o && i) S.unpaired.add(o.id + "|" + i.id);
   }
   function revalidatePairs() {
@@ -2457,6 +2636,16 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
     });
   }
 
+  /**
+   * The wallets or the categories changed (here or in another tab), or the memory arrived or was imported: work out again
+   * what hangs on them.
+   */
+  function listsChanged() {
+    S.files.forEach(function (f) { if (f.wallet && !walletByKey(f.wallet)) { f.wallet = null; f.walletSource = null; } });
+    S.files.forEach(assignRememberedWallet);
+    revalidatePairs(); markOverlaps(); runPairing();
+  }
+
   // --- user edits -------------------------------------------------------------------------------------------------
 
   var lastUndo = null;
@@ -2466,7 +2655,7 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
       return r.id !== row.id && r.key === row.key && r.direction === row.direction && !r.userSet && !r.pair;
     });
     if (!targets.length) return;
-    var saved = targets.map(function (r) { return { r: r, s: snapRow(r), userSet: r.userSet }; });
+    var saved = targets.map(function (r) { var s = snapRow(r); delete s.include; return { r: r, s: s }; });   // ticking is not part of the choice
     targets.forEach(function (r) {
       r.kind = row.kind; r.category = row.category; r.other = row.other; r.status = "confirmed";
       if (row.kind !== "transfer") { r.otherMinor = null; r.otherText = ""; }
@@ -2475,20 +2664,28 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
     var what = row.kind === "transfer" ? "a transfer with " + walletLabel(row.other) : row.category;
     toast("Set " + plural(targets.length, "other row") + " from " + row.merchant + " to " + what + ".", "Undo", function () {
       if (lastUndo !== saved) return;
-      saved.forEach(function (x) { Object.assign(x.r, x.s); x.r.userSet = x.userSet; });
+      saved.forEach(function (x) {
+        if (x.r.userSet) return;              // chosen by hand since
+        if (x.r.pair) unpair(x.r, false);     // as a transfer it may have found its other side
+        Object.assign(x.r, x.s);
+      });
       lastUndo = null;
       runPairing(); renderAll();
     });
   }
   function rowChanged(r, field, value) {
-    if (r.pair && field !== "note") unpair(r, true);
-    if (field === "include") { r.include = value; r.userInclude = true; if (value) r.offReason = null; }
+    if (r.pair && field !== "note" && field !== "otherAmount") unpair(r, true);   // with another received amount it is still that transfer
+    if (field === "include") {
+      r.include = value; r.userInclude = true;
+      if (value) { r.offReason = null; markOverlaps(); }   // the same payment in another statement of the account goes out
+    }
     else if (field === "kind") {
       r.kind = value; r.userSet = true; r.category = null; r.other = null; r.otherMinor = null; r.otherText = ""; r.status = "needs-choice";
     } else if (field === "category") {
       r.category = value || null; r.userSet = true;
       if (r.category) { r.status = "confirmed"; confirmRule(r); applySame(r); }
     } else if (field === "other") {
+      r.kind = "transfer"; r.category = null;   // splitting a pair gave the row back what it was before
       r.other = value || null; r.otherMinor = null; r.otherText = ""; r.userSet = true;
       // choosing the transfer wallet yourself re-allows a pair you split earlier
       S.unpaired.forEach(function (k) { var ids = k.split("|"); if (ids[0] === String(r.id) || ids[1] === String(r.id)) S.unpaired.delete(k); });
@@ -2497,7 +2694,8 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
       var w = walletByKey(r.other);
       r.otherText = value;
       r.otherMinor = w ? Core.decimalToMinor(String(value).trim().replace(",", "."), w.currency) : null;
-      if (!rowProblem(r)) { r.status = "confirmed"; confirmRule(r); }
+      if (r.pair) r.typed = r.otherMinor ? { with: r.pair.with, minor: r.otherMinor, text: value } : null;   // for this very pair, should it be split and found again
+      if (!r.pair && !rowProblem(r)) { r.status = "confirmed"; r.userSet = true; confirmRule(r); }   // set: "Apply my choice" must not give the amount to another wallet
     } else if (field === "accept") {
       r.status = "confirmed"; r.userSet = true; confirmRule(r); applySame(r);
     }
@@ -2516,7 +2714,7 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
 
   function rowsToSuggest(again) {
     return allRows().filter(function (r) {
-      return r.include && !r.pair && !r.userSet && r.kind !== "transfer" && displayStatus(r) === "needs-choice" && r.status === "needs-choice" && (again || !r.asked);
+      return r.include && !r.pair && !r.userSet && r.kind !== "transfer" && displayStatus(r) === "needs-choice" && (again || !r.asked);
     });
   }
   function ruleExamples() {
@@ -2541,8 +2739,10 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
     S.suggest = { running: true, ctl: null, thinking: true, received: 0, message: "", tone: "", done: 0, total: items.length };
     renderSuggest();
     var suggested = 0, guessed = 0, unsure = 0;
+    function stillHere(r) { return S.rows.get(r.id) === r; }   // its statement may be removed, or read again, while Claude answers
     for (var s = 0; s < items.length; s += SUGGEST_BATCH) {
-      var batch = items.slice(s, s + SUGGEST_BATCH);
+      var batch = items.slice(s, s + SUGGEST_BATCH).map(function (rs) { return rs.filter(stillHere); }).filter(function (rs) { return rs.length; });
+      if (!batch.length) continue;
       var prompt = Core.categorisePrompt({
         categories: S.config.categories, examples: ruleExamples(),
         items: batch.map(function (rs, i) {
@@ -2568,13 +2768,13 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
         renderAll();
         return;
       }
-      var answers = Core.readSuggestions(data, batch.length, S.config.categories);
+      var answers = Core.readSuggestions(data, batch.map(function (rs) { return defaultKind(rs[0]); }), S.config.categories);
       batch.forEach(function (rs, i) {
         var sg = answers.get(i);
         rs.forEach(function (r) {
           r.asked = true;
-          if (r.userSet || r.pair || r.status !== "needs-choice") return;
-          var want = defaultKind(r), cat = sg && sg.kind === want ? sg.category : null, conf = sg ? sg.confidence : 0;
+          if (!stillHere(r) || r.userSet || r.pair || r.kind === "transfer" || displayStatus(r) !== "needs-choice") return;   // decided meanwhile
+          var want = defaultKind(r), cat = sg ? sg.category : null, conf = sg ? sg.confidence : 0;
           // Claude named a category the list doesn't have for this direction (an expense category for money in, say):
           // the list's catch-all, when it has one, as a best guess rather than a row that blocks the download.
           if (!cat && sg && sg.named) { cat = categoryFor(want, "Other"); conf = Math.min(conf, 0.3); }
@@ -2631,14 +2831,15 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
     allRows().forEach(function (r) {
       if (!r.include) return;
       var s = displayStatus(r);
-      if (s === "remembered-once") { r.status = "confirmed"; confirmRule(r); }
-      else if (s === "suggested" && r.confidence >= SURE) { r.status = "confirmed"; confirmRule(r); }   // exporting a confident suggestion accepts it
-      else if (s === "remembered" && r.ruleId) {
+      if (s === "remembered-once" || (s === "suggested" && r.confidence >= SURE)) {   // exporting a confident suggestion accepts it
+        r.status = "confirmed";
+        if (!S.confirmedKeys.has(Core.ruleDocId(r.key, r.direction))) confirmRule(r);   // the merchant's rule may be a choice the user made on this visit
+      } else if (s === "remembered" && r.ruleId) {
         var rule = S.rules.get(r.ruleId);
         if (rule && rule.docId && rule.lastUsedAt !== t) {   // imported rules keep the date in their pack
           rule.lastUsedAt = t;
           var doc = rule.docId;
-          memWrite(function () { return rulesCol().doc(doc).update({ lastUsedAt: t }); });
+          memWrite("rules/" + doc, function () { return rulesCol().doc(doc).update({ lastUsedAt: t }); }, "date");
         }
       }
     });
@@ -2647,7 +2848,7 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
       if (acc && f.wallet && acc.lastUsedAt !== t && wkey(acc.wallet) === f.wallet) {
         acc.lastUsedAt = t;
         var sid = f.sigId;
-        memWrite(function () { return accountsCol().doc(sid).update({ lastUsedAt: t }); });
+        memWrite("accounts/" + sid, function () { return accountsCol().doc(sid).update({ lastUsedAt: t }); }, "date");
       }
     });
     renderAll();
@@ -2686,9 +2887,9 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
     var accIds = Array.from(S.accounts.keys()), ruleIds = Array.from(S.ruleDocIds), packIds = S.packIds.slice(), count = S.rules.size;
     S.accounts = new Map(); S.docRules = new Map(); S.packRules = new Map(); S.ruleDocIds = new Set(); S.packIds = []; S.confirmedKeys = new Set();
     mergeRules();
-    accIds.forEach(function (id) { memWrite(function () { return accountsCol().doc(id).delete(); }); });
-    ruleIds.forEach(function (id) { memWrite(function () { return rulesCol().doc(id).delete(); }); });
-    packIds.forEach(function (id) { memWrite(function () { return packsCol().doc(id).delete(); }); });
+    accIds.forEach(function (id) { memWrite("accounts/" + id, function () { return accountsCol().doc(id).delete(); }, "delete"); });
+    ruleIds.forEach(function (id) { memWrite("rules/" + id, function () { return rulesCol().doc(id).delete(); }, "delete"); });
+    packIds.forEach(function (id) { memWrite("packs/" + id, function () { return packsCol().doc(id).delete(); }, "delete"); });
     S.ui.confirmForget = false;
     S.ui.memMsg = "Forgot " + plural(accIds.length, "account") + " and " + plural(count, "merchant rule") + ". Your wallets and categories are kept.";
     S.ui.memTone = "ok";
@@ -2713,13 +2914,16 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
   }
   function importMemory(file) {
     file.text().then(function (text) {
+      if (S.memory === "pending") {   // the file's rules join the stored ones in their documents, which the page must have read first
+        S.ui.memMsg = "Your saved choices are still loading. Import the file again when they are here."; S.ui.memTone = "err"; renderMemory(); return;
+      }
       var m = Core.readMemoryFile(text);
       if (m.error) { S.ui.memMsg = m.error; S.ui.memTone = "err"; renderMemory(); return; }
       var cfgChanged = false;
       m.wallets.forEach(function (w) { if (!walletByKey(wkey(w))) { S.config.wallets.push(w); cfgChanged = true; } });
       m.categories.forEach(function (c) { if (!categoryFor(c.kind, c.name)) { S.config.categories.push(c); cfgChanged = true; } });
       if (cfgChanged) saveConfig();
-      m.accounts.forEach(function (a) { S.accounts.set(a.id, a.value); memWrite(function () { return accountsCol().doc(a.id).set(a.value); }); });
+      m.accounts.forEach(function (a) { S.accounts.set(a.id, a.value); memWrite("accounts/" + a.id, function () { return accountsCol().doc(a.id).set(a.value); }); });
       if (m.rules.length) {
         // The file's rules join the imported ones (a few documents however many there are) and win over a rule
         // chosen on this page for the same merchant and direction.
@@ -2729,15 +2933,15 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
           if (own) {
             S.docRules.delete(id); S.confirmedKeys.delete(id);
             var d = own.docId;
-            if (d) { S.ruleDocIds.delete(d); memWrite(function () { return rulesCol().doc(d).delete(); }); }
+            if (d) { S.ruleDocIds.delete(d); memWrite("rules/" + d, function () { return rulesCol().doc(d).delete(); }); }
           }
           all.set(id, r);
         });
         savePacks(Array.from(all.values()));
       }
-      S.ui.memMsg = "Imported " + plural(m.accounts.length, "account") + " and " + plural(m.rules.length, "merchant rule") + ". They apply to statements you add from now on.";
+      S.ui.memMsg = "Imported " + plural(m.accounts.length, "account") + " and " + plural(m.rules.length, "merchant rule") + ". They apply to rows without a choice of yours and to statements you add from now on.";
       S.ui.memTone = "ok";
-      renderAll();
+      listsChanged(); renderAll();
     });
   }
 
@@ -2852,8 +3056,30 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
     html += '<option value="__new__">New wallet…</option>';
     return html;
   }
+  /**
+   * Rows that two statements of one wallet both offer with the same day, direction and amount, where the page does not know
+   * the two as one account (no number on one of them, or another): only the user can tell whether they are the same
+   * payments. → the note for the later card, by file. Worked out when the cards are drawn, so it goes with its reason.
+   */
+  function sharedRowNotes() {
+    var wallets = new Map(), notes = new Map();
+    S.files.forEach(function (f) {
+      if (f.status !== "done" || !f.wallet) return;
+      if (!wallets.has(f.wallet)) wallets.set(f.wallet, []);
+      var count = new Map(), a = accountOf(f), said = [];
+      rowsOf(f).forEach(function (r) { if (r.include || r.pair) { var k = Core.dayKey(r); count.set(k, (count.get(k) || 0) + 1); } });
+      wallets.get(f.wallet).forEach(function (o) {
+        var n = 0;
+        if (!a || a !== o.account) count.forEach(function (c, k) { n += Math.min(c, o.count.get(k) || 0); });
+        if (n) said.push(plural(n, "row has", "rows have") + " the same date and amount as " + (n === 1 ? "a row" : "rows") + " in " + o.name + ", which goes to this wallet too.");
+      });
+      if (said.length) notes.set(f, said.join(" ") + " If both are statements of one account, these payments would be imported twice: untick them in one.");
+      wallets.get(f.wallet).push({ name: f.displayName || f.name, account: a, count: count });
+    });
+    return notes;
+  }
   function maskId(v) { var s = String(v || "").replace(/\s+/g, ""); return s.length > 4 ? "···· " + s.slice(-4) : s; }
-  function cardHtml(f) {
+  function cardHtml(f, shared) {
     var chip = fileStatusChip(f);
     var kindLabel = { text: "Text", pdf: "PDF", image: "Image", other: "File" }[f.kind];
     var h = '<article class="card" id="file-' + f.id + '"><div class="card-head"><div class="card-title"><span class="file-name">' + esc(f.displayName || f.name) +
@@ -2892,6 +3118,7 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
             '<p class="small muted">The import creates this wallet in your tracker.</p>';
         }
         if (!f.sigId) h += '<p class="small muted">This statement shows no account number, so the choice applies only now.</p>';
+        if (shared) h += '<p class="notice small">' + esc(shared) + "</p>";
         h += "</div>";
       }
     }
@@ -2912,7 +3139,8 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
     }
   }
   function renderFiles() {
-    withFocus(function () { $("files").innerHTML = S.files.map(cardHtml).join(""); });
+    var shared = sharedRowNotes();
+    withFocus(function () { $("files").innerHTML = S.files.map(function (f) { return cardHtml(f, shared.get(f)); }).join(""); });
     var drop = $("drop"), canRead = true;   // known formats are read without Claude
     drop.classList.toggle("disabled", !canRead);
     $("file-input").disabled = !canRead;
@@ -3122,7 +3350,7 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
     var w = Core.readWallet({ name: name, currency: currency });
     if (!w) return "Enter a name (up to 60 characters) and a 3-letter currency code such as EUR.";
     if (walletByKey(wkey(w))) return "That wallet is already in the list.";
-    S.config.wallets.push(w); saveConfig();
+    S.config.wallets.push(w); saveConfig(); listsChanged();
     return "";
   }
   function newCategory(name, kind) {
@@ -3130,7 +3358,7 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
     if (!c) return { error: "Enter a category name of up to 40 characters." };
     var existing = categoryFor(kind, c.name);
     if (existing) return { name: existing };
-    S.config.categories.push(c); saveConfig();
+    S.config.categories.push(c); saveConfig(); listsChanged();
     return { name: c.name };
   }
   function bindEvents() {
@@ -3187,19 +3415,15 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
         var p = S.ui.trackerPreview;
         S.config = { wallets: p.wallets, categories: p.categories,
           loaded: { source: p.source, loadedAt: new Date().toISOString(), wallets: p.wallets.length, categories: p.categories.length } };
-        // wallets chosen for statements must stay available
-        S.files.forEach(function (f) { if (f.wallet && !walletByKey(f.wallet)) { f.wallet = null; f.walletSource = null; } });
-        saveConfig();
+        saveConfig(); listsChanged();
         S.ui.trackerPreview = null; S.ui.setupMsg = "Lists replaced."; S.ui.setupTone = "ok";
-        S.files.forEach(assignRememberedWallet);
-        revalidatePairs(); runPairing(); renderAll();
+        renderAll();
       } else if (t.id === "tracker-cancel") { S.ui.trackerPreview = null; S.ui.setupMsg = ""; renderSetup(); }
       else if (t.dataset.act === "del-wallet") {
         var k = t.dataset.key;
         S.config.wallets = S.config.wallets.filter(function (w) { return wkey(w) !== k; });
-        S.files.forEach(function (f) { if (f.wallet === k) { f.wallet = null; f.walletSource = null; } });
         allRows().forEach(function (r) { if (r.other === k && !r.pair) r.other = null; });
-        revalidatePairs(); saveConfig(); renderAll();
+        saveConfig(); listsChanged(); renderAll();
       } else if (t.dataset.act === "del-cat") {
         var kind = t.dataset.kind, name = t.dataset.name;
         S.config.categories = S.config.categories.filter(function (c) { return !(c.kind === kind && c.name === name); });
@@ -3210,7 +3434,7 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
       e.preventDefault();
       var err = addWalletFromSetup($("setup-wallet-name").value, $("setup-wallet-currency").value);
       S.ui.setupMsg = err || "Wallet added."; S.ui.setupTone = err ? "err" : "ok";
-      if (!err) { $("setup-wallet-name").value = ""; $("setup-wallet-currency").value = ""; S.files.forEach(assignRememberedWallet); }
+      if (!err) { $("setup-wallet-name").value = ""; $("setup-wallet-currency").value = ""; }
       renderAll();
       $("setup-wallet-name").focus();
     });
@@ -3234,28 +3458,25 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
         if (f.status === "queued" || f.status === "reading") f.status = "stopped";
         renderAll();
       } else if (act === "retry") {
-        var retrySigs = sigIdsOf(f);
         removeChildren(f); rowsOf(f).forEach(function (r) { if (r.pair) unpair(r, false); S.rows.delete(r.id); }); f.rowIds = []; f.progress = "";
         f.status = "queued"; f.error = null;
-        remarkOverlaps(retrySigs);
+        markOverlaps();
         runPairing();
         if (S.paused) S.paused = false;
         renderAll(); pump();
       } else if (act === "remove") {
         if (f.ctl) f.ctl.abort();
-        var removedSigs = sigIdsOf(f);
         rowsOf(f).forEach(function (r) { if (r.pair) unpair(r, false); S.rows.delete(r.id); });
-        removeChildren(f);
-        f.status = "removed";
+        f.status = "removed";   // this card only: the other currencies of a Revolut PDF have cards of their own
         S.files = S.files.filter(function (x) { return x !== f; });
-        remarkOverlaps(removedSigs);
+        markOverlaps();
         runPairing(); renderAll();
       } else if (act === "add-wallet") {
-        var name = (f.newWalletName || "").trim();
-        var err = addWalletFromSetup(name, f.currency);
+        var added = Core.readWallet({ name: f.newWalletName, currency: f.currency });
+        var err = addWalletFromSetup(f.newWalletName, f.currency);
         if (err && err !== "That wallet is already in the list.") { toast(err); return; }
         f.newWalletOpen = false; f.newWalletName = "";
-        setFileWallet(f, wkey({ name: Core.cleanText(name, 60), currency: f.currency }), "chosen");
+        setFileWallet(f, wkey(added), "chosen");
       }
     });
     $("files").addEventListener("change", function (e) {
@@ -3348,17 +3569,18 @@ table.mem { border-collapse: collapse; width: 100%; min-width: 620px; font-size:
     $("memory").addEventListener("click", function (e) {
       var t = e.target.closest("button");
       if (!t) return;
+      if (t.dataset.act) S.ui.memMsg = "";   // it was about the deletion before
       if (t.dataset.act === "del-acc") {
         var id = t.dataset.id; S.accounts.delete(id);
-        memWrite(function () { return accountsCol().doc(id).delete(); }); renderMemory();
+        memWrite("accounts/" + id, function () { return accountsCol().doc(id).delete(); }, "delete"); renderMemory();
       } else if (t.dataset.act === "del-rule") {
         var rid = t.dataset.id, own = S.docRules.get(rid);
         S.confirmedKeys.delete(rid);
         if (own) {
           S.docRules.delete(rid);
-          if (own.docId) { var od = own.docId; S.ruleDocIds.delete(od); memWrite(function () { return rulesCol().doc(od).delete(); }); }
+          if (own.docId) { var od = own.docId; S.ruleDocIds.delete(od); memWrite("rules/" + od, function () { return rulesCol().doc(od).delete(); }, "delete"); }
         }
-        if (S.packRules.has(rid)) { S.packRules.delete(rid); savePacks(Array.from(S.packRules.values())); }
+        if (S.packRules.has(rid)) deletePacked(rid);
         mergeRules(); renderMemory();
       } else if (t.id === "mem-forget") { S.ui.confirmForget = true; renderMemory(); $("forget-yes").focus(); }
       else if (t.id === "forget-yes") forgetAll();

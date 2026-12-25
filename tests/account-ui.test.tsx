@@ -1,7 +1,7 @@
 // The /account forms rendered to static markup: prefilled profile, unique ids across the forms that each have a
 // current-password field, the devices count and the deletion card's backup link.
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { DeleteAccountForm } from "@/app/(app)/account/delete-account-form";
 import { ChangePasswordForm } from "@/app/(app)/account/change-password-form";
 import { ProfileForm } from "@/app/(app)/account/profile-form";
@@ -9,6 +9,8 @@ import { SessionsForm } from "@/app/(app)/account/sessions-form";
 import { LoginForm } from "@/app/(auth)/login/login-form";
 import { RegisterForm } from "@/app/(auth)/register/register-form";
 import { groupedTimeZones, listTimeZones } from "@/lib/time-zone";
+
+vi.mock("next/navigation", () => ({ useRouter: () => ({ back() {}, refresh() {}, push() {} }) }));
 
 const NO_ZONE = { timeZone: null, timeZones: groupedTimeZones() };
 

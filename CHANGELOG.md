@@ -7,6 +7,114 @@ the last tag are used instead) and starts a new one. See [`docs/DEVELOPMENT.md`]
 ## Unreleased
 
 - The Docker image runs on Node 26 (the current LTS) instead of Node 24, and on Next.js 16.5.
+- Fixes from a second review ([report](docs/audits/2026-12-24-bug-sweep.md)):
+  - Import: starting the same import twice (a second tab, or trying again while the server was still working on the
+    first) no longer adds every entry twice; the second run skips what the first added.
+  - Import: choosing other files while a preview is being prepared no longer shows the old preview for the new files.
+  - Import: a CSV row whose cells have moved one column over is refused, with what to do about it: one with more cells
+    than the header, one with an amount written `12,50` without quotes (it was stored as 12.00 in a category "50"), sent or
+    received, and an expense or income with a receiving wallet. A cell in quotes may stand between spaces.
+  - Import: a CSV in an old encoding (Excel's plain "CSV" on Windows) is refused with what to do about it; its accented
+    letters used to be destroyed. Excel's "Unicode Text" can be read.
+  - Import: a file you corrected can be chosen again without reloading the page, and the confirmed import is the one
+    that was previewed, also when the file or the selected wallet group changed since.
+  - Import: a NUL character or half an emoji no longer passes the preview and then fails the import; a blank first row is
+    skipped; a large file in a wrong layout lists its problems instead of failing; a file with nothing but its header row is
+    no longer called "already in your account".
+  - Export: the CSVs of single months give the same starting balance for wallets that share a name. The wallets &
+    categories file no longer offers the Statement Importer wallets of an archived group.
+  - `deploy/pg-major-upgrade.sh`: after a second major upgrade, the printed way back returns to the version before it, not
+    to the database of before the first upgrade. If you have upgraded twice already: the line printed by the second run
+    is wrong; your data is on the volume it names as the old one, and in the `before-postgres-…` dump.
+  - Self-hosting guide: `POSTGRES_PASSWORD` takes URL-safe characters only; URL-encoding others, as the guide offered,
+    never worked. Building without Docker needs Node 22.12 or later.
+  - The log says "Could not connect to the database" when it cannot be reached, instead of "Database migration failed".
+  - Two changes at the same moment (a category removed while a repeating entry falls due, two tags merged into each
+    other, an entry saved while its wallet is deleted) no longer end in a server error for one of them. A category that is
+    turned into an income category while an import, or the removal of another category, puts expenses into it no longer
+    ends up with them, and one name in two spellings can no longer be added twice at once, also by reconciling a wallet.
+  - Budgets and the reconcile preview show the right amount in every browser: in HUF, IDR, PKR and 14 other currencies
+    Firefox and Safari showed a hundredth of it, and in Chrome an RSD budget saved unchanged was stored 100 times as
+    large. Upgrade note: Docker installations need nothing. If you run the app without Docker on Node 24.13 or older and
+    have a wallet in HUF, COP, IDR, PKR or RSD, see "Amounts entered on an older Node" in the self-hosting guide.
+  - Repeating entries: changing the amount on the day an entry falls due no longer adds that day's entry a second time;
+    a rule that was paused when it ended runs again after you give it a next date; the rhythm of a paused one can be
+    changed without choosing a new date; a cleared "Until" date stays cleared
+    when the form comes back with an error.
+  - Converted totals: a rate of your own that starts inside the month no longer reads as "no exchange rate"; the note
+    says from which day on it counts. Months ahead are converted at the latest rates. "Exchange rates could not be
+    updated" is shown only for a period that lacks rates, and no longer after midnight on a server east of UTC. Days
+    without rates in the middle of a year are named too, and for a currency that the provider stopped quoting the note
+    says since when.
+  - Reports: a category or a wallet group shows the same converted amount as the Categories page and the group's own
+    report; a month compared so far says "nothing by 2 Nov 2026" instead of "nothing in November".
+  - Wallets and currencies in an archived wallet group no longer decide which currency a page opens in.
+  - Bulk edit: "Select all matching" changes exactly the entries of the list on screen, also when another tab has switched
+    to another wallet group since. Another filter, month or group starts the selection over.
+  - Choosing a wallet group in one tab changes the other open tabs too; they used to go on naming the old group, as did a
+    page you came back to with Back. A budget being typed keeps its currency then. The group you had chosen before this
+    update is forgotten once.
+  - Transactions: filters picked, or months stepped with `[` and `]`, quickly on a slow connection all count, and the two
+    keys work on keyboards that write them with AltGr or Option (German, French, Spanish, Italian); after a search the box
+    keeps the focus, so that typing on no longer opens the Add dialog.
+  - Saving an entry in the list under another day or month closes its row and says that it was saved. Archiving,
+    unarchiving or deleting a wallet group and removing an exchange rate say so as well. Deleting the only entry of the last
+    page no longer says that the list is empty.
+  - Empty pages with a wallet group selected say what is true, the wallet filter marks the wallets of archived groups, and
+    the list of another group's wallet keeps its filters in a month without entries.
+  - Adding entries with "Keep open for another": the next one can be typed while the last one is being saved (125.50 could be
+    stored as 50), and a saved duplicate's amount and note no longer come back.
+  - Forms: when a save gets no answer (no connection, a restart or an update of the server), what was typed stays and a
+    message says that the save was not confirmed; it used to end on an error page. The page then shows what was stored as
+    soon as the server answers again. An import that got no answer is no longer called failed: it may be there.
+  - Forms: a save that is refused after you have closed its row or menu, or gone to another page, says so there: an import, a
+    password that was not changed, a budget.
+  - Entry form: "Manage categories" and Back no longer end on an empty page, and what was typed before
+    is not shown to the next person who signs in in that tab.
+  - Entry form: a save that is refused when you are already typing the next entry, or have opened another row, names the
+    entry it is about and leaves what you are typing alone. The message stays in view until you dismiss it, also when you
+    have closed the form or gone to another page. An Add form left open overnight no longer stores "Today" under the day
+    before.
+  - Rows that open in place (transactions, categories, tags, wallet groups): what you type while a save is still running
+    stays, and so does the row; it used to close and drop it. A row opened again before its save was done no longer shows
+    the old values.
+  - In Safari, searching the page for a word no longer scrolls the title of the Add dialog out of reach.
+  - On the full Add page the Add button and N no longer empty the form, and what is chosen before the page has finished
+    loading counts. Duplicating an entry of an archived wallet no longer offers its amount in another currency. Expense,
+    Income and Transfer on a wallet's page open that form for that wallet, no longer an older draft.
+  - The calendars in the Add dialog have their month arrows again, a click beside one closes only the calendar, and a double
+    click on Cancel no longer leaves the page behind the dialog. Days of the neighbouring months are easier to read. Escape
+    that ends an input method's composition (Japanese, Chinese) no longer closes the dialog.
+  - Reconcile balance has a ± button, for keyboards without a minus (iPhone).
+  - On a phone: an iPhone no longer zooms the page in when a field is tapped, pages with many currencies or very long
+    names no longer scroll sideways, and the days under a chart no longer run into each other around the start and the
+    end of a month. A long note on a very large day no longer sticks out of the chart. With a filter open, the page can no
+    longer be dragged aside on Android. With dozens of categories in a month the split bar shows their shares again.
+  - When a form is refused, the focus goes to the field at fault everywhere, so that a screen reader reads out what is
+    wrong; registering, the account forms, exchange rates and budgets used to say nothing.
+  - Sign-in: one browser can stay signed in over HTTPS and over plain HTTP on the same host name; before, the plain address
+    sent you back to the sign-in page at the next click. Open sessions stay open.
+  - A sign-in with the old password at the moment it is changed no longer stays signed in.
+  - Deleting an account while another tab is saving no longer fails, and saving an entry that is being deleted no longer
+    ends in an error page.
+  - Archiving or deleting a wallet or a group, editing a group and setting a budget say why when they are refused.
+  - A page that was open while the app was updated says so when it cannot save or import, and asks for a reload; the import
+    panel used to blame the connection, and other forms said only "Something went wrong".
+  - Statement Importer (once its page is published again): forint and similar amounts are written the way the app reads
+    them in every browser; a payment that two statements of one account share is offered once, also when Claude read one
+    of them or when one is Wise's CSV and the other its PDF; statements that print only the bank and the holder are of
+    different accounts once you give them different wallets, and the card says when two statements of one wallet may be
+    of the same account; a Revolut account that was moved to another Revolut company keeps its payments, payees such as
+    "DHL Express" or "ALL Sports" are no longer taken for pockets, and a quotation mark in a payment's text no longer
+    swallows the payments after it. Changing the wallet or the received amount of a paired transfer, "Only from" and
+    Undo no longer leave half of one, and an amount you typed for a transfer in another currency is no longer given to
+    another wallet by "Apply my choice". Remembered choices no longer come back after you delete them, and one that
+    could not be deleted is listed again; the download no longer replaces a choice you made by hand with a suggestion,
+    and a merchant deleted in another tab no longer switches the memory off.
+  - A `returnTo` link can no longer lead to another site; a NUL character in a search, a name or the sign-in field no longer
+    ends in an error page.
+  - Data: without JavaScript the import says why it cannot start, and "Copy to clipboard" says what could not be loaded when
+    there is no connection.
 - Fixes from a review of the whole project ([report](docs/audits/2026-12-09-project-sweep.md)):
   - Import: a full backup (JSON) can be imported up to 64 MB, plain or zipped, so the backup of a large account (over
     about 25,000 entries) can be read back; other imports keep the 5 MB limit. Upgrade note: behind a reverse proxy,

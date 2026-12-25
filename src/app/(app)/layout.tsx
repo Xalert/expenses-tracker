@@ -5,6 +5,7 @@ import { AddButton } from "@/components/shell/add-button";
 import { GroupSwitcher } from "@/components/shell/group-switcher";
 import { MainMenu } from "@/components/shell/nav";
 import { NewEntryShortcut } from "@/components/shell/new-entry-shortcut";
+import { PageNotices } from "@/components/ui/page-notice";
 import { requireUser } from "@/lib/auth";
 import { getGroupScope } from "@/lib/group-scope";
 
@@ -32,6 +33,7 @@ export default async function AppLayout({ children, modal }: { children: React.R
             <GroupSwitcher
               groups={scope.groups.map(({ id, name, color }) => ({ id, name, color }))}
               selectedId={scope.selected?.id ?? null}
+              cookie={scope.cookie}
             />
             <AccountMenu displayName={user.displayName} username={user.username} email={user.email} />
           </div>
@@ -42,6 +44,7 @@ export default async function AppLayout({ children, modal }: { children: React.R
 
       <AddButton shellDefault />
       <NewEntryShortcut />
+      <PageNotices />
       {modal}
     </div>
   );

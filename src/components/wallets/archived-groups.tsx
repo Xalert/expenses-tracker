@@ -5,9 +5,8 @@ import { formatMoney } from "@/lib/money";
 import { entryCountLabel } from "@/lib/wallet-chart";
 import type { WalletGroupView } from "@/server/wallet-groups";
 import type { WalletWithBalance } from "@/server/wallets";
-import { ActionButton } from "./action-button";
 import { GroupDot } from "./group-dot";
-import { ArchivedGroupEditor } from "./groups-card";
+import { ArchivedGroupButton, ArchivedGroupEditor } from "./groups-card";
 import { projectedLabel } from "./wallet-cards";
 
 const walletsLabel = (n: number) => (n === 1 ? "1 wallet" : `${n} wallets`);
@@ -59,20 +58,22 @@ export function ArchivedGroups({ groups, wallets }: { groups: WalletGroupView[];
                   </span>
                 )}
                 <ArchivedGroupEditor group={{ id: g.id, name: g.name, walletCount: g.walletCount, color: g.color }} />
-                <ActionButton
+                <ArchivedGroupButton
                   action={unarchiveGroupAction.bind(null, g.id)}
                   label="Unarchive"
                   pendingLabel="Unarchiving…"
                   buttonClassName="max-sm:h-11!"
+                  about={[`The group “${g.name}”`, "unarchived"]}
                 />
                 {g.walletCount === 0 && (
-                  <ActionButton
+                  <ArchivedGroupButton
                     action={deleteGroupAction.bind(null, g.id)}
                     label="Delete"
                     pendingLabel="Deleting…"
                     variant="ghost"
                     confirmMessage={`Delete the group “${g.name}”? It has no wallets.`}
                     buttonClassName="text-danger! hover:bg-danger-soft! max-sm:h-11!"
+                    about={[`The group “${g.name}”`, "deleted"]}
                   />
                 )}
               </div>

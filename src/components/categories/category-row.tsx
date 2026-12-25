@@ -1,6 +1,6 @@
 "use client";
 
-import { useActionState, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   changeCategoryKindAction,
   deleteCategoryAction,
@@ -11,11 +11,14 @@ import { NEW_CATEGORY_VALUE } from "@/app/(app)/categories/form-input";
 import { Button, FieldError, FormError, Input, Label, Select, SubmitButton } from "@/components/ui";
 import { ColorChoice } from "@/components/ui/color-choice";
 import { useExpandableRow } from "@/components/ui/expandable-row";
+import { focusIsFree } from "@/components/ui/focus";
+import { useActionDone } from "@/components/ui/use-action-done";
+import { useNameField } from "@/components/ui/use-name-field";
 import { GroupDot } from "@/components/wallets/group-dot";
 import type { Elapsed } from "@/lib/budgets";
 import type { RowShare } from "@/lib/category-split";
 import { cn } from "@/lib/cn";
-import { initialFormState, type FormState } from "@/lib/form";
+import { initialFormState, refusalText, type FormState } from "@/lib/form";
 import { formatMoney } from "@/lib/money";
 import { usageText } from "@/lib/usage-text";
 import type { BudgetProgress, BudgetView } from "@/server/budgets";
@@ -27,13 +30,16 @@ export const MAX_CATEGORY_NAME = 40;
 
 /**
  * A success message for the card's status line. `focusHeading`: the row left the list (removal, (un)archive), so focus
- * goes to the card's heading. `movedTo`: the row moved to the other kind's card, which announces it and focuses it.
+ * goes to the card's heading. `movedTo`: the row moved to the other kind's card, which announces it and, with `focus`,
+ * focuses it.
  */
 export type Announce = (
   message: string | undefined,
-  opts?: { focusHeading?: boolean; movedTo?: { kind: "expense" | "income"; id: number } },
+  opts?: { focusHeading?: boolean; movedTo?: { kind: "expense" | "income"; id: number; focus: boolean } },
 ) => void;
 
+/** What a refusal is about when it has to be said outside the category's form. */
+const nameOf = (category: { name: string }) => `The category “${category.name}”`;
 
 /** The danger text button of the open row ("Remove Food"): `--danger` text, no fill, 44px tall. */
 const removeButtonClass = "-ml-3 max-w-full min-w-0 text-danger! hover:bg-danger-soft!";
@@ -125,7 +131,8 @@ export type BudgetChoices = { currencies: readonly string[]; defaultCurrency: st
  * unused category is removed after a confirm(); one with transactions needs a replacement of the same kind first (an
  * existing one or a new one named here). Focus goes into the name on open; Escape and Cancel close the row and
  * return focus to it (`ExpandableRow`); after a removal or (un)archiving the row leaves its list, so focus goes to the
- * section heading; after a kind change the other kind's card announces it and focuses the row there.
+ * section heading; after a kind change the other kind's card announces it and focuses the row there. An answer that finds
+ * the user elsewhere (another row, or this one opened again) moves no focus and closes nothing.
  */
 export function CategoryPanel({
   category,
@@ -145,12 +152,11 @@ export function CategoryPanel({
 }) {
   const row = useExpandableRow();
   // The row is about to move or disappear: no focus back to its button; the heading takes it.
-  const leave = (message?: string) => {
-    row.close({ restoreFocus: false });
-    announce(message, { focusHeading: true });
+  const leave = ({ message }: FormState) => {
+    announce(message, { focusHeading: row.close({ restoreFocus: false }) });
   };
-  const saved = (message?: string) => {
-    row.close();
+  const saved = ({ message }: FormState, open: boolean) => {
+    row.saved(undefined, open);
     announce(message);
   };
   return (
@@ -172,9 +178,9 @@ export function CategoryPanel({
         <KindControls
           category={category}
           hasBudget={budget !== undefined}
-          onChanged={(message) => {
-            row.close({ restoreFocus: false });
-            announce(message, { movedTo: { kind: OTHER_KIND[category.kind], id: category.id } });
+          onChanged={({ message }) => {
+            const focus = row.close({ restoreFocus: false });
+            announce(message, { movedTo: { kind: OTHER_KIND[category.kind], id: category.id, focus } });
           }}
         />
         <ArchiveControls category={category} onChanged={leave} />
@@ -199,13 +205,9 @@ function KindControls({
 }: {
   category: CategoryWithUsage;
   hasBudget: boolean;
-  onChanged: (message?: string) => void;
+  onChanged: (result: FormState) => void;
 }) {
-  const [state, formAction] = useActionState(async (prev: FormState, formData: FormData) => {
-    const next = await changeCategoryKindAction(category.id, prev, formData);
-    if (next.ok) onChanged(next.message);
-    return next;
-  }, initialFormState);
+  const [state, formAction] = useActionDone(changeCategoryKindAction.bind(null, category.id), [nameOf(category), "changed"], onChanged);
   const target = OTHER_KIND[category.kind];
   // Repeating entries count as use too (src/server/recurring.ts).
   const count = category.transactionCount + category.recurringCount;
@@ -249,13 +251,13 @@ function KindControls({
 }
 
 /** Archive (hide from the entry form, keep the history) or unarchive. No confirm: it is undone with one click. */
-function ArchiveControls({ category, onChanged }: { category: CategoryWithUsage; onChanged: (message?: string) => void }) {
+function ArchiveControls({ category, onChanged }: { category: CategoryWithUsage; onChanged: (result: FormState) => void }) {
   const archived = category.archivedAt !== null;
-  const [state, formAction] = useActionState(async () => {
-    const next = await setCategoryArchivedAction(category.id, !archived);
-    if (next.ok) onChanged(next.message);
-    return next;
-  }, initialFormState);
+  const [state, formAction] = useActionDone(
+    setCategoryArchivedAction.bind(null, category.id, !archived),
+    [nameOf(category), archived ? "unarchived" : "archived"],
+    onChanged,
+  );
   const descriptionId = `category-${category.id}-archive-note`;
   return (
     <form action={formAction} className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
@@ -287,28 +289,18 @@ function RenameForm({
 }: {
   category: CategoryWithUsage;
   onCancel: () => void;
-  onRenamed: (message?: string) => void;
+  onRenamed: (result: FormState, open: boolean) => void;
 }) {
-  const [state, formAction] = useActionState(async (prev: FormState, formData: FormData) => {
-    const next = await renameCategoryAction(category.id, prev, formData);
-    if (next.ok) onRenamed(next.message);
-    return next;
-  }, initialFormState);
-  const inputRef = useRef<HTMLInputElement>(null);
+  const [state, formAction] = useActionDone(renameCategoryAction.bind(null, category.id), [nameOf(category), "changed"], onRenamed);
+  const inputRef = useNameField(state, category.name);
   const id = `rename-category-${category.id}`;
   const error = state.fieldErrors?.name;
-
-  // Focus (and select) the name on open; back to the input after a rejected name.
-  useEffect(() => {
-    inputRef.current?.focus();
-    if (!state.fieldErrors?.name) inputRef.current?.select();
-  }, [state]);
 
   const colorErrorId = `${id}-color-error`;
   const colorError = state.fieldErrors?.color;
 
   return (
-    <form action={formAction} noValidate className="space-y-3">
+    <form action={formAction} onReset={(e) => e.preventDefault()} noValidate className="space-y-3">
       <div className="space-y-1.5">
         <Label htmlFor={id}>New name for “{category.name}”</Label>
         <Input
@@ -355,7 +347,7 @@ function RenameForm({
  * Remove: unused → "Remove <name>" with a confirm(); used → a replacement first: an existing active category of the
  * same kind or a new one named here (the only choice when there is no other). A removal of an "unused" category that
  * gained transactions meanwhile is refused (CONFLICT); the page refreshes, this switches to the replacement form and
- * the error stays above it.
+ * the error stays above it until that form is sent (so the state of the plain button is held here).
  */
 function RemoveControls({
   category,
@@ -366,9 +358,15 @@ function RemoveControls({
   category: CategoryWithUsage;
   others: CategoryWithUsage[];
   hasBudget: boolean;
-  onRemoved: (message?: string) => void;
+  onRemoved: (result: FormState) => void;
 }) {
-  const [error, setError] = useState<string | undefined>();
+  const [state, formAction, pending] = useActionDone(
+    deleteCategoryAction.bind(null, category.id),
+    [nameOf(category), "removed"],
+    onRemoved,
+  );
+  const [over, setOver] = useState<FormState | null>(null);
+  const error = pending || state.ok || state === over ? "" : refusalText(state);
   const errorId = `category-${category.id}-remove-error`;
   const count = category.transactionCount + category.recurringCount;
 
@@ -384,8 +382,7 @@ function RemoveControls({
           category={category}
           hasBudget={hasBudget}
           errorId={error ? errorId : undefined}
-          onError={setError}
-          onRemoved={onRemoved}
+          action={formAction}
         />
       ) : (
         <MoveAndRemoveForm
@@ -394,7 +391,7 @@ function RemoveControls({
           hasBudget={hasBudget}
           focusOnMount={Boolean(error)}
           onRemoved={onRemoved}
-          onStart={() => setError(undefined)}
+          onStart={() => setOver(state)}
         />
       )}
     </div>
@@ -408,29 +405,19 @@ function RemoveUnusedButton({
   category,
   hasBudget,
   errorId,
-  onError,
-  onRemoved,
+  action,
 }: {
   category: CategoryWithUsage;
   hasBudget: boolean;
   errorId?: string;
-  onError: (message: string | undefined) => void;
-  onRemoved: (message?: string) => void;
+  action: (formData: FormData) => void;
 }) {
-  const [, formAction] = useActionState(async (prev: FormState, formData: FormData) => {
-    const next = await deleteCategoryAction(category.id, prev, formData);
-    if (next.ok) onRemoved(next.message);
-    else onError(next.message ?? Object.values(next.fieldErrors ?? {})[0]);
-    return next;
-  }, initialFormState);
-
   return (
     <form
-      action={formAction}
+      action={action}
       onSubmit={(e) => {
         const question = `Remove the category “${category.name}”? It has no transactions.${hasBudget ? ` ${BUDGET_GOES}` : ""}`;
         if (!window.confirm(question)) e.preventDefault();
-        else onError(undefined);
       }}
     >
       <SubmitButton
@@ -474,20 +461,16 @@ function MoveAndRemoveForm({
   others: CategoryWithUsage[];
   hasBudget: boolean;
   focusOnMount: boolean;
-  onRemoved: (message?: string) => void;
+  onRemoved: (result: FormState) => void;
   onStart: () => void;
 }) {
-  const [state, formAction] = useActionState(async (prev: FormState, formData: FormData) => {
-    onStart();
-    const next = await deleteCategoryAction(category.id, prev, formData);
-    if (next.ok) onRemoved(next.message);
-    return next;
-  }, initialFormState);
+  const [state, formAction] = useActionDone(deleteCategoryAction.bind(null, category.id), [nameOf(category), "removed"], onRemoved);
   const hasSelect = others.length > 0;
   const v = state.values ?? {};
   // Controlled, so the choice (and the name field it shows) survives React's reset of the form after the action.
   const [choice, setChoice] = useState(hasSelect ? "" : NEW_CATEGORY_VALUE);
   const naming = choice === NEW_CATEGORY_VALUE;
+  const formRef = useRef<HTMLFormElement>(null);
   const selectRef = useRef<HTMLSelectElement>(null);
   const nameRef = useRef<HTMLInputElement>(null);
   const selectId = `move-category-${category.id}`;
@@ -498,9 +481,10 @@ function MoveAndRemoveForm({
   const archived = category.archivedAt !== null;
 
   // Back to the field at fault after a rejected removal (not on open: the name input has focus then), or on mount when
-  // this replaced the plain Remove button because the category turned out to be in use.
+  // this replaced the plain Remove button because the category turned out to be in use. Not out of what the user has gone
+  // on to meanwhile.
   useEffect(() => {
-    if (state === initialFormState && !focusOnMount) return;
+    if ((state === initialFormState && !focusOnMount) || !focusIsFree(formRef.current)) return;
     if (naming && (nameError || !hasSelect)) nameRef.current?.focus();
     else selectRef.current?.focus();
   }, [state, focusOnMount, naming, nameError, hasSelect]);
@@ -525,7 +509,9 @@ function MoveAndRemoveForm({
       // React resets the form after the action, which puts the select's DOM back on its first option while `choice`
       // (and the name field it shows) stays: remount the form per result so the select shows `choice` again.
       key={resultId(state)}
+      ref={formRef}
       action={formAction}
+      onSubmit={onStart}
       noValidate
       className="space-y-1.5"
     >

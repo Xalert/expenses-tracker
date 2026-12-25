@@ -8,8 +8,8 @@ rules it follows. The exact contract for developers is in [`SPEC.md`](SPEC.md#im
 - **Importing only ever adds.** Nothing in your account is changed or deleted, and nothing is saved until you
   confirm the preview. The whole import is saved in one step, or not at all.
 - **Re-importing is safe.** Entries that are already in your account are skipped (see [Duplicates](#duplicates)).
-- **Any problem blocks the import.** The preview lists every problem with its file and line; fix the file and preview
-  again.
+- **Any problem blocks the import.** The preview lists every problem with its file and line; fix the file, choose it
+  again and preview.
 
 ## What you can export
 
@@ -17,7 +17,7 @@ rules it follows. The exact contract for developers is in [`SPEC.md`](SPEC.md#im
 |---|---|---|
 | Full backup | JSON | Keep a backup, or move your account to another instance. Everything: wallets (initial balance, group, archived state and date), categories (also unused ones, archived state and date, colour), transactions, transfers, your repeating entries (with which entries they made), your own exchange rates from the Rates page, your budgets, and your tags (each entry's, and unused ones). |
 | Transactions | CSV | Work in a spreadsheet, and import it back. One row per wallet first, then one per archived category the rows use, then one row per expense, income or transfer. |
-| Wallets & categories | JSON | Give the [Statement Importer](STATEMENT-IMPORTER.md) your wallet and category names (archived ones flagged, and left out there), without any transactions. |
+| Wallets & categories | JSON | Give the [Statement Importer](STATEMENT-IMPORTER.md) your wallet and category names (archived ones, and the wallets of an archived group, are flagged and left out there), without any transactions. |
 
 The **Export CSV** button on the Transactions page exports just the list you are looking at (its filters and month).
 
@@ -36,7 +36,9 @@ The format is recognised from the content, not the file name.
 - **5 MB in total** for one import (for a zip: also once unpacked), **50 000 rows** and **50 files**. Split larger
   CSV data into several imports, one after the other: each import skips the entries the earlier ones added (see
   [Duplicates](#duplicates)), so files that overlap are harmless when they are imported **separately**. Files chosen
-  together in one import are not compared with each other, so do not select overlapping files together.
+  together in one import are not compared with each other, so do not select overlapping files together. A wallet or
+  category that one part creates as archived takes nothing from the parts after it: unarchive it before you import the
+  next part, and archive it again after the last one.
 - **A backup** of this app has its own limit: **64 MB** (plain or as the only file in a zip, counted unpacked). A
   backup cannot be split, and every backup the app writes is far below that (about 10 MB for 50 000 entries). A larger
   one is refused with its size and the limit.
@@ -58,21 +60,31 @@ date,type,wallet,currency,amount,category,note,to_wallet,to_currency,to_amount,g
 
 - Required columns: `date`, `type`, `wallet`, `currency`, `amount`. The others are optional, header names are not
   case-sensitive, columns can be in any order and unknown columns are ignored.
-- **Separators**: comma, semicolon or tab (detected from the first non-empty line). Decimal commas (`12,50`) are fine.
+- **Separators**: comma, semicolon or tab (detected from the header). Decimal commas are fine, but a cell that contains
+  the file's separator needs double quotes: in a comma-separated file write `"12,50"` (spreadsheets do this themselves).
+  Without them the rest of the row moves one column over, so a row with more cells than the header is refused, and so is
+  a whole amount, sent or received, followed by a short number (`12,50`), which could be either. If you do mean 12 in a
+  category "50", write `12.00`, or put the 50 in quotes.
+- **Encoding**: UTF-8, or UTF-16 as in Excel's "Unicode Text". A file in an older encoding is refused when it has
+  letters such as é or ü, because they could not be read for certain: in Excel, save it as "CSV UTF-8", not as plain
+  "CSV".
 - **Dates**: `2026-03-31` or `31.03.2026`. Slashed dates (`03/04/2026`) are refused, because they are ambiguous.
 - **Types**: `expense`, `income`, `transfer`, `wallet` and `category`.
 - **Amounts** are positive, in the wallet's currency, with no more decimals than the currency has (JPY none, EUR 2,
   KWD 3). The type says which way the money goes. The largest amount (and initial balance, either way) is 10^13 minor
   units: 100,000,000,000.00 EUR, 10,000,000,000,000 JPY; the same cap applies to Spendee files and backups.
 - **Transfers** are one row: from `wallet` to `to_wallet`. `to_currency` defaults to the same currency; when the
-  currencies differ, `to_amount` (the amount received) is required.
+  currencies differ, `to_amount` (the amount received) is required. Only transfers use the `to_` columns: on an expense
+  or income row a filled one is a problem.
 - **Categories** are needed for expenses and income and are created if missing (matched ignoring case). Transfers
   have none.
 - **Wallets** are identified by name and currency (ignoring case): an existing wallet is used, a missing one is
   created. Two wallets of yours with the same name and currency count as one in a CSV. So a transfer **between**
   two such wallets cannot be written in a CSV: its row names the same wallet twice, and an import refuses the file
   ("A transfer needs two different wallets…"). To move an account that has one, use the full backup (JSON), which
-  keeps such wallets apart; or rename one of the wallets before exporting the CSV.
+  keeps such wallets apart; or rename one of the wallets before exporting the CSV. Start with the backup, then: a CSV
+  imported before it has made one wallet of the two, with both starting balances, and the backup would add the second
+  one with its balance again.
 - **Tags** (optional column `tags`): an expense's or income's tags, separated by commas inside the cell
   (`"holiday 2026, reimbursable"`; quote the cell when the file is comma-separated). Each tag is 1–40 characters, at
   most 10 per entry; a tag you already have is used (matched ignoring case), a missing one is created. Tags are not
@@ -90,7 +102,7 @@ active wallet). Leave `date`, `category`, `note` and the `to_` columns empty.
 - A wallet without a wallet row starts at a balance of 0, active. The preview says when that happens.
 - The `group` cell on any other row names the group of that row's `wallet` (the sending wallet for a transfer). A
   group that does not exist yet is created. Without a `group`, new wallets go into the group selected in the top bar
-  (or your default group). To sort them afterwards, open a group under Groups on the Wallets page and move several
+  (or your default group) when you preview the import. To sort them afterwards, open a group under Groups on the Wallets page and move several
   wallets into it at once.
 - A wallet has one group: giving the same wallet two different groups, or two wallet rows, is a problem.
 - A wallet created archived still gets its history from the file (it is a restore), but nothing new can be imported
@@ -168,9 +180,13 @@ a budget for a category (or the overall one) you already have is kept as it is. 
 backup only when the import creates that category. A repeating entry you already have (same wallet, category,
 amount, note and schedule) is skipped; a new one is added as it was, paused or not, and the entries it should have
 made since the backup are added the next time you open a page. Budgets, colours and repeating entries are not in
-the CSV. **Import** re-checks everything against your
+the CSV. **Import** takes the files as the preview read them and re-checks everything against your
 account as it is at that moment. If something changed in between (another tab, another device), the confirmation says
 so and lists the numbers that differ from the preview.
+
+"No confirmation from the server" means that the connection broke while the import was running: it may have been saved or
+not, but never in part. Preview the same files again with **Skip transactions that already exist** on: if everything is
+skipped, the import is there.
 
 ## Problems the preview reports
 

@@ -1,4 +1,4 @@
-import { DayBars, RunningLine, type DayBar } from "@/components/charts";
+import { ChartAxis, DayBars, RunningLine, type DayBar } from "@/components/charts";
 import { axisTicks, cumulative, pickScale } from "@/lib/chart-scale";
 import { formatMoney } from "@/lib/money";
 import { monthName, monthShortName } from "@/lib/overview";
@@ -114,22 +114,7 @@ export function MonthChart({
         />
       </div>
 
-      <div className="relative h-4 text-[11px] text-muted-foreground" aria-hidden="true">
-        {ticks.map((t) => {
-          const centre = ((t.day - 0.5) / length) * 100;
-          const style =
-            t.day === 1
-              ? { left: 0 }
-              : t.day === length
-                ? { right: 0 }
-                : { left: `${centre}%`, transform: "translateX(-50%)" };
-          return (
-            <span key={t.day} className="absolute top-0 whitespace-nowrap tabular-nums" style={style}>
-              {t.label}
-            </span>
-          );
-        })}
-      </div>
+      <ChartAxis ticks={ticks} days={length} />
 
       {/* sr-only on a wrapper, not on the <table>: a table ignores the 1px width and, wider than a phone, made the
           page scroll sideways. */}

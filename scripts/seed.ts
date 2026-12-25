@@ -20,7 +20,7 @@ async function main() {
   }
 
   const seeded = await seedDemoData();
-  console.log(`Seeded demo user with 5 wallets and sample data for ${seeded.months[0]} and ${seeded.months[1]}.`);
+  console.log(`Seeded demo user with 6 wallets and sample data for ${seeded.months[0]} and ${seeded.months[1]}.`);
   console.log(demoLoginLine(seeded.username));
 }
 

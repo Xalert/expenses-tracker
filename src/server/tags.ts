@@ -85,8 +85,27 @@ export async function resolveTagIds(userId: number, names: readonly string[], tx
 }
 
 /**
- * Internal (the importer): the id of the user's tag for each of `names` (normalised; distinct ignoring case), creating
- * the missing ones, keyed by the name as given. Matched with SQL `lower()`, the unique index's folding.
+ * Internal (the importer's plan): those of `names` (normalised) that `ensureTagIds` will create, in the order given; of
+ * two spellings of one tag, the first. Left to the database, because the unique index is on its `lower()` and JavaScript
+ * lower-cases a few letters differently (İ, a Greek Σ at the end of a word): the preview would announce other tags.
+ */
+export async function missingTagNames(userId: number, names: readonly string[], tx: DBOrTx): Promise<string[]> {
+  if (names.length === 0) return [];
+  // One JSON parameter: a file can name more tags than a statement can have parameters.
+  const result = (await tx.execute(sql`
+    select x.name from (
+      select distinct on (lower(n)) n as name, i
+      from jsonb_array_elements_text(${JSON.stringify(names)}::jsonb) with ordinality as given(n, i)
+      order by lower(n), i
+    ) x
+    where not exists (select 1 from ${tags} t where t.user_id = ${userId} and lower(t.name) = lower(x.name))
+    order by x.i`)) as unknown as { rows: { name: string }[] };
+  return result.rows.map((r) => r.name);
+}
+
+/**
+ * Internal (the importer): the id of the user's tag for each of `names` (normalised), creating the missing ones, keyed
+ * by the name as given. Matched with SQL `lower()`, the unique index's folding; two spellings of one tag get its id.
  */
 export async function ensureTagIds(userId: number, names: readonly string[], tx: DBOrTx): Promise<Map<string, number>> {
   const out = new Map<string, number>();
@@ -118,7 +137,11 @@ export async function setEntryTags(userId: number, transactionId: number, names:
   const ids = await resolveTagIds(userId, names, tx);
   await tx.delete(transactionTags).where(eq(transactionTags.transactionId, transactionId));
   if (ids.length > 0) {
-    await tx.insert(transactionTags).values(ids.map((tagId) => ({ transactionId, tagId })));
+    // A merge of two of them, committed since the delete above, has already given the entry the one that is left.
+    await tx
+      .insert(transactionTags)
+      .values(ids.map((tagId) => ({ transactionId, tagId })))
+      .onConflictDoNothing();
   }
 }
 

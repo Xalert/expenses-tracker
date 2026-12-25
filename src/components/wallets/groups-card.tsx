@@ -1,6 +1,6 @@
 "use client";
 
-import { useActionState, useEffect, useRef, useState } from "react";
+import { createContext, useContext, useEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import {
   archiveGroupAction,
   createGroupAction,
@@ -12,6 +12,10 @@ import {
 import { Button, FieldError, FormError, Input, Label, SubmitButton } from "@/components/ui";
 import { ColorChoice } from "@/components/ui/color-choice";
 import { ExpandableList, ExpandableRow, useExpandableRow } from "@/components/ui/expandable-row";
+import { focusIsFree } from "@/components/ui/focus";
+import { useActionDone } from "@/components/ui/use-action-done";
+import { useFocusInvalid } from "@/components/ui/use-focus-invalid";
+import { useNameField } from "@/components/ui/use-name-field";
 import { cn } from "@/lib/cn";
 import { initialFormState, type FormState } from "@/lib/form";
 import { ActionButton } from "./action-button";
@@ -33,6 +37,12 @@ export type MovableWallet = {
 
 const walletsLabel = (n: number) => (n === 1 ? "1 wallet" : `${n} wallets`);
 
+/** What a refusal is about when it has to be said outside the group's form. */
+const nameOf = (group: { name: string }) => `The group “${group.name}”`;
+
+/** Shows a message in the Groups card's status line. */
+const GroupStatus = createContext<((message: string) => void) | null>(null);
+
 /**
  * The "Groups" card of the Wallets page: the unarchived groups in their order, each with its colour dot, wallet count
  * and Move up / Move down buttons (plain forms, so they work without JavaScript). A row opens in place to rename it,
@@ -40,20 +50,24 @@ const walletsLabel = (n: number) => (n === 1 ? "1 wallet" : `${n} wallets`);
  * here: the page lists them under "Archived groups". A group can only be archived or deleted while another unarchived
  * one exists, and deleted only while it is empty. `wallets` (every wallet of the account, by group order then name)
  * feed the "Move wallets here" list of an opened row and the "Move wallets into it" list of the new-group form.
+ * `children` (the "Archived groups" section) follow the card and share its status line: an unarchived or deleted
+ * group's own row is gone when there is something to say.
  */
 export function GroupsCard({
   groups,
   wallets = [],
   openGroupId,
+  children,
 }: {
   groups: GroupRowData[];
   wallets?: MovableWallet[];
   /** The row to render opened (tests). */
   openGroupId?: number;
+  children?: ReactNode;
 }) {
   const [status, setStatus] = useState("");
   const last = groups.length - 1;
-  return (
+  const card = (
     <section aria-labelledby="groups-heading" className="min-w-0 rounded-[20px] border border-border bg-surface">
       <div className="px-4 pt-4 pb-3 sm:px-[18px]">
         <h2 id="groups-heading" className="text-base font-bold text-foreground">
@@ -103,6 +117,18 @@ export function GroupsCard({
       <AddGroupForm wallets={wallets} onAdded={setStatus} />
     </section>
   );
+  return (
+    <GroupStatus.Provider value={setStatus}>
+      {card}
+      {children}
+    </GroupStatus.Provider>
+  );
+}
+
+/** An `ActionButton` of the "Archived groups" section whose outcome is said in the Groups card's status line. */
+export function ArchivedGroupButton(props: Omit<ComponentProps<typeof ActionButton>, "onDone">) {
+  const say = useContext(GroupStatus);
+  return <ActionButton {...props} onDone={({ message }) => say?.(message ?? "")} />;
 }
 
 function ArrowIcon({ dir }: { dir: "up" | "down" }) {
@@ -149,24 +175,19 @@ function GroupPanel({
   onDone: (message: string) => void;
 }) {
   const row = useExpandableRow();
+  // After an archive too: the focus goes to the row's button, and from there to the next row when this one leaves the list.
+  const saved = ({ message }: FormState, open: boolean) => {
+    row.saved(undefined, open);
+    onDone(message ?? "");
+  };
   return (
     <div className="px-4 pt-1 pb-4 sm:px-[18px]">
-      <RenameForm
-        group={group}
-        onCancel={() => row.close()}
-        onRenamed={(m) => {
-          row.close();
-          onDone(m ?? "");
-        }}
-      />
+      <RenameForm group={group} onCancel={() => row.close()} onRenamed={saved} />
       {movable.length > 0 && (
         <MoveWalletsForm
           group={group}
           wallets={movable}
-          onMoved={(m) => {
-            row.close();
-            onDone(m);
-          }}
+          onMoved={saved}
         />
       )}
       <div className="mt-4 space-y-3 border-t border-border pt-3">
@@ -182,10 +203,8 @@ function GroupPanel({
               pendingLabel="Archiving…"
               buttonClassName="max-w-full"
               confirmMessage={`Archive the group “${group.name}”? Its wallets will be hidden until you unarchive it.`}
-              onDone={() => {
-                row.close({ restoreFocus: false });
-                onDone(`Archived the group “${group.name}”.`);
-              }}
+              about={[nameOf(group), "archived"]}
+              onDone={saved}
             />
           </div>
         ) : (
@@ -196,9 +215,9 @@ function GroupPanel({
         {canDelete ? (
           <DeleteForm
             group={group}
-            onDeleted={(m) => {
+            onDeleted={({ message }) => {
               row.close({ restoreFocus: false });
-              onDone(m ?? "");
+              onDone(message ?? "");
             }}
           />
         ) : (
@@ -223,11 +242,11 @@ export function ArchivedGroupEditor({ group }: { group: GroupRowData }) {
   const [open, setOpen] = useState(false);
   const [status, setStatus] = useState("");
   const toggle = useRef<HTMLButtonElement>(null);
+  const panel = useRef<HTMLDivElement>(null);
   const panelId = `archived-group-${group.id}-edit`;
-  const close = (message?: string) => {
+  const close = () => {
     setOpen(false);
-    if (message !== undefined) setStatus(message);
-    toggle.current?.focus();
+    if (focusIsFree(panel.current)) toggle.current?.focus();
   };
   return (
     <>
@@ -250,8 +269,15 @@ export function ArchivedGroupEditor({ group }: { group: GroupRowData }) {
         {status}
       </p>
       {open && (
-        <div id={panelId} className="basis-full pt-1">
-          <RenameForm group={group} onCancel={() => close()} onRenamed={(m) => close(m ?? "")} />
+        <div ref={panel} id={panelId} className="basis-full pt-1">
+          <RenameForm
+            group={group}
+            onCancel={close}
+            onRenamed={({ message }, stillOpen) => {
+              if (stillOpen) close();
+              setStatus(message ?? "");
+            }}
+          />
         </div>
       )}
     </>
@@ -265,24 +291,16 @@ function RenameForm({
 }: {
   group: GroupRowData;
   onCancel: () => void;
-  onRenamed: (message?: string) => void;
+  /** `open` is false when the form has been closed since. */
+  onRenamed: (result: FormState, open: boolean) => void;
 }) {
-  const [state, formAction] = useActionState(async (prev: FormState, formData: FormData) => {
-    const next = await renameGroupAction(group.id, prev, formData);
-    if (next.ok) onRenamed(next.message);
-    return next;
-  }, initialFormState);
-  const inputRef = useRef<HTMLInputElement>(null);
+  const [state, formAction] = useActionDone(renameGroupAction.bind(null, group.id), [nameOf(group), "changed"], onRenamed);
+  const inputRef = useNameField(state, group.name);
   const id = `rename-group-${group.id}`;
   const error = state.fieldErrors?.name;
 
-  useEffect(() => {
-    inputRef.current?.focus();
-    if (!state.fieldErrors?.name) inputRef.current?.select();
-  }, [state]);
-
   return (
-    <form action={formAction} noValidate className="space-y-3">
+    <form action={formAction} onReset={(e) => e.preventDefault()} noValidate className="space-y-3">
       <div className="space-y-1.5">
         <Label htmlFor={id}>Name of “{group.name}”</Label>
         <Input
@@ -298,7 +316,12 @@ function RenameForm({
         />
         <FieldError id={id}>{error}</FieldError>
       </div>
-      <ColorChoice idPrefix={`${id}-color`} defaultValue={state.values?.color ?? group.color} />
+      <ColorChoice
+        // Remounted per result, and when a save that was still on its way has changed the colour.
+        key={state.values?.color ?? group.color ?? ""}
+        idPrefix={`${id}-color`}
+        defaultValue={state.values?.color ?? group.color}
+      />
       <FieldError id={`${id}-color`}>{state.fieldErrors?.color}</FieldError>
       <div className="flex gap-2">
         <SubmitButton pendingLabel="Saving…">Save</SubmitButton>
@@ -306,17 +329,13 @@ function RenameForm({
           Cancel
         </Button>
       </div>
-      <FormError message={state.message} />
+      <FormError message={state.message ?? state.fieldErrors?.groupId} />
     </form>
   );
 }
 
-function DeleteForm({ group, onDeleted }: { group: GroupRowData; onDeleted: (message?: string) => void }) {
-  const [state, formAction] = useActionState(async () => {
-    const next = await deleteGroupAction(group.id);
-    if (next.ok) onDeleted(next.message);
-    return next;
-  }, initialFormState);
+function DeleteForm({ group, onDeleted }: { group: GroupRowData; onDeleted: (result: FormState) => void }) {
+  const [state, formAction] = useActionDone(deleteGroupAction.bind(null, group.id), [nameOf(group), "deleted"], onDeleted);
   const error = state.fieldErrors?.groupId ?? state.message;
   return (
     <form
@@ -377,6 +396,8 @@ export function WalletChecklist({
                 name="walletIds"
                 value={w.id}
                 defaultChecked={checked.has(w.id)}
+                aria-invalid={error ? true : undefined}
+                aria-describedby={error ? `${idPrefix}-error` : undefined}
                 className="size-5 shrink-0 cursor-pointer accent-[var(--accent)]"
               />
               <span className="min-w-0 truncate font-medium text-foreground">{w.name}</span>
@@ -404,19 +425,14 @@ function MoveWalletsForm({
 }: {
   group: GroupRowData;
   wallets: MovableWallet[];
-  onMoved: (message: string) => void;
+  onMoved: (result: FormState, open: boolean) => void;
 }) {
-  // Called from the action itself, not an effect: moving the last outside wallets in unmounts this form with the
-  // refreshed page, before an effect on the result could run.
-  const [state, formAction] = useActionState(async (prev: FormState, formData: FormData) => {
-    const next = await moveWalletsToGroupAction(group.id, prev, formData);
-    if (next.ok) onMoved(next.message ?? "");
-    return next;
-  }, initialFormState);
+  const [state, formAction] = useActionDone(moveWalletsToGroupAction.bind(null, group.id), [nameOf(group), "changed"], onMoved);
   const id = `move-wallets-${group.id}`;
+  const formRef = useFocusInvalid(state);
 
   return (
-    <form action={formAction} noValidate className="mt-4 space-y-3 border-t border-border pt-3">
+    <form ref={formRef} action={formAction} noValidate className="mt-4 space-y-3 border-t border-border pt-3">
       <h3 id={`${id}-heading`} className="text-sm font-bold text-foreground">
         Move wallets here
       </h3>
@@ -445,7 +461,7 @@ function MoveWalletsForm({
  * JavaScript has loaded; a success resets it, ticks included, and is announced in the card's status line.
  */
 function AddGroupForm({ wallets, onAdded }: { wallets: MovableWallet[]; onAdded: (message: string) => void }) {
-  const [state, formAction] = useActionState(createGroupAction, initialFormState);
+  const [state, formAction] = useActionDone(createGroupAction, ["The new group", "added"]);
   const inputRef = useRef<HTMLInputElement>(null);
   const error = state.fieldErrors?.name;
   const added = useRef(onAdded);
@@ -456,7 +472,7 @@ function AddGroupForm({ wallets, onAdded }: { wallets: MovableWallet[]; onAdded:
   useEffect(() => {
     if (state === initialFormState) return;
     added.current(state.ok ? (state.message ?? "") : "");
-    if (state.fieldErrors?.name) inputRef.current?.focus();
+    if (state.fieldErrors?.name && focusIsFree(inputRef.current?.form)) inputRef.current?.focus();
   }, [state]);
 
   const ticked = echoedIds(state);

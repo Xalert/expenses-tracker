@@ -35,8 +35,8 @@ function provider() {
 
 const failing = () => vi.fn<(url: string) => Promise<Response>>(async () => new Response("down", { status: 503 }));
 
-/** Local noon on a day of November 2026 (todayISO is the server's local date). */
-const nov = (day: number, hour = 12) => new Date(2026, 10, day, hour).getTime();
+/** Noon in UTC on a day of November 2026: the provider's days are UTC days, wherever the server is. */
+const nov = (day: number, hour = 12) => Date.UTC(2026, 10, day, hour);
 const HOUR = 60 * 60 * 1000;
 
 beforeEach(async () => {
@@ -78,7 +78,7 @@ describe("getDailyRates (database cache)", () => {
     expect(fetchMock.mock.calls[0][0]).toBe(`${RATES_BASE_URL}2026-09-24..2026-10-31?base=EUR`);
     expect(d?.days[0]).toEqual({ date: "2026-09-24", rates: { USD: 1.24 } });
     expect(d?.days.at(-1)?.date).toBe("2026-10-30");
-    expect(d?.incomplete).toBeUndefined();
+    expect(d?.unanswered).toBeUndefined();
     const [row] = await db.select().from(exchangeRates).where(sql`${exchangeRates.rateDate} = '2026-10-15'`);
     expect(row).toMatchObject({ base: "EUR", quote: "USD", rate: "1.15" });
   });
@@ -133,7 +133,8 @@ describe("getDailyRates (database cache)", () => {
     const down = failing();
     vi.stubGlobal("fetch", down);
     const d = await getDailyRates("2026-11-01", "2026-11-30", nov(9));
-    expect(d?.incomplete).toBe(true);
+    // The weekdays only: no rates are due on 1, 7 and 8 November.
+    expect(d?.unanswered).toEqual(["02", "03", "04", "05", "06", "09"].map((day) => `2026-11-${day}`));
     // The range's own days are missing; the last stored day before it (30 Oct) stands in.
     expect(tableOn(d, "2026-11-05")).toMatchObject({ date: "2026-10-30", rates: { USD: 1.3 } });
     await getDailyRates("2026-11-01", "2026-11-30", nov(9) + 60_000);
@@ -156,7 +157,7 @@ describe("getDailyRates (database cache)", () => {
     const d = await getDailyRates("2026-11-07", "2026-11-08", nov(9));
     expect(empty).toHaveBeenCalledTimes(1);
     expect(empty.mock.calls[0]).toEqual([`${RATES_BASE_URL}2026-11-07..2026-11-08?base=EUR`, expect.anything()]);
-    expect(d?.incomplete).toBeUndefined();
+    expect(d?.unanswered).toBeUndefined();
     expect(tableOn(d, "2026-11-08")?.date).toBe("2026-11-06");
     await getDailyRates("2026-11-07", "2026-11-08", nov(9));
     expect(empty).toHaveBeenCalledTimes(1);

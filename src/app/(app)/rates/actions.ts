@@ -5,7 +5,7 @@ import { z } from "zod";
 import { requireUser } from "@/lib/auth";
 import { formatDate } from "@/lib/dates";
 import { formValues, serviceErrorState, zodErrorState, type FormState } from "@/lib/form";
-import { deleteManualRate, setManualRate } from "@/server/manual-rates";
+import { deleteManualRate, setManualRate, type ManualRateView } from "@/server/manual-rates";
 
 // Shape only; the rules (held currency, base, positive decimal, date) live in setManualRate.
 const setSchema = z.object({
@@ -38,11 +38,15 @@ export async function deleteManualRateAction(_prev: FormState, formData: FormDat
   const user = await requireUser();
   const parsed = deleteSchema.safeParse(Object.fromEntries(formData));
   if (!parsed.success) return { message: "Rate not found." };
+  let removed: ManualRateView;
   try {
-    await deleteManualRate(user.id, parsed.data.id);
+    removed = await deleteManualRate(user.id, parsed.data.id);
   } catch (err) {
     return serviceErrorState(err);
   }
   revalidatePath("/", "layout");
-  return { ok: true, message: "Rate removed." };
+  // It names the rate: the same words twice in a row are no news to a screen reader. The currency tells the page whose
+  // card says it.
+  const { currency, base, rate, effectiveDate } = removed;
+  return { ok: true, message: `Removed: from ${formatDate(effectiveDate)}, 1 ${currency} = ${rate} ${base}.`, values: { currency } };
 }

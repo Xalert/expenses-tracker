@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { WEEKDAY_LABELS, WEEKDAY_NAMES, calendarWeeks, clampTo, dateInMonth, dateLabel, monthOf, moveDate } from "@/lib/calendar";
 import { cn } from "@/lib/cn";
 import { formatDate, formatMonth, isValidDate, shiftMonth } from "@/lib/dates";
@@ -8,6 +8,7 @@ import { controlClasses } from "./input";
 import { MonthGrid, pickerNavButton } from "./month-grid";
 import { CalendarIcon, ChevronIcon, XIcon } from "./picker-icons";
 import { Popover } from "./popover";
+import { useHydrated } from "./use-hydrated";
 
 const MIN_MONTH = "1900-01";
 const MAX_MONTH = "2999-12";
@@ -51,16 +52,6 @@ export type DatePickerProps = {
    */
   fieldLabel?: string;
 };
-
-const noopSubscribe = () => () => {};
-/** False during SSR and hydration, true afterwards. */
-function useHydrated(): boolean {
-  return useSyncExternalStore(
-    noopSubscribe,
-    () => true,
-    () => false,
-  );
-}
 
 /**
  * A themed date picker: a button showing the date ("5 Nov 2026") that opens a calendar popover, plus a hidden
@@ -152,9 +143,11 @@ export function DatePicker({
         </button>
       )}
       {hydrated ? (
-        (value || !allowEmpty) && <input type="hidden" name={name} value={value} />
+        // Keys: two inputs, not one that turns from uncontrolled into controlled.
+        (value || !allowEmpty) && <input key="picked" type="hidden" name={name} value={value} />
       ) : (
         <input
+          key="native"
           type="date"
           id={id}
           name={name}
@@ -234,7 +227,15 @@ export function CalendarPanel({
   useEffect(() => {
     if (view !== "days" || !shouldFocus.current) return;
     shouldFocus.current = false;
-    cells.current.get(focusDate)?.focus({ preventScroll: true });
+    const cell = cells.current.get(focusDate);
+    cell?.focus({ preventScroll: true });
+    // A calendar cut to the room above its trigger scrolls itself (see Popover): keep the day in its view.
+    const panel = cell?.closest("[data-placement]");
+    if (!cell || !panel) return;
+    const day = cell.getBoundingClientRect();
+    const box = panel.getBoundingClientRect();
+    if (day.bottom > box.bottom) panel.scrollTop += day.bottom - box.bottom + 12;
+    else if (day.top < box.top) panel.scrollTop -= box.top - day.top + 12;
   }, [focusDate, view]);
 
   const maxMonth = max ? monthOf(max) : MAX_MONTH;
@@ -373,8 +374,11 @@ export function CalendarPanel({
                           ? "bg-accent font-semibold text-accent-foreground hover:bg-accent-hover"
                           : cn(
                               "hover:bg-surface-muted",
-                              inMonth ? "text-foreground" : "text-muted-foreground/60",
-                              isToday && "font-semibold text-accent ring-1 ring-accent/50 ring-inset",
+                              isToday
+                                ? "font-semibold text-accent-hover ring-1 ring-accent/50 ring-inset"
+                                : inMonth
+                                  ? "text-foreground"
+                                  : "text-muted-foreground",
                             ),
                       )}
                     >

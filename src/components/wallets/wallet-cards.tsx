@@ -93,8 +93,8 @@ export function WalletTile({ wallet, month }: { wallet: WalletWithBalance; month
           </span>
           <span
             className={cn(
-              "text-[13px] font-semibold tabular-nums",
-              change > 0 ? "text-income" : change < 0 ? "text-expense" : "font-normal text-muted-foreground",
+              "text-[13px] tabular-nums",
+              change === 0 ? "text-muted-foreground" : cn("font-semibold", change > 0 ? "text-income" : "text-expense"),
             )}
           >
             {changeLabel(change, wallet.currency)}
@@ -181,6 +181,7 @@ export function ArchivedWallets({ wallets }: { wallets: WalletWithBalance[] }) {
               label="Unarchive"
               pendingLabel="Unarchiving…"
               buttonClassName="max-sm:h-11!"
+              about={[`The wallet “${w.name}”`, "unarchived"]}
             />
           </li>
         ))}

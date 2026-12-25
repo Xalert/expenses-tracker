@@ -1,8 +1,14 @@
 import type { ComponentProps } from "react";
 import { cn } from "@/lib/cn";
 
+/**
+ * The text size of every field. 16px on touch screens: Safari on an iPhone zooms the page in when a field with smaller
+ * text gets the focus, and leaves it zoomed.
+ */
+export const fieldText = "text-sm pointer-coarse:text-base";
+
 export const controlClasses =
-  "block w-full rounded-xl border border-border bg-field px-3.5 text-sm text-foreground " +
+  `block w-full rounded-xl border border-border bg-field px-3.5 ${fieldText} text-foreground ` +
   "placeholder:text-muted-foreground/70 " +
   "focus:border-accent focus:outline-2 focus:outline-offset-0 focus:outline-ring/40 " +
   "disabled:cursor-not-allowed disabled:opacity-60 " +

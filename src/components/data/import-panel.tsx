@@ -1,9 +1,14 @@
 "use client";
 
+import { unstable_rethrow, useRouter } from "next/navigation";
 import { useEffect, useRef, useState, useTransition, type DragEvent } from "react";
 import { previewImportAction, runImportAction, type ImportActionState } from "@/app/(app)/data/actions";
 import { Button, Card, FormError } from "@/components/ui";
+import { focusIsFree } from "@/components/ui/focus";
+import { sayOnPage } from "@/components/ui/page-notice";
 import { ChevronIcon } from "@/components/ui/picker-icons";
+import { useLateAnswer } from "@/components/ui/use-late-answer";
+import { knownActionFailure } from "@/lib/action-failure";
 import {
   IMPORT_MAX_BACKUP_BYTES,
   IMPORT_MAX_BYTES,
@@ -13,6 +18,7 @@ import {
   importTooLargeMessage,
   mayBeBackupFile,
 } from "@/lib/constants";
+import { refreshWhenAnswered } from "@/lib/lost-answer";
 import type { ImportPreview } from "@/server/import";
 import { cn } from "@/lib/cn";
 import {
@@ -28,6 +34,19 @@ import {
 
 const MB = IMPORT_MAX_BYTES / 1024 / 1024;
 const BACKUP_MB = IMPORT_MAX_BACKUP_BYTES / 1024 / 1024;
+
+const LOST_PREVIEW_MESSAGE = "The upload failed. Check your connection (and any proxy upload limit) and try again.";
+
+/**
+ * The connection can break, or a proxy give up, while the server goes on writing: not "failed", since trying again adds
+ * everything twice when existing entries are not skipped.
+ */
+const LOST_IMPORT_MESSAGE =
+  "No confirmation from the server: the import may or may not have been saved. Preview it again with “Skip transactions that already exist” ticked to see what is missing.";
+
+/** Said of an import that was not stored, or may not be, once its page has been left. */
+const unfinishedImport = ({ error }: ImportActionState) =>
+  error ?? "Nothing was imported: your account changed after the preview. Preview the import again to see what is in the way.";
 
 /** The user guide to importing (formats, Spendee, time zones, limits); the app does not serve its docs itself. */
 export const IMPORTING_GUIDE_URL = "https://github.com/xalert/expenses-tracker/blob/main/docs/IMPORTING.md";
@@ -45,10 +64,31 @@ function browserTimeZone(): string {
 }
 
 /**
- * Two-step import: the chosen Files stay in state, and each step uploads them again with a fresh FormData (the
- * server re-validates on confirm; a preview is never trusted). Changing the files or an option discards the
- * preview, so what is confirmed is always what was previewed. Several files are one import. Files come from the
+ * The contents of the chosen files as they are now, or why one cannot be read: a browser may refuse a file that was
+ * saved again after it was chosen (or, sent as it is, cut it off at its old size), and a dropped folder looks like a
+ * file.
+ */
+async function readFiles(files: File[]): Promise<{ contents: File[] } | { error: string }> {
+  const contents: File[] = [];
+  for (const f of files) {
+    try {
+      contents.push(new File([await f.arrayBuffer()], f.name));
+    } catch {
+      return {
+        error: `“${f.name}” cannot be read. If it changed after you chose it, choose ${files.length > 1 ? "all the files" : "it"} again; a folder cannot be imported, only the files in it.`,
+      };
+    }
+  }
+  return { contents };
+}
+
+/**
+ * Two-step import: the chosen Files stay in state, a preview reads them, and each step uploads what it read with a
+ * fresh FormData (the server re-validates on confirm; a preview is never trusted). Changing the files or an option
+ * discards the preview, also one still being prepared, and nothing can be changed while an import is being written, so
+ * what is confirmed is always what was previewed. Several files are one import. Files come from the
  * (visually hidden, label-wrapped) file input or are dropped on the drop area; both just replace the selection.
+ * An import that is not stored is said over the page when /data has been left since.
  */
 export function ImportPanel({
   groupCount = 1,
@@ -68,13 +108,23 @@ export function ImportPanel({
   const [step, setStep] = useState<"preview" | "import" | null>(null);
   const [dragging, setDragging] = useState(false);
   const [pending, startTransition] = useTransition();
+  const importing = pending && step === "import";
+  /** Counts the selections and requests: an answer that is no longer about the current one is dropped. */
+  const current = useRef(0);
+  /** What the preview read from the files; the confirmation sends it again, whatever became of them since. */
+  const previewedFiles = useRef<File[]>([]);
+  const sectionRef = useRef<HTMLElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const resultRef = useRef<HTMLDivElement>(null);
+  const router = useRouter();
+  const { refused, shown } = useLateAnswer<ImportActionState>((answer) => sayOnPage(unfinishedImport(answer)));
 
   // Move focus to the outcome so screen readers read it and keyboard users land next to the next action.
   useEffect(() => {
-    if (state) resultRef.current?.focus();
-  }, [state]);
+    if (!state) return;
+    shown(state);
+    if (focusIsFree(sectionRef.current)) resultRef.current?.focus();
+  }, [state, shown]);
 
   const totalBytes = files.reduce((n, f) => n + f.size, 0);
   // One .json or .zip may be a backup, which has its own, larger limit; the server checks what it really is.
@@ -83,6 +133,7 @@ export function ImportPanel({
   const tooMany = files.length > IMPORT_MAX_FILES;
 
   function reset(next: { files?: File[]; skip?: boolean }) {
+    current.current++;
     if (next.files !== undefined) {
       setFiles(next.files);
       setUnpairedAsEntries(false);
@@ -108,31 +159,56 @@ export function ImportPanel({
       });
       return;
     }
-    const fd = new FormData();
-    for (const f of files) fd.append("file", f);
-    fd.set("skipDuplicates", skipDuplicates ? "on" : "off");
-    fd.set("unpairedTransfers", unpaired ? "on" : "off");
-    fd.set("timeZone", browserTimeZone());
+    const confirmed = kind === "import" ? (state?.preview ?? null) : null;
+    const request = ++current.current;
     setStep(kind);
-    setPreviewed(kind === "import" ? (state?.preview ?? null) : null);
-    startTransition(async () => {
-      try {
-        const next = await (kind === "preview" ? previewImportAction(fd) : runImportAction(fd));
+    setPreviewed(confirmed);
+    /**
+     * After an `await` a state update is no longer part of the transition. Without one of its own it would show for a moment
+     * before the page that has been waiting for this answer replaces the panel, and count as shown.
+     */
+    const answer = (next: ImportActionState) =>
+      startTransition(() => {
         setState(next);
         if (next.result?.imported) {
           setFiles([]);
           setUnpairedAsEntries(false);
-          if (inputRef.current) inputRef.current.value = "";
         }
+      });
+    startTransition(async () => {
+      if (kind === "preview") {
+        const read = await readFiles(files);
+        if (request !== current.current) return;
+        if ("error" in read) return answer(read);
+        previewedFiles.current = read.contents;
+      }
+      const fd = new FormData();
+      for (const f of previewedFiles.current) fd.append("file", f);
+      fd.set("skipDuplicates", skipDuplicates ? "on" : "off");
+      fd.set("unpairedTransfers", unpaired ? "on" : "off");
+      fd.set("timeZone", browserTimeZone());
+      if (confirmed) fd.set("groupId", String(confirmed.targetGroupId));
+      try {
+        const next = await (kind === "preview" ? previewImportAction(fd) : runImportAction(fd));
+        if (request !== current.current) return;
+        if (next.result?.imported && inputRef.current) inputRef.current.value = "";
+        if (kind === "import" && !next.result?.imported) refused(next);
+        answer(next);
       } catch (err) {
+        unstable_rethrow(err);
+        if (request !== current.current) return;
         // src/proxy.ts refuses an oversized upload with this exact message (a text/plain 413 the client turns into
-        // an Error); anything else is a connection or proxy problem.
-        setState({
-          error:
-            err instanceof Error && err.message === IMPORT_TOO_LARGE_MESSAGE
-              ? IMPORT_TOO_LARGE_MESSAGE
-              : "The upload failed. Check your connection (and any proxy upload limit) and try again.",
-        });
+        // an Error); anything else without a known cause is a connection or proxy problem.
+        const cause =
+          err instanceof Error && err.message === IMPORT_TOO_LARGE_MESSAGE
+            ? IMPORT_TOO_LARGE_MESSAGE
+            : knownActionFailure(err);
+        const next = { error: cause ?? (kind === "import" ? LOST_IMPORT_MESSAGE : LOST_PREVIEW_MESSAGE) };
+        if (kind === "import") {
+          refused(next);
+          if (!cause) void refreshWhenAnswered(() => router.refresh());
+        }
+        answer(next);
       }
     });
   }
@@ -155,6 +231,7 @@ export function ImportPanel({
   function onDrop(e: DragEvent<HTMLLabelElement>) {
     e.preventDefault();
     setDragging(false);
+    if (importing) return;
     const dropped = Array.from(e.dataTransfer.files);
     if (dropped.length === 0) return;
     // The input keeps no stale selection: the dropped files in state are what is uploaded.
@@ -175,7 +252,7 @@ export function ImportPanel({
     ) : null;
 
   return (
-    <section aria-labelledby="import-heading" className="min-w-0">
+    <section ref={sectionRef} aria-labelledby="import-heading" className="min-w-0">
       <h2 id="import-heading" className="mb-3 text-lg font-extrabold tracking-tight text-foreground">
         Import
       </h2>
@@ -209,6 +286,11 @@ export function ImportPanel({
             aria-labelledby="import-file-label"
             aria-describedby="import-file-hint"
             aria-invalid={tooBig || tooMany || undefined}
+            disabled={importing}
+            // Emptied when the picker opens: choosing the file the input still holds (a corrected one) is no change.
+            onClick={(e) => {
+              e.currentTarget.value = "";
+            }}
             onChange={(e) => reset({ files: Array.from(e.currentTarget.files ?? []) })}
             className="sr-only"
           />
@@ -264,9 +346,9 @@ export function ImportPanel({
             <p>
               Leaving Spendee? Select <strong className="font-semibold text-foreground">all</strong> of its per-wallet
               CSV files together, or one .zip of them: a transfer&rsquo;s two sides are in different wallets&rsquo;
-              files and are paired into one transfer. Dates are taken as written in the files, labels are added to the
-              note, amounts are rounded to the currency&rsquo;s decimals, and missing wallets (starting at a balance of
-              0) and categories are created.
+              files and are paired into one transfer. Entries are dated in your account&rsquo;s time zone (Spendee writes
+              UTC times), labels are added to the note, amounts are rounded to the currency&rsquo;s decimals, and
+              missing wallets (starting at a balance of 0) and categories are created.
             </p>
             <p>
               <a
@@ -287,6 +369,7 @@ export function ImportPanel({
             id="skip-duplicates"
             type="checkbox"
             checked={skipDuplicates}
+            disabled={importing}
             onChange={(e) => reset({ skip: e.currentTarget.checked })}
             aria-describedby="skip-duplicates-hint"
             className="mt-0.5 size-4 shrink-0 accent-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
@@ -302,8 +385,9 @@ export function ImportPanel({
           </div>
         </div>
 
-        {groupCount >= 2 && targetGroup && (
-          <p className="text-xs text-muted-foreground">
+        {/* Not beside a preview: it names each wallet's group, which stays when another tab chooses another group. */}
+        {groupCount >= 2 && targetGroup && !preview?.ok && (
+          <p className="text-xs wrap-anywhere text-muted-foreground">
             Wallets created by an import go into{" "}
             <strong className="font-semibold text-foreground">{targetGroup}</strong>; choose another group in the top
             bar first to change that. A backup can name its own groups.
@@ -311,6 +395,9 @@ export function ImportPanel({
         )}
 
         <div>
+          <p className="hidden pb-3 text-sm text-muted-foreground noscript:block">
+            Importing needs JavaScript, which is switched off in this browser.
+          </p>
           <Button
             variant={preview?.ok && !imported ? "secondary" : "primary"}
             onClick={() => submit("preview")}
@@ -344,9 +431,9 @@ export function ImportPanel({
                         <Button
                           onClick={() => submit("import")}
                           disabled={pending}
-                          pending={pending && step === "import"}
+                          pending={importing}
                         >
-                          {pending && step === "import" ? "Importing…" : importLabel(preview)}
+                          {importing ? "Importing…" : importLabel(preview)}
                         </Button>
                       )}
                     </>

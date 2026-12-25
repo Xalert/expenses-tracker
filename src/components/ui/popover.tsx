@@ -2,6 +2,7 @@
 
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { cn } from "@/lib/cn";
+import { isComposing } from "@/lib/ime";
 
 /** Keeps the panel this far from the viewport edges when it would otherwise stick out. */
 const VIEWPORT_GUTTER = 8;
@@ -33,17 +34,21 @@ export function choosePlacement({
   return panelHeight > below && above > below ? "above" : "below";
 }
 
-/** The visible vertical band around `el`: the viewport, cut down by every ancestor that clips its overflow. */
-function visibleBounds(el: HTMLElement): { top: number; bottom: number } {
+/** The part of the viewport in which something at `el` can be seen: cut down by every ancestor that clips its overflow. */
+function visibleBounds(el: HTMLElement): { top: number; bottom: number; left: number; right: number } {
   let top = 0;
   let bottom = window.innerHeight;
+  let left = 0;
+  let right = document.documentElement.clientWidth;
   for (let node = el.parentElement; node && node !== document.body; node = node.parentElement) {
     if (getComputedStyle(node).overflowY === "visible") continue;
     const rect = node.getBoundingClientRect();
     top = Math.max(top, rect.top);
     bottom = Math.min(bottom, rect.bottom);
+    left = Math.max(left, rect.left);
+    right = Math.min(right, rect.right);
   }
-  return { top, bottom };
+  return { top, bottom, left, right };
 }
 
 export type PopoverProps = {
@@ -58,8 +63,8 @@ export type PopoverProps = {
   /** Focus goes back here when the popover closes from inside (Escape, a choice made in the panel). */
   trigger: RefObject<HTMLElement | null>;
   /**
-   * Left-aligned (`start`) or right-aligned (`end`) with the trigger; nudged back inside a narrow viewport. The panel
-   * opens under the trigger, or above it when it does not fit below and there is more room above.
+   * Left-aligned (`start`) or right-aligned (`end`) with the trigger; nudged back inside the viewport and the dialog.
+   * The panel opens under the trigger, or above it when it does not fit below and there is more room above.
    */
   align?: "start" | "end";
   id?: string;
@@ -73,8 +78,9 @@ export type PopoverProps = {
 
 /**
  * A small anchored popover: no portal, absolutely positioned under its anchor, or above it when there is no room
- * below (measured on open and again on resize, on scroll and when the panel's size changes). Renders nothing when
- * closed. Non-modal: Tab can leave it (which closes it), and it does not trap focus.
+ * below (measured on open and again on resize, on scroll and when the panel's size changes). Above, a panel higher than
+ * the room there is cut to it and scrolls. Renders nothing when closed. Non-modal: Tab can leave it (which closes it),
+ * and it does not trap focus.
  */
 export function Popover(props: PopoverProps) {
   const { open, trigger } = props;
@@ -130,7 +136,7 @@ function PopoverPanel({
 
     function onKeyDown(e: KeyboardEvent) {
       // A panel can claim Escape for itself (the date picker's month view steps back) by preventing its default.
-      if (e.key !== "Escape" || e.defaultPrevented) return;
+      if (e.key !== "Escape" || e.defaultPrevented || isComposing(e)) return;
       e.preventDefault();
       onDismissRef.current(true);
     }
@@ -153,30 +159,41 @@ function PopoverPanel({
     };
   }, [anchor]);
 
-  // Keep the panel inside the viewport at phone widths (no horizontal page scroll) by shifting it sideways, and open
-  // it upwards when it does not fit below. Measured before paint on open, then again on resize, scroll (any
-  // container: the dialog's body moves the anchor too) and when the panel's own size changes (the month view).
+  // Keep the panel inside the viewport (no horizontal page scroll at phone widths) and inside whatever clips it (the
+  // dialog cut the arrow to the next month off its calendar) by shifting it sideways, and open it upwards when it does
+  // not fit below. Measured before paint on open, then again on resize, scroll (any container: the dialog's body moves
+  // the anchor too) and when the panel's own size changes (the month view).
   useLayoutEffect(() => {
     const el = panelRef.current;
     if (!el) return;
     const panel = el;
+    const side = align === "end" ? "right" : "left";
     function place() {
-      // Measure the unshifted panel: StrictMode runs this twice in development, and measuring an already shifted
-      // panel found a sub-pixel overflow and overwrote the shift with `translateX(0px)`.
-      panel.style.transform = "";
+      // Measure the unshifted panel at its full height: StrictMode runs this twice in development, and measuring an
+      // already shifted panel found a sub-pixel overflow and overwrote the shift with 0.
+      const { scrollTop } = panel;
+      panel.style[side] = "";
+      panel.style.maxHeight = "";
       const rect = panel.getBoundingClientRect();
-      const width = document.documentElement.clientWidth;
+      const box = anchor.current?.getBoundingClientRect();
+      if (!anchor.current || !box) return;
+      const bounds = visibleBounds(anchor.current);
       let dx = 0;
-      if (rect.right > width - VIEWPORT_GUTTER) dx = width - VIEWPORT_GUTTER - rect.right;
-      if (rect.left + dx < VIEWPORT_GUTTER) dx = VIEWPORT_GUTTER - rect.left;
-      if (dx !== 0) panel.style.transform = `translateX(${Math.round(dx)}px)`;
+      if (rect.right > bounds.right - VIEWPORT_GUTTER) dx = bounds.right - VIEWPORT_GUTTER - rect.right;
+      if (rect.left + dx < bounds.left + VIEWPORT_GUTTER) dx = bounds.left + VIEWPORT_GUTTER - rect.left;
+      // By its position, not by a transform: Chrome on a phone goes on counting the panel where the transform took it
+      // from, so the page was wider than the screen and could be dragged aside.
+      if (dx !== 0) panel.style[side] = `${Math.round(side === "right" ? -dx : dx)}px`;
 
-      const box = anchor.current;
-      if (box) {
-        setPlacement(
-          choosePlacement({ anchor: box.getBoundingClientRect(), bounds: visibleBounds(box), panelHeight: rect.height }),
-        );
-      }
+      const next = choosePlacement({ anchor: box, bounds, panelHeight: rect.height });
+      // Above, the part that does not fit is out of reach: nothing scrolls back beyond its start (the calendar in the
+      // Add dialog lost its month switch). The panel scrolls itself then. Below, the page or the dialog can scroll on.
+      const room = box.top - PANEL_GAP - (bounds.top + VIEWPORT_GUTTER);
+      const cut = next === "above" && rect.height > room;
+      panel.style.maxHeight = cut ? `${room}px` : "";
+      panel.style.overflowY = cut ? "auto" : "";
+      panel.scrollTop = scrollTop;
+      setPlacement(next);
     }
     place();
 
@@ -185,17 +202,21 @@ function PopoverPanel({
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(place);
     };
+    // Not on the panel's own scrolling, which moves nothing (and `place` puts it back where it was, one more scroll).
+    const onScroll = (e: Event) => {
+      if (!(e.target instanceof Node) || !panel.contains(e.target)) schedule();
+    };
     window.addEventListener("resize", schedule);
-    window.addEventListener("scroll", schedule, true);
+    window.addEventListener("scroll", onScroll, true);
     const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(schedule);
     observer?.observe(panel);
     return () => {
       cancelAnimationFrame(frame);
       window.removeEventListener("resize", schedule);
-      window.removeEventListener("scroll", schedule, true);
+      window.removeEventListener("scroll", onScroll, true);
       observer?.disconnect();
     };
-  }, [anchor]);
+  }, [anchor, align]);
 
   return (
     <div

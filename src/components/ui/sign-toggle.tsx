@@ -34,7 +34,9 @@ export function SignToggle({ inputId, defaultNegative = false }: { inputId: stri
       onClick={() => {
         const input = document.getElementById(inputId);
         if (!(input instanceof HTMLInputElement)) return;
-        input.value = toggleSign(input.value);
+        // The prototype's setter: React replaces the element's own, and would not see a change in a controlled input.
+        const { set } = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!;
+        set!.call(input, toggleSign(input.value));
         input.dispatchEvent(new Event("input", { bubbles: true }));
       }}
       className={cn(

@@ -203,7 +203,8 @@ body:has([data-add-button="page"]) [data-add-button="default"] {
 }
 
 /* While a row is open for in-place editing, the floating Add button would cover the form's footer (right-aligned
- * Save on phones) — hide it; the N shortcut stands down too (see new-entry-shortcut.tsx). */
-body:has([data-expandable-open]) [data-add-button] {
+ * Save on phones), and on the full Add page it would open an empty form over the one being filled in — hide it; the N
+ * shortcut stands down too (see new-entry-shortcut.tsx). */
+body:has([data-expandable-open], [data-add-page]) [data-add-button] {
   display: none;
 }

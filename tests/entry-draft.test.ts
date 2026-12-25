@@ -75,7 +75,8 @@ describe("saveEntryDraft / takeEntryDraft", () => {
     saveEntryDraft("new", "expense", {} as HTMLFormElement, NOW);
     vi.unstubAllGlobals();
     vi.stubGlobal("window", { sessionStorage: storage });
-    expect(takeEntryDraft("new")).toEqual({ kind: "expense", values: { amount: "7" }, savedAt: NOW });
+    // The emptied note counts, the fields that are not in the form do not.
+    expect(takeEntryDraft("new")).toEqual({ kind: "expense", values: { amount: "7", note: "" }, savedAt: NOW });
     expect(takeEntryDraft("new")).toBeNull();
     expect(takeEntryDraft("other")).toBeNull();
   });

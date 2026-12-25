@@ -1,4 +1,4 @@
-import { buttonClasses } from "@/components/ui";
+import { buttonClasses, fieldText } from "@/components/ui";
 import { cn } from "@/lib/cn";
 import { formatMonth, shiftMonth } from "@/lib/dates";
 import type { AmountRangeErrors } from "@/lib/amount-filter";
@@ -32,8 +32,7 @@ export function noScriptMonthOptions(params: ListParams, thisMonth: string): { v
   ];
 }
 
-const selectClass =
-  "h-11 w-full min-w-0 rounded-full border border-border bg-field px-3 text-sm text-foreground sm:h-10 sm:w-auto";
+const selectClass = cn("h-11 w-full min-w-0 rounded-full border border-border bg-field px-3 text-foreground sm:h-10 sm:w-auto", fieldText);
 
 /**
  * The /transactions filters without JavaScript, rendered by the page inside `<noscript>`: a plain GET form with a
@@ -68,7 +67,7 @@ export function NoScriptFilters({
           return m === thisMonth ? "" : m;
         })();
   const field = "flex min-w-0 flex-col gap-1 text-xs font-semibold text-muted-foreground";
-  const multiClass = "w-full min-w-0 rounded-2xl border border-border bg-field px-2 py-1 text-sm text-foreground sm:w-auto";
+  const multiClass = cn("w-full min-w-0 rounded-2xl border border-border bg-field px-2 py-1 text-foreground sm:w-auto", fieldText);
   const selectedCategories = (params.categories ?? []).map(String);
   const selectedTags = (params.tags ?? []).map(String);
   const amountField = (side: "min" | "max", label: string) => {

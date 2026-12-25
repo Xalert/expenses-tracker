@@ -11,13 +11,15 @@ export type CsvRecord = {
   /** 1-based physical line the record starts on (the header is usually line 1). */
   line: number;
   cells: string[];
+  /** The indexes of the cells that stand in double quotes; left out when none does. */
+  quoted?: number[];
 };
 
 export type CsvParseError = { line: number; message: string };
 
 export type CsvParseResult = {
   delimiter: CsvDelimiter;
-  /** Records in file order, header included. Completely empty lines are skipped. */
+  /** Records in file order, header included. Blank rows (no line at all, or only empty cells) are skipped. */
   records: CsvRecord[];
   /**
    * Malformed quoting, one error per broken record. A broken record is left out of `records`, and reading resumes
@@ -34,15 +36,13 @@ export function stripBom(text: string): string {
 }
 
 /**
- * Pick the delimiter that occurs most often (outside quotes) in the first non-empty line (empty lines are skipped
- * by the parser too). Ties and a line with none of them resolve to `,`.
+ * Pick the delimiter that occurs most often (outside quotes) in the first line with anything but spaces in it (the
+ * parser skips the lines before it too). Ties and a line with none of them resolve to `,`.
  */
 export function detectDelimiter(text: string): CsvDelimiter {
   const counts = new Map<CsvDelimiter, number>(DELIMITERS.map((d) => [d, 0]));
   let inQuotes = false;
-  let start = 0;
-  while (start < text.length && (text[start] === "\n" || text[start] === "\r")) start++;
-  for (let i = start; i < text.length; i++) {
+  for (let i = Math.max(0, text.search(/\S/)); i < text.length; i++) {
     const ch = text[i];
     if (ch === '"') inQuotes = !inQuotes;
     else if (!inQuotes && (ch === "\n" || ch === "\r")) break;
@@ -76,6 +76,7 @@ export function parseCsv(
   while (i < n) {
     const startLine = line;
     const cells: string[] = [];
+    const quoted: number[] = [];
     let cell = "";
     let endOfRecord = false;
     let broken = false;
@@ -86,8 +87,16 @@ export function parseCsv(
         break;
       }
       const ch = text[i];
-      if (ch === '"' && cell === "") {
-        // Quoted cell: runs to the next lone quote; `""` is an escaped quote.
+      if (ch === '"' && cell.trim() === "") {
+        // Quoted cell: runs to the next lone quote; `""` is an escaped quote. Spaces around it (`, "12,50" ,`) do not count,
+        // unless the quotes do not hold the whole cell (`, "Lunch" with Bob`): then they are characters like any other.
+        const spaces = cell;
+        const asText = () => {
+          cell = `${spaces}"`;
+          i = quoteStart + 1;
+          line = quoteLine;
+        };
+        cell = "";
         const quoteStart = i;
         i++;
         const quoteLine = line;
@@ -116,6 +125,10 @@ export function parseCsv(
           i++;
         }
         if (!closed) {
+          if (spaces) {
+            asText();
+            continue;
+          }
           errors.push({ line: quoteLine, message: "A quoted cell is never closed (missing closing quote)." });
           // Resync: drop this record and carry on with the line after the one the quote opened on.
           i = nextLineStart(text, quoteStart);
@@ -123,15 +136,22 @@ export function parseCsv(
           broken = true;
           break;
         }
-        // After the closing quote only a delimiter, a line break or the end of the file may follow.
+        // After the closing quote only spaces and then a delimiter, a line break or the end of the file may follow.
+        const afterQuote = i;
+        while (i < n && text[i] !== delimiter && /[^\S\r\n]/.test(text[i])) i++;
         const next = text[i];
         if (i < n && next !== delimiter && next !== "\n" && next !== "\r") {
+          if (spaces) {
+            asText();
+            continue;
+          }
           errors.push({ line, message: "Unexpected text after a closing quote. Quotes inside a cell must be doubled (\"\")." });
-          i = nextLineStart(text, i);
+          i = nextLineStart(text, afterQuote);
           line++;
           broken = true;
           break;
         }
+        quoted.push(cells.length);
         continue;
       }
       if (ch === delimiter) {
@@ -153,8 +173,8 @@ export function parseCsv(
     }
 
     if (broken) continue;
-    if (cells.length === 1 && cells[0] === "") continue; // blank line
-    records.push({ line: startLine, cells });
+    if (cells.every((c) => c.trim() === "")) continue; // a blank row, above the header too
+    records.push({ line: startLine, cells, ...(quoted.length > 0 && { quoted }) });
     if (records.length > maxRecords) break;
   }
 

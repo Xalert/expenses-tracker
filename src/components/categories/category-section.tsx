@@ -1,13 +1,15 @@
 "use client";
 
-import { useActionState, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { createCategoryAction } from "@/app/(app)/categories/actions";
 import { Button, FieldError, Input, SubmitButton } from "@/components/ui";
 import { ExpandableList, ExpandableRow, useExpandableRow } from "@/components/ui/expandable-row";
+import { focusIsFree } from "@/components/ui/focus";
+import { useActionDone } from "@/components/ui/use-action-done";
 import type { Elapsed } from "@/lib/budgets";
 import { rowShare, type SplitSegment } from "@/lib/category-split";
 import { cn } from "@/lib/cn";
-import { initialFormState, type FormState } from "@/lib/form";
+import type { FormState } from "@/lib/form";
 import { formatMoney } from "@/lib/money";
 import type { BudgetProgress, BudgetView } from "@/server/budgets";
 import type { CategoryWithMonthUsage } from "@/server/categories";
@@ -79,17 +81,18 @@ export function CategorySection({
       const detail = (e as CustomEvent<unknown>).detail;
       if (!isMovedInto(detail, kind)) return;
       setStatus(detail.message);
+      if (detail.focus === false) return;
       pendingFocus.current = detail.id;
       headingRef.current?.focus();
       // The refreshed list may already be here, or arrive with the next render (the effect below).
-      window.setTimeout(() => focusPendingRow(sectionRef.current, pendingFocus), 0);
+      window.setTimeout(() => focusPendingRow(sectionRef.current, headingRef.current, pendingFocus), 0);
     }
     window.addEventListener(CATEGORY_MOVED_EVENT, onMoved);
     return () => window.removeEventListener(CATEGORY_MOVED_EVENT, onMoved);
   }, [kind]);
 
   // Each new list from the server: focus the moved row if it has arrived.
-  useEffect(() => focusPendingRow(sectionRef.current, pendingFocus), [categories]);
+  useEffect(() => focusPendingRow(sectionRef.current, headingRef.current, pendingFocus), [categories]);
 
   const active = categories.filter((c) => c.archivedAt === null);
   const archived = categories.filter((c) => c.archivedAt !== null);
@@ -273,8 +276,8 @@ function OverallBudgetPanel({
         budget={budget}
         currencies={choices.currencies}
         defaultCurrency={choices.defaultCurrency}
-        onDone={(message) => {
-          row.close();
+        onDone={({ message }, open) => {
+          row.saved(undefined, open);
           announce(message);
         }}
       />
@@ -285,28 +288,32 @@ function OverallBudgetPanel({
   );
 }
 
-/** Focus the row `pending` names once it is inside `root`, then forget it. */
-function focusPendingRow(root: HTMLElement | null, pending: { current: number | null }) {
+/** Focus the row `pending` names once it is inside `root`, unless the user has left `heading` by then, and forget it. */
+function focusPendingRow(root: HTMLElement | null, heading: HTMLElement | null, pending: { current: number | null }) {
   if (pending.current === null) return;
   const button = movedRowButton(root, pending.current);
   if (!button) return;
   pending.current = null;
-  button.focus();
+  if (focusIsFree(heading)) button.focus();
 }
 
 function AddCategoryForm({ kind, onAdded }: { kind: "expense" | "income"; onAdded: (message?: string) => void }) {
-  const [state, formAction] = useActionState(async (prev: FormState, formData: FormData) => {
-    const next = await createCategoryAction(kind, prev, formData);
-    onAdded(next.ok ? next.message : undefined);
-    return next;
-  }, initialFormState);
+  const [state, formAction] = useActionDone(
+    async (prev: FormState, formData: FormData) => {
+      const next = await createCategoryAction(kind, prev, formData);
+      onAdded(next.ok ? next.message : undefined);
+      return next;
+    },
+    [`The new ${kind} category`, "added"],
+  );
   const inputRef = useRef<HTMLInputElement>(null);
   const id = `new-${kind}-category`;
   const error = state.fieldErrors?.name;
 
-  // Move focus to the input when the server rejected the name, so the error is read out with it.
+  // Move focus to the input when the server rejected the name, so the error is read out with it. Not out of a row that
+  // has been opened since.
   useEffect(() => {
-    if (state.fieldErrors?.name) inputRef.current?.focus();
+    if (state.fieldErrors?.name && focusIsFree(inputRef.current?.form)) inputRef.current?.focus();
   }, [state]);
 
   return (

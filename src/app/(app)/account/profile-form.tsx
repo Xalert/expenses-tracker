@@ -1,8 +1,8 @@
 "use client";
 
-import { useActionState } from "react";
 import { Field, Input, Select, SubmitButton } from "@/components/ui";
-import { initialFormState } from "@/lib/form";
+import { useActionDone } from "@/components/ui/use-action-done";
+import { useFocusInvalid } from "@/components/ui/use-focus-invalid";
 import { NAME_MAX, USER_ID_HINT, USER_ID_MAX } from "@/lib/user-id";
 import { updateProfileAction } from "./actions";
 import { FormStatus, resultKey } from "./form-status";
@@ -27,7 +27,8 @@ export type ProfileFormProps = {
  * password; "Not set" (an empty value) lets each import use the browser's zone.
  */
 export function ProfileForm({ timeZones, ...user }: ProfileFormProps) {
-  const [state, formAction] = useActionState(updateProfileAction, initialFormState);
+  const [state, formAction] = useActionDone(updateProfileAction, ["Your profile", "changed"]);
+  const formRef = useFocusInvalid(state);
   const err = state.fieldErrors ?? {};
   const v = state.values ?? {
     username: user.username,
@@ -42,7 +43,7 @@ export function ProfileForm({ timeZones, ...user }: ProfileFormProps) {
 
   return (
     // Keyed on the action result so the inputs take the echoed (or saved) values and the password clears.
-    <form key={resultKey(state)} action={formAction} className="space-y-5" noValidate>
+    <form key={resultKey(state)} ref={formRef} action={formAction} className="space-y-5" noValidate>
       <FormStatus state={state} />
       <Field id="username" label="User ID" hint={USER_ID_HINT} error={err.username}>
         <Input

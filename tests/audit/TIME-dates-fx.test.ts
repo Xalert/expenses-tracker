@@ -128,7 +128,7 @@ describe("TIME-4: during an outage a date before every stored day is converted a
 
     // What /reports does for the year 2026 (the previous and the shown year, one conversion).
     const convert = await getConversion(u.id, "2025-01-01", "2026-12-31", now);
-    expect(convert.rates?.incomplete).toBe(true);
+    expect(convert.rates?.unanswered?.[0]).toBe("2024-12-25");
     const report = await getYearReport(u.id, { year: "2026", currency: "EUR", today: "2026-11-09", convert });
     // SPEC "Outage": the most recent stored day ON OR BEFORE each date is used; there is none for 15 Jan, so USD is
     // left out and named. Today January is converted at the first stored day's rate (26 Oct, 1.26) instead: 7937.
