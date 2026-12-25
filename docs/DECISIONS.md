@@ -799,6 +799,7 @@ a real Postgres or a browser, tests in `e2e/`. The rows below are the decisions 
 | *Statement Importer:* **"12,000" typed as an amount is refused, not read as 12** | It may be twelve thousand, and the app refuses the text too (STMT-4) | planner |
 | *Statement Importer:* **the page keeps its own version of a memory document until its newest write is stored**, and importing a memory file waits for the memory. A deletion that the store refused is the exception: what is stored is listed again | The store answers each write with its state at that moment, without the writes still waiting, which undid later choices (STMT-8, STMT-26). "Forgot everything" would be untrue when some of it is back on the next visit (R2-STMT-10) | planner |
 | *Statement Importer:* **rows nobody has decided follow their merchant's rule as it is now**, checked again whenever wallets, lists or the memory change | Rules were looked up once, while a statement was read, so whatever came later was ignored (STMT-14, STMT-27) | planner |
+| **CI runs the browser suite in three parts side by side** (Playwright's `--shard`, `.github/workflows/e2e.yml`) | The sweep took the suite from 247 tests to 725. On CI's two workers that is about 20 minutes, worked out from the local runs, and the job is stopped at 20. The price: the browsers are installed and the app is built three times per run | planner |
 
 ### Process
 

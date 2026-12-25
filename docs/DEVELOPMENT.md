@@ -149,8 +149,8 @@ npx playwright show-report
 ```
 
 `E2E_DATABASE_URL` points the suite at an existing database instead of starting one (CI's service container); its
-name must contain `e2e`, since the suite empties it. CI runs the suite in `.github/workflows/e2e.yml` and uploads the
-report when a test fails.
+name must contain `e2e`, since the suite empties it. CI runs the suite in `.github/workflows/e2e.yml`, split in three
+parts that run side by side (`--shard=1/3` and so on), and uploads the report of a part in which a test fails.
 
 ## Make shortcuts
 
