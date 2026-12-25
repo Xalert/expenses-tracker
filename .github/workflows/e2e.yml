@@ -3,8 +3,8 @@
 # Playwright's webServer and runs every project: desktop (1280px) in Chromium, Firefox and WebKit, phone (375px, touch)
 # in Chromium and WebKit. With E2E_DATABASE_URL set it uses that database
 # instead of starting compose.e2e.yaml. The suite is split in three equal parts (Playwright's --shard) that run side by
-# side, each with its own build and database: in one job it would not fit into the time limit. The HTML report and the
-# failure traces of a part are uploaded when one of its tests fails.
+# side, each with its own build and database: they are done in about 6 minutes, one job would need about 13. The HTML
+# report and the failure traces of a part are uploaded when one of its tests fails.
 name: E2E tests
 
 on:
