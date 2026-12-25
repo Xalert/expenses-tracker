@@ -137,8 +137,8 @@ test("RACE-4: a selection or option changed while its preview is being prepared 
 });
 
 test.describe(() => {
-  // WebKit logs its own failure to read the changed file.
-  test.use({ allowConsoleErrors: [/WebKitBlobResource error/] });
+  // WebKit logs its own failure to read the changed file, in other words on macOS and on Linux.
+  test.use({ allowConsoleErrors: [/^Failed to load resource.* \[blob:/] });
   test("IMP-6: a file corrected after it was chosen can be chosen again, and what was previewed is what is imported", async ({ user, signedIn: page }, testInfo) => {
     await seedWallet(user.id, { name: "Cash", currency: "EUR" });
     const file = testInfo.outputPath("march.csv");

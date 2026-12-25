@@ -33,7 +33,10 @@ export const test = base.extend<Fixtures>({
     async ({ page, allowConsoleErrors, browserName }, use) => {
       const errors: string[] = [];
       page.on("console", (msg) => {
-        if (msg.type() === "error") errors.push(msg.text());
+        if (msg.type() !== "error") return;
+        // With the address: WebKit on Linux says no more than "Failed to load resource".
+        const failedLoad = msg.text().startsWith("Failed to load resource");
+        errors.push(failedLoad ? `${msg.text()} [${msg.location().url}]` : msg.text());
       });
       page.on("pageerror", (err) => {
         if (browserName === "webkit" && WEBKIT_CANCELLED_PREFETCH.test(`${err.name}:${err.message}`)) return;
